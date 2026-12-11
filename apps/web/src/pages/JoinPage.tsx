@@ -10,6 +10,7 @@ import {
   isWakeLockUnsupported,
   requestWakeLock,
 } from "../audio/wakeLock";
+import { RoomMap } from "../components/RoomMap";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { mark } from "../lib/telemetry";
 import { getSignalingClient } from "../signaling/SignalingClient";
@@ -104,11 +105,63 @@ export function JoinPage() {
           <p className="error">{localError ?? state.error}</p>
         )}
         {ui === "joined" && (
-          <p className="hint" style={{ marginTop: "1rem" }}>
-            {wakeOk === false || isWakeLockUnsupported()
-              ? "Keep this screen on for the best experience."
-              : "Screen wake lock active."}
-          </p>
+          <>
+            <p className="hint" style={{ marginTop: "1rem" }}>
+              {wakeOk === false || isWakeLockUnsupported()
+                ? "Keep this screen on for the best experience."
+                : "Screen wake lock active."}
+            </p>
+            {!state.throwAllowed && (
+              <p className="hint">Throwing is disabled by the host.</p>
+            )}
+            <div style={{ marginTop: "1rem", textAlign: "left" }}>
+              <RoomMap
+                devices={state.nodes.map((n) => {
+                  const layout = state.layout.find((l) => l.nodeId === n.nodeId);
+                  return {
+                    nodeId: n.nodeId,
+                    label: n.displayName ?? n.nodeId.slice(0, 8),
+                    role: n.role,
+                    x: layout?.position.x ?? 0,
+                    y: layout?.position.y ?? 0,
+                    uncertaintyM: layout?.uncertaintyM,
+                    calibrated: layout?.calibrated ?? n.calibrated,
+                    health: n.health,
+                  };
+                })}
+                sounds={[
+                  ...(state.soundPosition
+                    ? [
+                        {
+                          id: "primary",
+                          x: state.soundPosition.x,
+                          y: state.soundPosition.y,
+                        },
+                      ]
+                    : []),
+                  ...state.throws.map((t) => ({
+                    id: t.throwId,
+                    x: t.position.x,
+                    y: t.position.y,
+                  })),
+                ]}
+                onSwipe={
+                  state.throwAllowed
+                    ? (origin, velocity) => {
+                        const client = getSignalingClient();
+                        client.send({
+                          type: "throw.intent",
+                          soundId: "click",
+                          origin,
+                          velocity,
+                          hostTimeMs: Date.now(),
+                        });
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          </>
         )}
         <p style={{ marginTop: "1.5rem" }}>
           <Link to="/">Back</Link>

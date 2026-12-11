@@ -3,10 +3,13 @@ import {
   type PresenceNode,
   type Role,
   type ServerMessage,
+  type SessionMetrics,
 } from "@swarm/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalibrationSession, type CalibUiState } from "../audio/CalibrationSession";
 import { getSignalingClient, type SignalingClient } from "../signaling/SignalingClient";
+import { useNodeHealth } from "./useNodeHealth";
+import { mark, getMark } from "../lib/telemetry";
 
 const RESUME_KEY = "swarm.resume";
 
@@ -18,6 +21,22 @@ export interface RoomSession {
   joinToken?: string;
 }
 
+export interface LayoutNodeState {
+  nodeId: string;
+  position: { x: number; y: number };
+  uncertaintyM: number;
+  calibrated: boolean;
+  manualOverride?: boolean;
+}
+
+export interface SurroundUiState {
+  enabled: boolean;
+  presetId: "noop" | "gentle_drift" | "room_orbit";
+  intensity: "subtle" | "balanced" | "dramatic";
+  speed: "slow" | "medium" | "dynamic";
+  epochHostMs: number;
+}
+
 export interface RoomState {
   status: "idle" | "connecting" | "joined" | "error";
   error?: string;
@@ -27,6 +46,26 @@ export interface RoomState {
   throwAllowed: boolean;
   serverReachable: boolean;
   calib: CalibUiState;
+  layout: LayoutNodeState[];
+  layoutTransform: { rotationRad: number; flipX: boolean; flipY: boolean };
+  surround: SurroundUiState;
+  latencyByNode: Record<
+    string,
+    {
+      measuredOutputLatencyMs: number;
+      delayTrimMs: number;
+      skewWarning: boolean;
+    }
+  >;
+  soundPosition: { x: number; y: number } | null;
+  throws: Array<{
+    throwId: string;
+    soundId: string;
+    position: { x: number; y: number };
+    alive: boolean;
+  }>;
+  metrics: SessionMetrics;
+  notice?: string;
 }
 
 function loadResume(): RoomSession | null {
@@ -46,18 +85,36 @@ function saveResume(session: RoomSession | null): void {
   sessionStorage.setItem(RESUME_KEY, JSON.stringify(session));
 }
 
+const defaultSurround: SurroundUiState = {
+  enabled: false,
+  presetId: "gentle_drift",
+  intensity: "subtle",
+  speed: "medium",
+  epochHostMs: 0,
+};
+
 export function useRoom() {
   const clientRef = useRef<SignalingClient>(getSignalingClient());
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
   const calibRef = useRef<CalibrationSession | null>(null);
+  const joinStarted = useRef<number | null>(null);
   const [state, setState] = useState<RoomState>({
     status: "idle",
     nodes: [],
     throwAllowed: false,
     serverReachable: false,
     calib: { active: false, micOn: false, sessionId: null },
+    layout: [],
+    layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
+    surround: defaultSurround,
+    latencyByNode: {},
+    soundPosition: null,
+    throws: [],
+    metrics: {},
   });
+
+  useNodeHealth(clientRef.current, state.status === "joined");
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -76,6 +133,12 @@ export function useRoom() {
           status: "joined",
           session,
           error: undefined,
+          metrics: {
+            ...s.metrics,
+            timeToJoinMs: joinStarted.current
+              ? performance.now() - joinStarted.current
+              : undefined,
+          },
         }));
         clockRef.current?.start();
         break;
@@ -98,6 +161,12 @@ export function useRoom() {
             nodes: msg.nodes,
             throwAllowed: msg.throwAllowed,
             error: undefined,
+            metrics: {
+              ...s.metrics,
+              timeToJoinMs: joinStarted.current
+                ? performance.now() - joinStarted.current
+                : s.metrics.timeToJoinMs,
+            },
           };
         });
         clockRef.current?.start();
@@ -141,6 +210,59 @@ export function useRoom() {
       case "room.permissions":
         setState((s) => ({ ...s, throwAllowed: msg.throwAllowed }));
         break;
+      case "layout.update":
+        setState((s) => ({
+          ...s,
+          layout: msg.nodes,
+          layoutTransform: msg.transform ?? s.layoutTransform,
+        }));
+        break;
+      case "latency.state":
+        setState((s) => {
+          const latencyByNode = { ...s.latencyByNode };
+          for (const n of msg.nodes) {
+            latencyByNode[n.nodeId] = {
+              measuredOutputLatencyMs: n.measuredOutputLatencyMs,
+              delayTrimMs: n.delayTrimMs,
+              skewWarning: n.skewWarning,
+            };
+          }
+          return { ...s, latencyByNode };
+        });
+        break;
+      case "surround.state":
+        setState((s) => ({
+          ...s,
+          surround: {
+            enabled: msg.enabled,
+            presetId: msg.presetId,
+            intensity: msg.intensity,
+            speed: msg.speed,
+            epochHostMs: msg.epochHostMs,
+          },
+        }));
+        break;
+      case "spatial.frame":
+        setState((s) => ({ ...s, soundPosition: msg.position }));
+        break;
+      case "throw.state":
+        setState((s) => {
+          const throws = s.throws.filter((t) => t.throwId !== msg.throwId && t.alive);
+          if (msg.alive) {
+            throws.push({
+              throwId: msg.throwId,
+              soundId: msg.soundId,
+              position: msg.position,
+              alive: msg.alive,
+            });
+          }
+          return {
+            ...s,
+            throws,
+            soundPosition: msg.alive ? msg.position : s.soundPosition,
+          };
+        });
+        break;
       case "calib.prepare":
         void calibRef.current?.onPrepare(msg.sessionId);
         break;
@@ -173,6 +295,7 @@ export function useRoom() {
           status: "error",
           error: msg.message,
           errorCode: msg.code,
+          notice: msg.code === "FORBIDDEN" ? msg.message : s.notice,
         }));
         break;
       default:
@@ -252,6 +375,8 @@ export function useRoom() {
   }, [handleServerMessage]);
 
   const createRoom = useCallback(async (displayName?: string) => {
+    joinStarted.current = performance.now();
+    mark("create_room");
     setState((s) => ({ ...s, status: "connecting", error: undefined }));
     const client = clientRef.current;
     try {
@@ -269,6 +394,8 @@ export function useRoom() {
 
   const joinRoom = useCallback(
     async (opts: { code: string; joinToken?: string; displayName?: string }) => {
+      joinStarted.current = performance.now();
+      mark("join_tap");
       setState((s) => ({ ...s, status: "connecting", error: undefined }));
       const client = clientRef.current;
       const resume = loadResume();
@@ -317,6 +444,13 @@ export function useRoom() {
       throwAllowed: false,
       serverReachable: clientRef.current.connected,
       calib: s.calib,
+      layout: [],
+      layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
+      surround: defaultSurround,
+      latencyByNode: {},
+      soundPosition: null,
+      throws: [],
+      metrics: {},
     }));
   }, []);
 
@@ -347,6 +481,7 @@ export function useRoom() {
       leave,
       retryConnect,
       loadResume,
+      getMark,
     }),
     [state, createRoom, joinRoom, setRole, setThrowAllowed, leave, retryConnect],
   );
