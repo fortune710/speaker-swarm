@@ -197,7 +197,6 @@ async function handleUpload(
   blobStore: AssetBlobStore,
   store: StateStore,
 ): Promise<Response> {
-  void config;
   const parts = url.pathname.split("/");
   const code = parts[2]!;
   const room = registry.get(code);
