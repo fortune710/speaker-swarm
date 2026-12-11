@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.turbo/
+*.log
+.DS_Store
+coverage/
+.env
+.env.*
+!.env.example
+apps/web/public/worklets/*.js
+*.tsbuildinfo
+.bun/

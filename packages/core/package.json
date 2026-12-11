@@ -1,0 +1,48 @@
+{
+  "name": "@swarm/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./protocol": {
+      "types": "./src/protocol/index.ts",
+      "import": "./src/protocol/index.ts"
+    },
+    "./roles": {
+      "types": "./src/roles/index.ts",
+      "import": "./src/roles/index.ts"
+    },
+    "./clock": {
+      "types": "./src/clock/index.ts",
+      "import": "./src/clock/index.ts"
+    },
+    "./playback": {
+      "types": "./src/playback/index.ts",
+      "import": "./src/playback/index.ts"
+    },
+    "./audio": {
+      "types": "./src/audio/index.ts",
+      "import": "./src/audio/index.ts"
+    },
+    "./dsp": {
+      "types": "./src/dsp/index.ts",
+      "import": "./src/dsp/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}
