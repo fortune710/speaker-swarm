@@ -13,7 +13,13 @@ import type { RoomRegistry } from "./RoomRegistry";
 import { verifyJoinToken } from "./tokens";
 
 function errorMsg(
-  code: "ROOM_NOT_FOUND" | "ROOM_EXPIRED" | "ROOM_FULL" | "BAD_MESSAGE" | "UNSUPPORTED_VERSION" | "FORBIDDEN",
+  code:
+    | "ROOM_NOT_FOUND"
+    | "ROOM_EXPIRED"
+    | "ROOM_FULL"
+    | "BAD_MESSAGE"
+    | "UNSUPPORTED_VERSION"
+    | "FORBIDDEN",
   message: string,
   refId?: string,
 ) {
@@ -21,9 +27,26 @@ function errorMsg(
     v: PROTOCOL_VERSION,
     type: "error" as const,
     code,
-    message,
+    message: message.slice(0, 240),
     refId,
   };
+}
+
+interface SocketMeta {
+  badFrames: number;
+  badWindowStart: number;
+  hostCloseGen?: number;
+}
+
+const socketMeta = new WeakMap<object, SocketMeta>();
+
+function metaFor(ws: ServerWebSocketLike): SocketMeta {
+  let m = socketMeta.get(ws as object);
+  if (!m) {
+    m = { badFrames: 0, badWindowStart: serverNowMs() };
+    socketMeta.set(ws as object, m);
+  }
+  return m;
 }
 
 export class MessageRouter {
@@ -33,13 +56,26 @@ export class MessageRouter {
   ) {}
 
   handleRaw(ws: ServerWebSocketLike, raw: string | Buffer): void {
+    const meta = metaFor(ws);
+    const now = serverNowMs();
+    if (now - meta.badWindowStart > 1000) {
+      meta.badWindowStart = now;
+      meta.badFrames = 0;
+    }
+
     if (typeof raw !== "string" && !(raw instanceof Buffer)) {
-      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Unsupported payload")));
+      this.noteBad(ws, meta, "Unsupported payload");
       return;
     }
     const text = typeof raw === "string" ? raw : raw.toString("utf8");
     if (Buffer.byteLength(text, "utf8") > this.config.maxMessageBytes) {
-      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Message too large")));
+      this.noteBad(ws, meta, "Message too large");
+      return;
+    }
+
+    // Pre-parse rate limit for unauthenticated / malformed flood
+    if (meta.badFrames >= this.config.rateLimitPerSec) {
+      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Rate limit exceeded")));
       return;
     }
 
@@ -47,7 +83,7 @@ export class MessageRouter {
     try {
       json = JSON.parse(text);
     } catch {
-      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Invalid JSON")));
+      this.noteBad(ws, meta, "Invalid JSON");
       return;
     }
 
@@ -57,22 +93,41 @@ export class MessageRouter {
       "v" in json &&
       (json as { v: unknown }).v !== PROTOCOL_VERSION
     ) {
-      ws.send(
-        JSON.stringify(
-          errorMsg("UNSUPPORTED_VERSION", `Expected protocol v${PROTOCOL_VERSION}`),
-        ),
-      );
+      this.noteBad(ws, meta, `Expected protocol v${PROTOCOL_VERSION}`, "UNSUPPORTED_VERSION");
       return;
+    }
+
+    // Bound calib.report before deep zod validation
+    if (
+      typeof json === "object" &&
+      json !== null &&
+      (json as { type?: string }).type === "calib.report"
+    ) {
+      const measurements = (json as { measurements?: unknown }).measurements;
+      if (Array.isArray(measurements) && measurements.length > 64) {
+        this.noteBad(ws, meta, "Too many measurements");
+        return;
+      }
     }
 
     const parsed = safeParseMessage(json);
     if (!parsed.success) {
-      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", parsed.error.message)));
+      this.noteBad(ws, meta, "Invalid message");
       return;
     }
 
     const msg = parsed.data as ClientMessage;
     this.dispatch(ws, msg);
+  }
+
+  private noteBad(
+    ws: ServerWebSocketLike,
+    meta: SocketMeta,
+    message: string,
+    code: "BAD_MESSAGE" | "UNSUPPORTED_VERSION" = "BAD_MESSAGE",
+  ): void {
+    meta.badFrames += 1;
+    ws.send(JSON.stringify(errorMsg(code, message)));
   }
 
   private rateLimit(client: ConnectedClient): boolean {
@@ -83,6 +138,17 @@ export class MessageRouter {
     }
     client.rateCount += 1;
     return client.rateCount <= this.config.rateLimitPerSec;
+  }
+
+  private ensureNoMembership(ws: ServerWebSocketLike): boolean {
+    if (ws.data.roomCode && ws.data.nodeId) {
+      const room = this.registry.get(ws.data.roomCode);
+      const existing = room?.get(ws.data.nodeId);
+      if (existing && existing.ws === ws) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private dispatch(ws: ServerWebSocketLike, msg: ClientMessage): void {
@@ -142,14 +208,18 @@ export class MessageRouter {
       case "relay":
         room.sendTo(
           msg.to,
-          { ...msg, v: PROTOCOL_VERSION },
+          { ...msg, v: PROTOCOL_VERSION, from: client.nodeId } as AnyMessage,
           client.nodeId,
         );
         break;
       case "rtc.offer":
       case "rtc.answer":
       case "rtc.ice":
-        room.send(msg.to, { ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        room.send(msg.to, {
+          ...msg,
+          v: PROTOCOL_VERSION,
+          from: client.nodeId,
+        } as AnyMessage);
         break;
       case "role.set":
         this.onRoleSet(room, client, msg.nodeId, msg.role);
@@ -161,7 +231,6 @@ export class MessageRouter {
           type: "room.permissions",
           throwAllowed: room.throwAllowed,
         });
-        // Also refresh presence throwAllowed flags
         room.broadcast({
           v: PROTOCOL_VERSION,
           type: "presence.delta",
@@ -184,8 +253,6 @@ export class MessageRouter {
       case "calib.prepare":
       case "calib.start":
       case "calib.cancel":
-        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
-        // Also send to host itself for local orchestration mirrors
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.ready":
@@ -201,6 +268,10 @@ export class MessageRouter {
     ws: ServerWebSocketLike,
     msg: Extract<ClientMessage, { type: "room.create" }>,
   ): void {
+    if (!this.ensureNoMembership(ws)) {
+      ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Already in a room", msg.id)));
+      return;
+    }
     const room = this.registry.create();
     const host = room.createHost(ws, msg.displayName);
     ws.send(
@@ -228,6 +299,34 @@ export class MessageRouter {
     ws: ServerWebSocketLike,
     msg: Extract<ClientMessage, { type: "room.join" }>,
   ): void {
+    // Allow resume on same socket only when already bound to same code+node
+    if (ws.data.roomCode && ws.data.nodeId) {
+      const existingRoom = this.registry.get(ws.data.roomCode);
+      const existing = existingRoom?.get(ws.data.nodeId);
+      if (existing && existing.ws === ws) {
+        if (msg.resumeToken && msg.code === ws.data.roomCode) {
+          // Already joined — acknowledge
+          ws.send(
+            JSON.stringify({
+              v: PROTOCOL_VERSION,
+              type: "room.joined",
+              code: existingRoom!.code,
+              nodeId: existing.nodeId,
+              resumeToken: existing.resumeToken,
+              role: existing.role,
+              nodes: existingRoom!.presenceList(),
+              throwAllowed: existingRoom!.throwAllowed,
+              serverTimeMs: serverNowMs(),
+              id: msg.id,
+            }),
+          );
+          return;
+        }
+        ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Already in a room", msg.id)));
+        return;
+      }
+    }
+
     const found = this.registry.lookup(msg.code);
     if ("error" in found) {
       ws.send(JSON.stringify(errorMsg(found.error, `Cannot join ${msg.code}`, msg.id)));
@@ -242,8 +341,6 @@ export class MessageRouter {
         Date.now(),
       );
       if (!verified || verified.code !== room.code) {
-        // Token optional for manual code entry; ignore invalid when not required
-        // But if provided and invalid, reject
         ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Invalid join token", msg.id)));
         return;
       }
@@ -259,6 +356,13 @@ export class MessageRouter {
     }
 
     const client = result;
+    if (client.role === "host") {
+      // Clear obsolete host-close generations on successful host resume
+      const m = metaFor(ws);
+      m.hostCloseGen = (m.hostCloseGen ?? 0) + 1;
+      room.hostCloseGeneration = (room.hostCloseGeneration ?? 0) + 1;
+    }
+
     ws.send(
       JSON.stringify({
         v: PROTOCOL_VERSION,
@@ -283,7 +387,6 @@ export class MessageRouter {
       client.nodeId,
     );
 
-    // Late joiner sync
     if (room.currentAssetId) {
       const asset = room.assets.get(room.currentAssetId);
       if (asset) {
@@ -316,10 +419,13 @@ export class MessageRouter {
       removed: [client.nodeId],
     });
     if (hostLeft) {
-      // Grace: keep room alive for resumeGraceMs then close
+      const gen = (room.hostCloseGeneration = (room.hostCloseGeneration ?? 0) + 1);
+      const deadline = serverNowMs() + this.config.resumeGraceMs;
       setTimeout(() => {
         const still = this.registry.get(room.code);
         if (!still) return;
+        if (still.hostCloseGeneration !== gen) return;
+        if (serverNowMs() < deadline) return;
         const host = still.getHostId();
         const hostClient = host ? still.get(host) : undefined;
         if (!hostClient) {
@@ -358,7 +464,6 @@ export class MessageRouter {
     targetId: string,
     role: Exclude<Role, "host">,
   ): void {
-    void host;
     const updated = room.setRole(targetId, role);
     if (!updated) {
       room.send(host.nodeId, errorMsg("BAD_MESSAGE", "Cannot set role"));
@@ -373,14 +478,10 @@ export class MessageRouter {
 
   private onTransport(room: Room, msg: ClientMessage): void {
     if (msg.type === "transport.play") {
-      const readiness = room.readiness(msg.assetId);
-      // Gate: require all non-failed nodes ready, or host proceeds anyway (skip slow)
-      // Default: allow play; host UI can check readiness first
       room.currentAssetId = msg.assetId;
       room.transportPlaying = true;
       room.transportPositionMs = msg.positionMs;
       room.transportAnchorHostMs = msg.hostTimeMs;
-      void readiness;
     } else if (msg.type === "transport.pause") {
       room.transportPlaying = false;
       room.transportPositionMs = msg.positionMs;

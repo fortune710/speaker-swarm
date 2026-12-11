@@ -54,6 +54,8 @@ export class Room {
   private hostNodeId: string | null = null;
   throwAllowed = false;
   lastActivityMs = serverNowMs();
+  /** Bumped on each host disconnect/resume to invalidate obsolete close timers. */
+  hostCloseGeneration = 0;
   assets = new Map<string, RoomAsset>();
   assetReady = new Map<string, Set<string>>(); // assetId -> nodeIds
   assetFailed = new Map<string, Set<string>>();

@@ -166,10 +166,25 @@ async function handleUpload(
   registry: RoomRegistry,
   config: ReturnType<typeof loadConfig>,
 ): Promise<Response> {
+  void config;
   const parts = url.pathname.split("/");
   const code = parts[2]!;
   const room = registry.get(code);
   if (!room) return Response.json({ error: "ROOM_NOT_FOUND" }, { status: 404 });
+
+  // Host-only: require the live host's nodeId + resumeToken headers.
+  const nodeId = req.headers.get("x-swarm-node-id") ?? "";
+  const resumeToken = req.headers.get("x-swarm-resume-token") ?? "";
+  const hostId = room.getHostId();
+  const host = hostId ? room.get(hostId) : undefined;
+  if (
+    !host ||
+    host.role !== "host" ||
+    host.nodeId !== nodeId ||
+    host.resumeToken !== resumeToken
+  ) {
+    return Response.json({ error: "FORBIDDEN" }, { status: 403 });
+  }
 
   const mime = req.headers.get("content-type") ?? "application/octet-stream";
   const body = await req.arrayBuffer();
@@ -178,7 +193,6 @@ async function handleUpload(
     return Response.json({ error: result.error }, { status: 400 });
   }
 
-  // Notify nodes to load
   room.broadcast({
     v: PROTOCOL_VERSION,
     type: "asset.load",

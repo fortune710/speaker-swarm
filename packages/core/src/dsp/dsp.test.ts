@@ -127,4 +127,19 @@ describe("chirp + matched filter ToA", () => {
     expect(r.toaSec).toBeCloseTo(100.25 / SR, 8);
     expect(r.tdoaSec).toBeCloseTo(r.toaSec - 0.001, 8);
   });
+
+  test("process() retains cross-hop matches (valid lags 0..hop-1)", () => {
+    const tpl = new Float32Array([1, 2, 3]);
+    const mf = new MatchedFilter(tpl, 8);
+    const hop = mf.getHop();
+    expect(hop).toBe(6);
+    // Place template starting at stream sample 5 (spans hop boundary)
+    const stream = new Float32Array(hop * 2);
+    stream.set(tpl, 5);
+    const c1 = Float64Array.from(mf.process(stream.subarray(0, hop)));
+    const c2 = Float64Array.from(mf.process(stream.subarray(hop, hop * 2)));
+    const max1 = Math.max(...c1.map(Math.abs));
+    const max2 = Math.max(...c2.map(Math.abs));
+    expect(Math.max(max1, max2)).toBeGreaterThan(10);
+  });
 });

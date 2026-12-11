@@ -30,6 +30,11 @@ interface Slot {
   emitterNodeId: string;
   rep: number;
   emitTimeSec: number;
+  /** Best peak seen during the slot window (retained until endFrame). */
+  bestPeakIndex?: number;
+  bestPeakValue?: number;
+  bestCorrOrigin?: number;
+  bestConfidence?: number;
 }
 
 class ChirpDetectorProcessor extends AudioWorkletProcessor {
@@ -37,16 +42,15 @@ class ChirpDetectorProcessor extends AudioWorkletProcessor {
   private writePos = 0;
   private absoluteFrame = 0;
   private filter: MatchedFilter | null = null;
-  private templateLen = 0;
   private slots: Slot[] = [];
   private readonly block = new Float32Array(128);
   private hopBuf: Float32Array | null = null;
   private hopFill = 0;
   private active = false;
+  private lastHopOrigin = 0;
 
   constructor() {
     super();
-    // ~8 s ring at 48 kHz
     this.ring = new Float32Array(48000 * 8);
     this.port.onmessage = (ev: MessageEvent) => {
       const data = ev.data as {
@@ -56,14 +60,13 @@ class ChirpDetectorProcessor extends AudioWorkletProcessor {
       };
       if (data.type === "configure" && data.chirpSpec) {
         const tpl = renderChirp(data.chirpSpec, sampleRate);
-        this.templateLen = tpl.length;
         this.filter = new MatchedFilter(tpl);
         this.hopBuf = new Float32Array(this.filter.getHop());
         this.hopFill = 0;
         this.port.postMessage({ type: "ready", smoke: coreSmoke() });
       }
       if (data.type === "slots" && data.slots) {
-        this.slots = data.slots;
+        this.slots = data.slots.map((s) => ({ ...s }));
         this.active = true;
       }
       if (data.type === "stop") {
@@ -77,7 +80,6 @@ class ChirpDetectorProcessor extends AudioWorkletProcessor {
     const input = inputs[0]?.[0];
     if (!input) return true;
 
-    // Copy 128-frame quantum into ring — no allocations
     const n = input.length;
     for (let i = 0; i < n; i++) {
       this.block[i] = input[i]!;
@@ -88,55 +90,79 @@ class ChirpDetectorProcessor extends AudioWorkletProcessor {
 
     if (!this.active || !this.filter || !this.hopBuf) return true;
 
-    // Feed hop buffer
     for (let i = 0; i < n; i++) {
       this.hopBuf[this.hopFill++] = input[i]!;
       if (this.hopFill >= this.hopBuf.length) {
+        // corr[0] aligns with the first new sample of this hop
+        this.lastHopOrigin = this.absoluteFrame - this.hopBuf.length;
         const corr = this.filter.process(this.hopBuf);
-        this.maybeDetect(corr);
+        this.accumulate(corr, this.lastHopOrigin);
         this.hopFill = 0;
       }
     }
 
+    this.finalizeSlots();
     return true;
   }
 
-  private maybeDetect(corr: Float64Array): void {
+  private accumulate(corr: Float64Array, hopOrigin: number): void {
     if (this.slots.length === 0) return;
     const slot = this.slots[0]!;
-    const frameNow = this.absoluteFrame;
-    if (frameNow < slot.endFrame) return;
+    if (this.absoluteFrame < slot.startFrame) return;
 
     const peak = pickFirstStrongPeak(corr);
-    if (!peak) {
-      this.port.postMessage({
-        type: "measurement",
-        emitterNodeId: slot.emitterNodeId,
-        rep: slot.rep,
-        confidence: 0,
-        rejected: true,
-      });
-      this.slots.shift();
-      return;
-    }
-
+    if (!peak) return;
     const conf = confidenceFromPeak(corr, peak);
-    const toa = toaFromPeak(peak, sampleRate, {
-      currentFrame: frameNow - corr.length - this.templateLen,
-      emitTimeSec: slot.emitTimeSec,
-    });
+    const absVal = Math.abs(peak.value);
+    if (slot.bestPeakValue === undefined || absVal > slot.bestPeakValue) {
+      slot.bestPeakIndex = peak.refinedIndex;
+      slot.bestPeakValue = absVal;
+      slot.bestCorrOrigin = hopOrigin;
+      slot.bestConfidence = conf.score;
+    }
+  }
 
-    this.port.postMessage({
-      type: "measurement",
-      emitterNodeId: slot.emitterNodeId,
-      rep: slot.rep,
-      toaHostMs: toa.toaSec * 1000,
-      tdoaMs: toa.tdoaSec * 1000,
-      confidence: conf.score,
-      peakSample: peak.refinedIndex,
-      rejected: !conf.accepted,
-    });
-    this.slots.shift();
+  private finalizeSlots(): void {
+    while (this.slots.length > 0) {
+      const slot = this.slots[0]!;
+      if (this.absoluteFrame < slot.endFrame) break;
+
+      if (
+        slot.bestPeakIndex === undefined ||
+        slot.bestCorrOrigin === undefined ||
+        (slot.bestConfidence ?? 0) < 0.35
+      ) {
+        this.port.postMessage({
+          type: "measurement",
+          emitterNodeId: slot.emitterNodeId,
+          rep: slot.rep,
+          confidence: slot.bestConfidence ?? 0,
+          rejected: true,
+        });
+      } else {
+        const peak = {
+          index: Math.round(slot.bestPeakIndex),
+          refinedIndex: slot.bestPeakIndex,
+          value: slot.bestPeakValue ?? 0,
+          noiseFloor: 1e-6,
+        };
+        const toa = toaFromPeak(peak, sampleRate, {
+          currentFrame: slot.bestCorrOrigin,
+          emitTimeSec: slot.emitTimeSec,
+        });
+        this.port.postMessage({
+          type: "measurement",
+          emitterNodeId: slot.emitterNodeId,
+          rep: slot.rep,
+          toaHostMs: toa.toaSec * 1000,
+          tdoaMs: toa.tdoaSec * 1000,
+          confidence: slot.bestConfidence,
+          peakSample: slot.bestPeakIndex,
+          rejected: false,
+        });
+      }
+      this.slots.shift();
+    }
   }
 }
 

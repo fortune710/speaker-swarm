@@ -54,38 +54,46 @@ export async function saveRoomAsset(
   return asset;
 }
 
+/** Sweep asset files by mtime independently of live rooms. */
 export async function cleanupExpiredAssets(
-  rooms: Room[],
+  _rooms: Room[],
   config: ServerConfig,
 ): Promise<void> {
   const now = Date.now();
-  for (const room of rooms) {
-    for (const [id, asset] of room.assets) {
-      if (now - asset.createdAt > config.assetTtlMs) {
+  try {
+    const roomDirs = await readdir(config.assetDir);
+    for (const code of roomDirs) {
+      const dir = join(config.assetDir, code);
+      let s;
+      try {
+        s = await stat(dir);
+      } catch {
+        continue;
+      }
+      if (!s.isDirectory()) continue;
+      const files = await readdir(dir);
+      for (const file of files) {
+        const path = join(dir, file);
         try {
-          await unlink(asset.path);
+          const fs = await stat(path);
+          if (now - fs.mtimeMs > config.assetTtlMs) {
+            await unlink(path);
+          }
         } catch {
           // ignore
-        }
-        room.assets.delete(id);
-      }
-    }
-  }
-
-  // Opportunistic sweep of empty dirs
-  try {
-    const entries = await readdir(config.assetDir);
-    for (const e of entries) {
-      const p = join(config.assetDir, e);
-      const s = await stat(p);
-      if (s.isDirectory()) {
-        const files = await readdir(p);
-        if (files.length === 0) {
-          // leave empty dirs; fine
         }
       }
     }
   } catch {
-    // ignore
+    // ignore missing root
+  }
+
+  // Also drop in-memory refs for live rooms
+  for (const room of _rooms) {
+    for (const [id, asset] of room.assets) {
+      if (now - asset.createdAt > config.assetTtlMs) {
+        room.assets.delete(id);
+      }
+    }
   }
 }

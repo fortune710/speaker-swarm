@@ -16,10 +16,11 @@ export class PlaybackEngine {
   private source: AudioBufferSourceNode | null = null;
   private buffer: AudioBuffer | null = null;
   private outputOffsetMs = 0;
-  private pending:
-    | { hostTimeMs: number; positionMs: number }
-    | null = null;
+  private pending: { hostTimeMs: number; positionMs: number } | null = null;
   private rate = 1;
+  private _hostOffsetMs = 0;
+  /** True when reading() used getOutputTimestamp (already output-aligned). */
+  private usedOutputTimestamp = false;
 
   constructor(private readonly engine: AudioEngine = AudioEngine.get()) {}
 
@@ -31,10 +32,15 @@ export class PlaybackEngine {
     this.outputOffsetMs = ms;
   }
 
+  setHostOffsetMs(offsetMs: number): void {
+    this._hostOffsetMs = offsetMs;
+  }
+
   private reading(): AudioTimestampReading {
     const ctx = this.engine.ctx;
     let performanceTime = performance.now();
     let contextTime = ctx.currentTime;
+    this.usedOutputTimestamp = false;
     const ts = (
       ctx as AudioContext & {
         getOutputTimestamp?: () => { contextTime: number; performanceTime: number };
@@ -43,24 +49,18 @@ export class PlaybackEngine {
     if (ts?.performanceTime !== undefined && ts.contextTime !== undefined) {
       performanceTime = ts.performanceTime;
       contextTime = ts.contextTime;
+      this.usedOutputTimestamp = true;
     }
+    // Only apply base/output latency when NOT using getOutputTimestamp,
+    // which already maps to device-output performance time.
     return {
       contextTime,
       performanceTime,
-      outputLatencySec: (ctx as AudioContext & { outputLatency?: number }).outputLatency ?? 0,
-      baseLatencySec: ctx.baseLatency ?? 0,
+      outputLatencySec: this.usedOutputTimestamp
+        ? 0
+        : ((ctx as AudioContext & { outputLatency?: number }).outputLatency ?? 0),
+      baseLatencySec: this.usedOutputTimestamp ? 0 : (ctx.baseLatency ?? 0),
     };
-  }
-
-  private hostOffsetMs(): number {
-    // performance.now()+timeOrigin mapped — callers should pass synced offset via setHostOffset
-    return this._hostOffsetMs;
-  }
-
-  private _hostOffsetMs = 0;
-
-  setHostOffsetMs(offsetMs: number): void {
-    this._hostOffsetMs = offsetMs;
   }
 
   async play(opts: {
@@ -99,7 +99,7 @@ export class PlaybackEngine {
     this.stopSource();
     const reading = this.reading();
     let when = hostMsToContextTime(hostTimeMs, reading, {
-      hostOffsetMs: this.hostOffsetMs(),
+      hostOffsetMs: this._hostOffsetMs,
     });
     when -= this.outputOffsetMs / 1000;
 
@@ -111,7 +111,6 @@ export class PlaybackEngine {
     src.connect(this.engine.gain);
 
     if (when <= now) {
-      // Late schedule: start mid-buffer
       const lateSec = now - when;
       const startOffset = offsetSec + lateSec;
       if (startOffset >= this.buffer.duration) return;
@@ -129,11 +128,10 @@ export class PlaybackEngine {
     this.rate = rate;
     if (this.source) this.source.playbackRate.value = rate;
     if (hardResync) {
-      const st = this.transport.getState();
-      const hostNow =
-        performance.now() + performance.timeOrigin + this._hostOffsetMs;
+      // ClockService offset maps performance.now()-domain local ms ↔ host ms.
+      const localPerfMs = performance.now();
+      const hostNow = localPerfMs + this._hostOffsetMs;
       void this.schedule(hostNow, this.transport.positionAt(hostNow));
-      void st;
     }
   }
 

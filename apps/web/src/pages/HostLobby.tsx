@@ -25,29 +25,33 @@ export function HostLobby() {
   }, [code, joinToken]);
 
   useEffect(() => {
-    // If refreshed as host, resume via sessionStorage
-    if (!session && code) {
-      const resume = sessionStorage.getItem("swarm.resume");
-      if (resume) {
-        try {
-          const parsed = JSON.parse(resume) as {
-            code: string;
-            resumeToken: string;
-          };
-          if (parsed.code === code) {
-            void client.connect().then(() => {
-              client.send({
-                type: "room.join",
-                code: parsed.code,
-                resumeToken: parsed.resumeToken,
-              });
-            });
-          }
-        } catch {
-          // ignore
-        }
-      }
+    // If refreshed as host, resume via sessionStorage (StrictMode-safe cancel)
+    if (session || !code) return;
+    let cancelled = false;
+    const resume = sessionStorage.getItem("swarm.resume");
+    if (!resume) return;
+    try {
+      const parsed = JSON.parse(resume) as {
+        code: string;
+        resumeToken: string;
+        joinToken?: string;
+      };
+      if (parsed.code !== code) return;
+      void client.connect().then(() => {
+        if (cancelled) return;
+        client.send({
+          type: "room.join",
+          code: parsed.code,
+          resumeToken: parsed.resumeToken,
+          joinToken: parsed.joinToken,
+        });
+      });
+    } catch {
+      // ignore
     }
+    return () => {
+      cancelled = true;
+    };
   }, [session, code, client]);
 
   const isHost = session?.role === "host";
@@ -66,7 +70,6 @@ export function HostLobby() {
     const { schedule, chirpSpec } = buildCalibrationSchedule(nodeIds, hostNow, {
       reps: 1,
     });
-    setMicBanner(true);
     client.send({ type: "calib.prepare", sessionId });
     setTimeout(() => {
       client.send({
@@ -79,6 +82,10 @@ export function HostLobby() {
     }, 400);
     void PROTOCOL_VERSION;
   }
+
+  useEffect(() => {
+    setMicBanner(state.calib.micOn);
+  }, [state.calib.micOn]);
 
   if (state.status === "error" && state.errorCode === "UNREACHABLE") {
     return (

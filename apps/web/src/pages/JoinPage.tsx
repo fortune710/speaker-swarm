@@ -87,7 +87,11 @@ export function JoinPage() {
         />
         <button
           className="btn"
-          disabled={ui === "connecting" || (code.length === 4 && !codeValid)}
+          disabled={
+            ui === "connecting" ||
+            ui === "joined" ||
+            (code.length === 4 && !codeValid)
+          }
           onClick={() => void onJoinTap()}
         >
           {ui === "connecting"

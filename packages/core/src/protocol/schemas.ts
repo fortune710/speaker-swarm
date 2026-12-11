@@ -89,18 +89,21 @@ export const relaySchema = envelopeBase.extend({
   type: z.literal("relay"),
   to: z.union([z.literal("*"), z.string().min(1)]),
   payload: z.unknown(),
+  from: z.string().min(1).optional(),
 });
 
 export const rtcOfferSchema = envelopeBase.extend({
   type: z.literal("rtc.offer"),
   to: z.string().min(1),
   sdp: z.string().min(1),
+  from: z.string().min(1).optional(),
 });
 
 export const rtcAnswerSchema = envelopeBase.extend({
   type: z.literal("rtc.answer"),
   to: z.string().min(1),
   sdp: z.string().min(1),
+  from: z.string().min(1).optional(),
 });
 
 export const rtcIceSchema = envelopeBase.extend({
@@ -109,6 +112,7 @@ export const rtcIceSchema = envelopeBase.extend({
   candidate: z.string(),
   sdpMid: z.string().nullable().optional(),
   sdpMLineIndex: z.number().nullable().optional(),
+  from: z.string().min(1).optional(),
 });
 
 export const errorSchema = envelopeBase.extend({
@@ -253,7 +257,7 @@ export const calibMeasurementSchema = z.object({
 export const calibReportSchema = envelopeBase.extend({
   type: z.literal("calib.report"),
   sessionId: z.string().min(1),
-  measurements: z.array(calibMeasurementSchema),
+  measurements: z.array(calibMeasurementSchema).max(64),
 });
 
 export const calibDoneSchema = envelopeBase.extend({

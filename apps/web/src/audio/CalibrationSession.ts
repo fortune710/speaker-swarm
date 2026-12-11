@@ -1,0 +1,198 @@
+import { renderChirp, type ChirpSpec } from "@swarm/core";
+import { AudioEngine } from "./AudioEngine";
+import { MicCapture } from "./MicCapture";
+import type { SignalingClient } from "../signaling/SignalingClient";
+
+export type CalibUiState = {
+  active: boolean;
+  micOn: boolean;
+  sessionId: string | null;
+};
+
+type Listener = (s: CalibUiState) => void;
+
+/**
+ * Client-side calibration orchestrator: mic capture + chirp emit + worklet detect.
+ */
+export class CalibrationSession {
+  private mic = new MicCapture();
+  private state: CalibUiState = { active: false, micOn: false, sessionId: null };
+  private listeners = new Set<Listener>();
+  private workletNode: AudioWorkletNode | null = null;
+  private sourceNode: MediaStreamAudioSourceNode | null = null;
+
+  constructor(
+    private readonly client: SignalingClient,
+    private readonly getNodeId: () => string | undefined,
+    private readonly engine: AudioEngine = AudioEngine.get(),
+  ) {}
+
+  subscribe(fn: Listener): () => void {
+    this.listeners.add(fn);
+    fn(this.state);
+    return () => this.listeners.delete(fn);
+  }
+
+  private setState(partial: Partial<CalibUiState>): void {
+    this.state = { ...this.state, ...partial };
+    for (const l of this.listeners) l(this.state);
+  }
+
+  async onPrepare(sessionId: string): Promise<void> {
+    this.setState({ active: true, sessionId, micOn: false });
+    try {
+      const result = await this.mic.start();
+      this.setState({ micOn: true });
+      await this.ensureWorklet();
+      this.client.send({
+        type: "calib.ready",
+        sessionId,
+        mic: "ok",
+        constraintsHonored: result.constraintsHonored,
+      });
+    } catch (err) {
+      const denied =
+        err instanceof DOMException &&
+        (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+      this.client.send({
+        type: "calib.ready",
+        sessionId,
+        mic: denied ? "denied" : "error",
+        constraintsHonored: false,
+      });
+      this.cleanup();
+    }
+  }
+
+  async onStart(msg: {
+    sessionId: string;
+    schedule: Array<{ nodeId: string; hostTimeMs: number; rep: number }>;
+    chirpSpec: ChirpSpec;
+    reps: number;
+  }): Promise<void> {
+    const nodeId = this.getNodeId();
+    if (!nodeId) return;
+    await this.ensureWorklet();
+
+    const mySlots = msg.schedule.filter((s) => s.nodeId === nodeId);
+    // Schedule chirp emits for our slots
+    for (const slot of mySlots) {
+      const delay = Math.max(0, slot.hostTimeMs - (performance.now() + performance.timeOrigin));
+      setTimeout(() => {
+        void this.emitChirp(msg.chirpSpec);
+      }, delay);
+    }
+
+    // Configure detector slots (frame estimates from host times — approximate)
+    const sr = this.engine.ctx.sampleRate;
+    const nowCtx = this.engine.ctx.currentTime;
+    const slots = msg.schedule.map((s) => {
+      const relSec =
+        (s.hostTimeMs - (performance.now() + performance.timeOrigin)) / 1000;
+      const startFrame = Math.round((nowCtx + relSec) * sr);
+      const endFrame = startFrame + Math.round(0.45 * sr);
+      return {
+        startFrame,
+        endFrame,
+        emitterNodeId: s.nodeId,
+        rep: s.rep,
+        emitTimeSec: relSec + nowCtx,
+      };
+    });
+    this.workletNode?.port.postMessage({ type: "configure", chirpSpec: msg.chirpSpec });
+    this.workletNode?.port.postMessage({ type: "slots", slots });
+
+    const measurements: Array<{
+      emitterNodeId: string;
+      rep: number;
+      toaHostMs: number;
+      tdoaMs?: number;
+      confidence: number;
+      peakSample?: number;
+    }> = [];
+
+    const onMsg = (ev: MessageEvent) => {
+      const data = ev.data as {
+        type: string;
+        emitterNodeId: string;
+        rep: number;
+        toaHostMs?: number;
+        tdoaMs?: number;
+        confidence: number;
+        peakSample?: number;
+        rejected?: boolean;
+      };
+      if (data.type !== "measurement" || data.rejected) return;
+      measurements.push({
+        emitterNodeId: data.emitterNodeId,
+        rep: data.rep,
+        toaHostMs: data.toaHostMs ?? 0,
+        tdoaMs: data.tdoaMs,
+        confidence: data.confidence,
+        peakSample: data.peakSample,
+      });
+    };
+    this.workletNode?.port.addEventListener("message", onMsg);
+
+    const last = msg.schedule[msg.schedule.length - 1];
+    const doneAt = last
+      ? Math.max(0, last.hostTimeMs - (performance.now() + performance.timeOrigin) + 600)
+      : 8000;
+    setTimeout(() => {
+      this.workletNode?.port.removeEventListener("message", onMsg);
+      this.client.send({
+        type: "calib.report",
+        sessionId: msg.sessionId,
+        measurements,
+      });
+      this.cleanup();
+    }, doneAt);
+  }
+
+  onCancel(): void {
+    this.cleanup();
+  }
+
+  onDone(): void {
+    this.cleanup();
+  }
+
+  private async ensureWorklet(): Promise<void> {
+    if (this.workletNode) return;
+    await this.engine.ctx.audioWorklet.addModule("/worklets/chirpDetector.worklet.js");
+    this.workletNode = new AudioWorkletNode(this.engine.ctx, "chirp-detector");
+    const stream = this.mic.getStream();
+    if (stream) {
+      this.sourceNode = this.engine.ctx.createMediaStreamSource(stream);
+      this.sourceNode.connect(this.workletNode);
+    }
+  }
+
+  private async emitChirp(spec: ChirpSpec): Promise<void> {
+    const pcm = renderChirp(spec, this.engine.ctx.sampleRate);
+    const buf = this.engine.ctx.createBuffer(1, pcm.length, this.engine.ctx.sampleRate);
+    buf.copyToChannel(new Float32Array(pcm), 0);
+    const src = this.engine.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.engine.gain);
+    src.start();
+  }
+
+  private cleanup(): void {
+    this.workletNode?.port.postMessage({ type: "stop" });
+    try {
+      this.sourceNode?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      this.workletNode?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.sourceNode = null;
+    this.workletNode = null;
+    this.mic.stop();
+    this.setState({ active: false, micOn: false, sessionId: null });
+  }
+}

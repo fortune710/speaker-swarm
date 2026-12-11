@@ -64,7 +64,9 @@ export class MatchedFilter {
       this.xIm[i] = ai * br - ar * bi;
     }
     this.fft.inverse(this.xRe, this.xIm);
-    for (let i = 0; i < this.hop; i++) this.corr[i] = this.xRe[ol + i]!;
+    // Valid linear lags are indices 0..hop-1 of the IFFT output for this
+    // conjugate-spectrum correlation (not the circularly wrapped tail).
+    for (let i = 0; i < this.hop; i++) this.corr[i] = this.xRe[i]!;
     return this.corr;
   }
 
