@@ -21,6 +21,38 @@ export interface RoomRecord {
   currentAssetId: string | null;
 }
 
+/** Durable calibrated layout + latency + surround settings (DEF-201–209). */
+export interface RoomDurableState {
+  layoutNodes: Array<{
+    nodeId: string;
+    position: { x: number; y: number };
+    uncertaintyM: number;
+    calibrated: boolean;
+    manualOverride?: boolean;
+  }>;
+  layoutTransform: { rotationRad: number; flipX: boolean; flipY: boolean };
+  manualOverrides: Record<string, { x: number; y: number }>;
+  latencyByNode: Record<
+    string,
+    {
+      measuredOutputLatencyMs: number;
+      delayTrimMs: number;
+      sessionId: string;
+      calibratedAtHostMs: number;
+      skewWarning: boolean;
+    }
+  >;
+  surround: {
+    enabled: boolean;
+    presetId: "noop" | "gentle_drift" | "room_orbit";
+    intensity: "subtle" | "balanced" | "dramatic";
+    speed: "slow" | "medium" | "dynamic";
+    epochHostMs: number;
+  };
+  /** Host preference when a node reports low battery. */
+  lowBatteryPolicy: "keep" | "drop";
+}
+
 /** Durable node record — WebSocket stays process-local. */
 export interface NodeRecord {
   nodeId: string;
@@ -81,7 +113,29 @@ export interface StateStore {
   getTombstone(code: string): Promise<Tombstone | null>;
   deleteTombstone(code: string): Promise<void>;
 
+  // --- Durable layout / latency / surround (DEF-201+) ---
+  putRoomState(code: string, state: RoomDurableState, ttlMs: number): Promise<void>;
+  getRoomState(code: string): Promise<RoomDurableState | null>;
+  deleteRoomState(code: string): Promise<void>;
+
   close(): Promise<void>;
+}
+
+export function defaultRoomDurableState(): RoomDurableState {
+  return {
+    layoutNodes: [],
+    layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
+    manualOverrides: {},
+    latencyByNode: {},
+    surround: {
+      enabled: false,
+      presetId: "gentle_drift",
+      intensity: "subtle",
+      speed: "medium",
+      epochHostMs: 0,
+    },
+    lowBatteryPolicy: "keep",
+  };
 }
 
 export const TOMBSTONE_TTL_MS = 24 * 60 * 60 * 1000;

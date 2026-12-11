@@ -86,8 +86,10 @@ export class RoomRegistry {
   async close(code: string, reason: TombstoneReason): Promise<Room | undefined> {
     const room = this.rooms.get(code);
     if (!room) return undefined;
+    room.session.stopSpatialLoop();
     this.rooms.delete(code);
     await this.store.deleteRoom(code);
+    await this.store.deleteRoomState(code);
     await this.store.clearNodes(code);
     await this.store.clearAssets(code);
     await this.store.putTombstone(

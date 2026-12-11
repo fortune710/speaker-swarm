@@ -252,13 +252,90 @@ export class MessageRouter {
         this.broadcastReadiness(room, msg.assetId);
         break;
       case "calib.prepare":
+        room.session.clearCalibSession();
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        break;
       case "calib.start":
       case "calib.cancel":
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.ready":
-      case "calib.report":
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
+        break;
+      case "calib.report":
+        room.session.ingestCalibReport(client.nodeId, msg.measurements);
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
+        break;
+      case "layout.override":
+        room.session.overridePosition(msg.nodeId, msg.position);
+        break;
+      case "layout.transform":
+        room.session.setTransform(msg.rotationRad, msg.flipX, msg.flipY);
+        break;
+      case "layout.reset":
+        room.session.resetManual(msg.nodeId);
+        break;
+      case "latency.report":
+        room.session.reportLatency(
+          client.nodeId,
+          msg.measuredOutputLatencyMs,
+          msg.sessionId,
+        );
+        break;
+      case "delay.trim":
+        room.session.setDelayTrim(msg.nodeId, msg.delayTrimMs);
+        break;
+      case "surround.set":
+        room.session.setSurround({
+          enabled: msg.enabled,
+          presetId: msg.presetId,
+          intensity: msg.intensity,
+          speed: msg.speed,
+        });
+        break;
+      case "throw.intent":
+        if (!room.throwAllowed && client.role !== "host") {
+          room.send(
+            client.nodeId,
+            errorMsg("FORBIDDEN", "Throwing is disabled by the host", msg.id),
+          );
+          break;
+        }
+        room.session.startThrow(
+          client.nodeId,
+          msg.soundId,
+          msg.origin,
+          msg.velocity,
+          msg.targetNodeId,
+          msg.hostTimeMs,
+        );
+        break;
+      case "node.health":
+        room.broadcast(
+          {
+            v: PROTOCOL_VERSION,
+            type: "presence.delta",
+            updated: [
+              {
+                ...room.toPresence(client),
+                health: msg.status,
+                batteryLevel: msg.batteryLevel,
+                connected: msg.status !== "offline",
+              },
+            ],
+          },
+          client.nodeId,
+        );
+        if (
+          msg.status === "low_battery" &&
+          room.session.durable.lowBatteryPolicy === "drop"
+        ) {
+          // Soft-degrade: mark inactive for spatial redistribution via health
+          room.session.ensureSpatialLoop();
+        }
+        break;
+      case "demo.play":
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       default:
         break;
@@ -410,6 +487,38 @@ export class MessageRouter {
         });
       }
     }
+
+    // Catch-up durable layout / latency / surround for late joiners
+    if (room.session.durable.layoutNodes.length) {
+      room.send(client.nodeId, {
+        v: PROTOCOL_VERSION,
+        type: "layout.update",
+        nodes: room.session.durable.layoutNodes,
+        transform: room.session.durable.layoutTransform,
+      });
+    }
+    const latencyNodes = Object.entries(room.session.durable.latencyByNode).map(
+      ([nodeId, s]) => ({
+        nodeId,
+        measuredOutputLatencyMs: s.measuredOutputLatencyMs,
+        delayTrimMs: s.delayTrimMs,
+        skewWarning: s.skewWarning,
+        sessionId: s.sessionId,
+        calibratedAtHostMs: s.calibratedAtHostMs,
+      }),
+    );
+    if (latencyNodes.length) {
+      room.send(client.nodeId, {
+        v: PROTOCOL_VERSION,
+        type: "latency.state",
+        nodes: latencyNodes,
+      });
+    }
+    room.send(client.nodeId, {
+      v: PROTOCOL_VERSION,
+      type: "surround.state",
+      ...room.session.durable.surround,
+    });
   }
 
   private async onLeave(room: Room, client: ConnectedClient): Promise<void> {

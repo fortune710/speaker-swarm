@@ -2,6 +2,7 @@ import type { RoomAsset } from "../Room";
 import type {
   NodeRecord,
   ResumePending,
+  RoomDurableState,
   RoomRecord,
   StateStore,
   Tombstone,
@@ -28,6 +29,7 @@ export class MemoryStateStore implements StateStore {
   private resumes = new Map<string, Expiring<ResumePending>>();
   private assets = new Map<string, Map<string, Expiring<RoomAsset>>>();
   private tombstones = new Map<string, Expiring<Tombstone>>();
+  private roomStates = new Map<string, Expiring<RoomDurableState>>();
 
   private now(): number {
     return Date.now();
@@ -71,6 +73,7 @@ export class MemoryStateStore implements StateStore {
     this.rooms.delete(code);
     this.nodes.delete(code);
     this.assets.delete(code);
+    this.roomStates.delete(code);
     for (const key of [...this.resumes.keys()]) {
       if (key.startsWith(`${code}:`)) this.resumes.delete(key);
     }
@@ -222,11 +225,32 @@ export class MemoryStateStore implements StateStore {
     this.tombstones.delete(code);
   }
 
+  async putRoomState(code: string, state: RoomDurableState, ttlMs: number): Promise<void> {
+    this.roomStates.set(code, {
+      value: structuredClone(state),
+      expiresAt: ttlMs > 0 ? this.now() + ttlMs : null,
+    });
+  }
+
+  async getRoomState(code: string): Promise<RoomDurableState | null> {
+    const entry = this.roomStates.get(code);
+    if (!alive(entry, this.now())) {
+      this.roomStates.delete(code);
+      return null;
+    }
+    return structuredClone(entry.value);
+  }
+
+  async deleteRoomState(code: string): Promise<void> {
+    this.roomStates.delete(code);
+  }
+
   async close(): Promise<void> {
     this.rooms.clear();
     this.nodes.clear();
     this.resumes.clear();
     this.assets.clear();
     this.tombstones.clear();
+    this.roomStates.clear();
   }
 }
