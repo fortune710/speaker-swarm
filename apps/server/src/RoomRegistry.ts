@@ -3,32 +3,34 @@ import { randomInt } from "node:crypto";
 import type { ServerConfig } from "./config";
 import { serverNowMs } from "./config";
 import { Room } from "./Room";
+import { createStateStore } from "./store/create";
+import type { StateStore, TombstoneReason } from "./store/types";
+import { TOMBSTONE_TTL_MS } from "./store/types";
 import { signJoinToken } from "./tokens";
 
-export type TombstoneReason = "host_left" | "idle" | "explicit";
-
-export interface Tombstone {
-  code: string;
-  expiredAt: number;
-  reason: TombstoneReason;
-}
+export type { TombstoneReason } from "./store/types";
+export type { Tombstone } from "./store/types";
 
 export class RoomRegistry {
+  /** Process-local Room instances (hold live WebSocket refs). */
   private rooms = new Map<string, Room>();
-  private tombstones = new Map<string, Tombstone>();
   private readonly config: ServerConfig;
+  readonly store: StateStore;
 
-  constructor(config: ServerConfig) {
+  constructor(config: ServerConfig, store?: StateStore) {
     this.config = config;
+    this.store = store ?? createStateStore(config);
   }
 
-  create(): Room {
+  async create(): Promise<Room> {
     let code = "";
     for (let attempt = 0; attempt < 64; attempt++) {
       code = generateRoomCode((max) => randomInt(max));
-      if (!this.rooms.has(code) && !this.tombstones.has(code)) break;
+      const existing = this.rooms.has(code) || (await this.store.getRoom(code));
+      const tomb = await this.store.getTombstone(code);
+      if (!existing && !tomb) break;
     }
-    if (this.rooms.has(code)) {
+    if (this.rooms.has(code) || (await this.store.getRoom(code))) {
       throw new Error("Failed to allocate room code");
     }
     const joinToken = signJoinToken(this.config.joinTokenSecret, {
@@ -41,9 +43,24 @@ export class RoomRegistry {
       maxNodes: this.config.maxNodes,
       resumeGraceMs: this.config.resumeGraceMs,
       idleTimeoutMs: this.config.idleTimeoutMs,
+      store: this.store,
+      assetTtlMs: this.config.assetTtlMs,
     });
     this.rooms.set(code, room);
-    this.tombstones.delete(code);
+    await this.store.deleteTombstone(code);
+    await this.store.putRoom(
+      {
+        code,
+        joinToken,
+        createdAt: room.createdAt,
+        lastActivityMs: room.lastActivityMs,
+        hostNodeId: null,
+        maxNodes: this.config.maxNodes,
+        throwAllowed: false,
+        currentAssetId: null,
+      },
+      this.config.idleTimeoutMs,
+    );
     return room;
   }
 
@@ -51,22 +68,36 @@ export class RoomRegistry {
     return this.rooms.get(code);
   }
 
-  lookup(code: string): { room: Room } | { error: "ROOM_NOT_FOUND" | "ROOM_EXPIRED" } {
+  async lookup(
+    code: string,
+  ): Promise<{ room: Room } | { error: "ROOM_NOT_FOUND" | "ROOM_EXPIRED" }> {
     const room = this.rooms.get(code);
     if (room) return { room };
-    if (this.tombstones.has(code)) return { error: "ROOM_EXPIRED" };
+    const tomb = await this.store.getTombstone(code);
+    if (tomb) return { error: "ROOM_EXPIRED" };
+    // Room may have expired via Redis TTL
+    const meta = await this.store.getRoom(code);
+    if (!meta) return { error: "ROOM_NOT_FOUND" };
+    // Metadata exists but this process has no live sockets — treat as not found
+    // for join (single-process Phase 1). Multi-instance sticky routing is future work.
     return { error: "ROOM_NOT_FOUND" };
   }
 
-  close(code: string, reason: TombstoneReason): Room | undefined {
+  async close(code: string, reason: TombstoneReason): Promise<Room | undefined> {
     const room = this.rooms.get(code);
     if (!room) return undefined;
     this.rooms.delete(code);
-    this.tombstones.set(code, {
-      code,
-      expiredAt: serverNowMs(),
-      reason,
-    });
+    await this.store.deleteRoom(code);
+    await this.store.clearNodes(code);
+    await this.store.clearAssets(code);
+    await this.store.putTombstone(
+      {
+        code,
+        expiredAt: serverNowMs(),
+        reason,
+      },
+      TOMBSTONE_TTL_MS,
+    );
     return room;
   }
 
@@ -74,21 +105,19 @@ export class RoomRegistry {
     return [...this.rooms.values()];
   }
 
-  /** Sweep idle rooms and expired resume tokens / tombstones. */
-  sweep(now = serverNowMs()): Room[] {
+  /** Sweep idle rooms. Tombstone TTLs are handled by the store (Redis EXPIRE / memory expiry). */
+  async sweep(now = serverNowMs()): Promise<Room[]> {
     const closed: Room[] = [];
     for (const room of this.rooms.values()) {
       if (room.isIdle(now)) {
         closed.push(room);
-        this.close(room.code, "idle");
-      }
-    }
-    // Drop old tombstones after 24h
-    for (const [code, t] of this.tombstones) {
-      if (now - t.expiredAt > 24 * 60 * 60 * 1000) {
-        this.tombstones.delete(code);
+        await this.close(room.code, "idle");
       }
     }
     return closed;
+  }
+
+  async dispose(): Promise<void> {
+    await this.store.close();
   }
 }

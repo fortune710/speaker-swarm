@@ -12,6 +12,10 @@ export interface ServerConfig {
   assetTtlMs: number;
   maxAssetBytes: number;
   assetDir: string;
+  /** When set, durable room metadata uses RedisStateStore. */
+  redisUrl?: string;
+  /** Redis key prefix (default `swarm:`). */
+  redisKeyPrefix: string;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): ServerConfig {
@@ -29,6 +33,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     assetTtlMs: Number(env.ASSET_TTL_MS ?? 60 * 60 * 1000),
     maxAssetBytes: Number(env.MAX_ASSET_BYTES ?? 50 * 1024 * 1024),
     assetDir: env.ASSET_DIR ?? `${import.meta.dir}/../.data/assets`,
+    redisUrl: env.REDIS_URL || undefined,
+    redisKeyPrefix: env.REDIS_KEY_PREFIX ?? "swarm:",
   };
 }
 

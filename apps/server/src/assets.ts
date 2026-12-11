@@ -1,9 +1,14 @@
-import { createHash } from "node:crypto";
-import { mkdir, unlink, writeFile, readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import type { AssetBlobStore } from "./assets/blobStore";
+import { DiskAssetBlobStore } from "./assets/blobStore";
 import type { ServerConfig } from "./config";
 import type { Room, RoomAsset } from "./Room";
+import type { StateStore } from "./store/types";
 import { randomId } from "./tokens";
+
+export { DiskAssetBlobStore } from "./assets/blobStore";
+export type { AssetBlobStore, AssetWriteResult, AssetWriteError } from "./assets/blobStore";
 
 const ALLOWED_MIME = new Set([
   "audio/mpeg",
@@ -18,39 +23,73 @@ const ALLOWED_MIME = new Set([
   "audio/aac",
 ]);
 
+export function isAllowedAssetMime(mime: string): boolean {
+  return ALLOWED_MIME.has(mime);
+}
+
 export async function ensureAssetDirs(config: ServerConfig): Promise<void> {
   await mkdir(config.assetDir, { recursive: true });
   await mkdir(join(import.meta.dir, "../public/assets"), { recursive: true });
 }
 
+export function createAssetBlobStore(config: ServerConfig): AssetBlobStore {
+  return DiskAssetBlobStore.fromConfig(config);
+}
+
+/**
+ * Stream an upload body to the blob store, hash incrementally, and
+ * persist durable asset metadata via StateStore. Never buffers the
+ * full file with `arrayBuffer()`.
+ */
 export async function saveRoomAsset(
   room: Room,
   config: ServerConfig,
-  body: ArrayBuffer,
+  body: ReadableStream<Uint8Array>,
   mime: string,
-): Promise<RoomAsset | { error: string }> {
+  blobStore: AssetBlobStore = createAssetBlobStore(config),
+  store?: StateStore,
+): Promise<RoomAsset | { error: string; status: 400 | 413 }> {
   if (!ALLOWED_MIME.has(mime)) {
-    return { error: `Unsupported MIME type: ${mime}` };
+    return { error: `Unsupported MIME type: ${mime}`, status: 400 };
   }
-  if (body.byteLength > config.maxAssetBytes) {
-    return { error: `Asset exceeds ${config.maxAssetBytes} byte cap` };
+
+  if (!body) {
+    return { error: "Missing request body", status: 400 };
   }
-  const sha256 = createHash("sha256").update(Buffer.from(body)).digest("hex");
+
   const assetId = randomId(12);
-  const dir = join(config.assetDir, room.code);
-  await mkdir(dir, { recursive: true });
-  const path = join(dir, `${assetId}`);
-  await writeFile(path, Buffer.from(body));
+  const written = await blobStore.writeFromStream({
+    roomCode: room.code,
+    assetId,
+    body,
+    maxBytes: config.maxAssetBytes,
+  });
+
+  if ("error" in written) {
+    return written;
+  }
+
   const asset: RoomAsset = {
     assetId,
-    path,
+    path: written.path,
     mime,
-    sha256,
-    bytes: body.byteLength,
+    sha256: written.sha256,
+    bytes: written.bytes,
     createdAt: Date.now(),
   };
+
   room.assets.set(assetId, asset);
   room.currentAssetId = assetId;
+
+  if (store) {
+    await store.putAsset(room.code, asset, config.assetTtlMs);
+    await store.patchRoom(
+      room.code,
+      { currentAssetId: assetId, lastActivityMs: room.lastActivityMs },
+      config.idleTimeoutMs,
+    );
+  }
+
   return asset;
 }
 
@@ -58,8 +97,12 @@ export async function saveRoomAsset(
 export async function cleanupExpiredAssets(
   _rooms: Room[],
   config: ServerConfig,
+  blobStore?: AssetBlobStore,
+  store?: StateStore,
 ): Promise<void> {
   const now = Date.now();
+  const blobs = blobStore ?? createAssetBlobStore(config);
+
   try {
     const roomDirs = await readdir(config.assetDir);
     for (const code of roomDirs) {
@@ -77,7 +120,14 @@ export async function cleanupExpiredAssets(
         try {
           const fs = await stat(path);
           if (now - fs.mtimeMs > config.assetTtlMs) {
-            await unlink(path);
+            await blobs.delete(path);
+            if (store) {
+              // file name is assetId (or assetId.partial)
+              const assetId = file.endsWith(".partial")
+                ? file.slice(0, -".partial".length)
+                : file;
+              await store.deleteAsset(code, assetId);
+            }
           }
         } catch {
           // ignore
@@ -93,7 +143,24 @@ export async function cleanupExpiredAssets(
     for (const [id, asset] of room.assets) {
       if (now - asset.createdAt > config.assetTtlMs) {
         room.assets.delete(id);
+        if (store) await store.deleteAsset(room.code, id);
       }
     }
   }
+}
+
+/** Best-effort delete of all blobs for a closed room. */
+export async function purgeRoomAssets(
+  room: Room,
+  blobStore: AssetBlobStore,
+): Promise<void> {
+  for (const asset of room.assets.values()) {
+    await blobStore.delete(asset.path);
+    try {
+      await unlink(asset.path);
+    } catch {
+      // ignore
+    }
+  }
+  room.assets.clear();
 }

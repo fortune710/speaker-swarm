@@ -18,6 +18,17 @@ bun run dev
 - Web: http://localhost:5173  
 - Signaling: http://localhost:8787 (`/healthz`, `/ws`)
 
+### Optional Redis (production / multi-room)
+
+By default the signaling server uses an in-memory `StateStore` (zero config). Set `REDIS_URL` to back room metadata, resume tokens, asset descriptors, and `ROOM_EXPIRED` tombstones with Redis TTLs — WebSocket sockets stay process-local.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `REDIS_URL` | _(unset)_ | e.g. `redis://127.0.0.1:6379` |
+| `REDIS_KEY_PREFIX` | `swarm:` | Redis key namespace |
+
+See [docs/redis-state-store.md](docs/redis-state-store.md) and [docs/asset-blob-store.md](docs/asset-blob-store.md) (streamed uploads / S3 extension point).
+
 ## Scripts
 
 | Command | Description |
