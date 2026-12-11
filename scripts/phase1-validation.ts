@@ -12,7 +12,7 @@ import {
   type Vec2,
   type PairMeasurement,
   type DevicePose,
-} from "../src/index.ts";
+} from "../packages/core/src/index.ts";
 
 function mulberry32(seed: number): () => number {
   return () => {
