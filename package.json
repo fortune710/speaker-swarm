@@ -12,6 +12,7 @@
     "test": "bun run --filter '*' test",
     "test:load": "bun run apps/server/scripts/load.ts",
     "test:clock": "bun run apps/server/scripts/clock-harness.ts",
+    "test:phase1": "bun run packages/core/scripts/phase1-validation.ts",
     "ci": "bun run lint && bun run typecheck && bun run test && bun run build"
   },
   "devDependencies": {

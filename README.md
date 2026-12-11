@@ -43,4 +43,14 @@ See [docs/redis-state-store.md](docs/redis-state-store.md) and [docs/asset-blob-
 
 ## Phase 1 issues
 
-Implements DEF-191 … DEF-200 (scaffold, signaling, host/join UI, roles, clock sync, playback, assets, calibration, chirp DSP).
+Implements DEF-191 … DEF-215 (scaffold through validation): signaling, host/join UI,
+roles, clock sync, playback, assets, calibration, chirp DSP, layout solver, latency
+calibration, room map, manual layout / trim, audio sources, device health, spatial
+mixer, Dynamic Surround + presets, swipe-to-throw, trajectory physics, demos /
+soundboard, metrics harness, and Phase 1 validation scripts.
+
+```bash
+bun run test:phase1
+```
+
+See [docs/phase1-validation.md](docs/phase1-validation.md).
