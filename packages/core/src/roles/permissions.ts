@@ -3,14 +3,14 @@ import type { MessageType, Role } from "../protocol/types";
 /**
  * Declarative permission matrix shared by server enforcement and web UI gating.
  *
- * Owner decision (DEF-195): Host-only controls for now.
+ * Owner decision (DEF-195 / DEF-204 / DEF-209): Host-only controls for now.
  * Co-Controllers (`controller`) cannot change surround/preset/intensity/speed,
- * calibration, audio source, roles, or kick — only Hosts have control
- * permissions. Throw launch is allowed for nodes only when Host enables it
- * via `room.permissions` (checked separately with room state).
+ * layout overrides, calibration, audio source, roles, or kick — only Hosts have
+ * control permissions. Throw launch is allowed for nodes only when Host enables
+ * it via `room.permissions` (checked separately with room state).
  *
  * Controllers are included in the matrix structure so permissions can be
- * opened later without redesigning the API.
+ * opened later without redesigning the API — see {@link FUTURE_CONTROLLER_CONTROLS}.
  */
 export const PERMISSIONS: Record<MessageType, Role[]> = {
   // Session lifecycle — any connected role can create/join/leave/ping
@@ -45,17 +45,42 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "calib.start": ["host"],
   "calib.cancel": ["host"],
   "calib.done": ["host"],
+  "layout.update": ["host"],
+  "layout.override": ["host"],
+  "layout.transform": ["host"],
+  "layout.reset": ["host"],
+  "delay.trim": ["host"],
+  "surround.set": ["host"],
+  "surround.state": ["host"],
+  "spatial.frame": ["host"],
+  "demo.play": ["host"],
 
-  // Nodes report readiness / measurements
+  // Nodes report readiness / measurements / health / throws (when permitted)
   "asset.ready": ["host", "controller", "node"],
   "asset.failed": ["host", "controller", "node"],
   "calib.ready": ["host", "controller", "node"],
   "calib.report": ["host", "controller", "node"],
+  "latency.report": ["host", "controller", "node"],
+  "latency.state": ["host", "controller", "node"],
+  "node.health": ["host", "controller", "node"],
+  "throw.intent": ["host", "controller", "node"],
+  "throw.state": ["host", "controller", "node"],
 };
 
-/** Future Co-Controller control messages — currently Host-only; listed for later enablement. */
+/**
+ * Future Co-Controller control messages — currently Host-only; listed so
+ * Co-Controller permissions can be flipped on later without redesign.
+ */
 export const FUTURE_CONTROLLER_CONTROLS: MessageType[] = [
-  // When enabled: surround mode / preset / intensity / speed would land here.
+  "layout.override",
+  "layout.transform",
+  "layout.reset",
+  "delay.trim",
+  "surround.set",
+  "demo.play",
+  "transport.play",
+  "transport.pause",
+  "transport.seek",
 ];
 
 export function can(role: Role, type: MessageType): boolean {

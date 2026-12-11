@@ -25,6 +25,24 @@ export const presenceNodeSchema = z.object({
   lastSeenHostMs: z.number(),
   calibrated: z.boolean().optional(),
   throwAllowed: z.boolean().optional(),
+  health: z.enum(["ok", "degraded", "offline", "low_battery"]).optional(),
+  batteryLevel: z.number().min(0).max(1).optional(),
+  outputLatencyMs: z.number().optional(),
+  delayTrimMs: z.number().optional(),
+  skewWarning: z.boolean().optional(),
+});
+
+export const vec2Schema = z.object({
+  x: z.number(),
+  y: z.number(),
+});
+
+export const layoutNodeSchema = z.object({
+  nodeId: z.string().min(1),
+  position: vec2Schema,
+  uncertaintyM: z.number().nonnegative().default(0.5),
+  calibrated: z.boolean().default(false),
+  manualOverride: z.boolean().optional(),
 });
 
 export const roomCreateSchema = envelopeBase.extend({
@@ -265,6 +283,130 @@ export const calibDoneSchema = envelopeBase.extend({
   sessionId: z.string().min(1),
 });
 
+export const layoutUpdateSchema = envelopeBase.extend({
+  type: z.literal("layout.update"),
+  nodes: z.array(layoutNodeSchema),
+  mode: z.enum(["mds", "line", "point", "empty", "manual"]).optional(),
+  transform: z
+    .object({
+      rotationRad: z.number().default(0),
+      flipX: z.boolean().default(false),
+      flipY: z.boolean().default(false),
+    })
+    .optional(),
+});
+
+export const layoutOverrideSchema = envelopeBase.extend({
+  type: z.literal("layout.override"),
+  nodeId: z.string().min(1),
+  position: vec2Schema,
+});
+
+export const layoutTransformSchema = envelopeBase.extend({
+  type: z.literal("layout.transform"),
+  rotationRad: z.number(),
+  flipX: z.boolean(),
+  flipY: z.boolean(),
+});
+
+export const layoutResetSchema = envelopeBase.extend({
+  type: z.literal("layout.reset"),
+  nodeId: z.string().min(1).optional(),
+});
+
+export const latencyReportSchema = envelopeBase.extend({
+  type: z.literal("latency.report"),
+  sessionId: z.string().min(1),
+  measuredOutputLatencyMs: z.number().nonnegative(),
+  confidence: z.number().min(0).max(1).default(1),
+});
+
+export const latencyStateSchema = envelopeBase.extend({
+  type: z.literal("latency.state"),
+  nodes: z.array(
+    z.object({
+      nodeId: z.string().min(1),
+      measuredOutputLatencyMs: z.number(),
+      delayTrimMs: z.number().default(0),
+      skewWarning: z.boolean().default(false),
+      sessionId: z.string().optional(),
+      calibratedAtHostMs: z.number().optional(),
+    }),
+  ),
+});
+
+export const delayTrimSchema = envelopeBase.extend({
+  type: z.literal("delay.trim"),
+  nodeId: z.string().min(1),
+  delayTrimMs: z.number().min(-50).max(50),
+});
+
+export const surroundSetSchema = envelopeBase.extend({
+  type: z.literal("surround.set"),
+  enabled: z.boolean().optional(),
+  presetId: z.enum(["noop", "gentle_drift", "room_orbit"]).optional(),
+  intensity: z.enum(["subtle", "balanced", "dramatic"]).optional(),
+  speed: z.enum(["slow", "medium", "dynamic"]).optional(),
+});
+
+export const surroundStateSchema = envelopeBase.extend({
+  type: z.literal("surround.state"),
+  enabled: z.boolean(),
+  presetId: z.enum(["noop", "gentle_drift", "room_orbit"]),
+  intensity: z.enum(["subtle", "balanced", "dramatic"]),
+  speed: z.enum(["slow", "medium", "dynamic"]),
+  epochHostMs: z.number(),
+});
+
+export const spatialFrameSchema = envelopeBase.extend({
+  type: z.literal("spatial.frame"),
+  hostTimeMs: z.number(),
+  soundId: z.string().default("primary"),
+  position: vec2Schema,
+  mixes: z.array(
+    z.object({
+      nodeId: z.string().min(1),
+      gain: z.number(),
+      pan: z.number().default(0),
+      delayMs: z.number().default(0),
+      playbackRate: z.number().default(1),
+    }),
+  ),
+});
+
+export const throwIntentSchema = envelopeBase.extend({
+  type: z.literal("throw.intent"),
+  soundId: z.string().min(1),
+  origin: vec2Schema,
+  velocity: vec2Schema,
+  targetNodeId: z.string().optional(),
+  hostTimeMs: z.number(),
+});
+
+export const throwStateSchema = envelopeBase.extend({
+  type: z.literal("throw.state"),
+  throwId: z.string().min(1),
+  soundId: z.string().min(1),
+  position: vec2Schema,
+  velocity: vec2Schema,
+  energy: z.number(),
+  alive: z.boolean(),
+  hostTimeMs: z.number(),
+});
+
+export const nodeHealthSchema = envelopeBase.extend({
+  type: z.literal("node.health"),
+  status: z.enum(["ok", "degraded", "offline", "low_battery"]),
+  batteryLevel: z.number().min(0).max(1).optional(),
+  visibility: z.enum(["visible", "hidden", "unknown"]).optional(),
+});
+
+export const demoPlaySchema = envelopeBase.extend({
+  type: z.literal("demo.play"),
+  demoId: z.enum(["flying_bee", "rolling_thunder", "ping_pong", "soundboard"]),
+  soundId: z.string().optional(),
+});
+
 export const pingSchema = envelopeBase.extend({
   type: z.literal("ping"),
 });
@@ -294,6 +436,15 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   calibStartSchema,
   calibCancelSchema,
   calibReportSchema,
+  layoutOverrideSchema,
+  layoutTransformSchema,
+  layoutResetSchema,
+  latencyReportSchema,
+  delayTrimSchema,
+  surroundSetSchema,
+  throwIntentSchema,
+  nodeHealthSchema,
+  demoPlaySchema,
   pingSchema,
 ]);
 
@@ -320,6 +471,12 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   calibCancelSchema,
   calibDoneSchema,
   roomPermissionsSchema,
+  layoutUpdateSchema,
+  latencyStateSchema,
+  surroundStateSchema,
+  spatialFrameSchema,
+  throwStateSchema,
+  demoPlaySchema,
   pongSchema,
 ]);
 

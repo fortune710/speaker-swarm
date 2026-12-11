@@ -101,7 +101,7 @@ export function solveLayout(input: SolverInput): SolveResult {
     input.measurements,
     temperatureC,
   );
-  let init = classicalMds(distances, 2);
+  const init = classicalMds(distances, 2);
   // Seed manual overrides into the initial guess.
   for (let i = 0; i < ids.length; i++) {
     const id = ids[i]!;
