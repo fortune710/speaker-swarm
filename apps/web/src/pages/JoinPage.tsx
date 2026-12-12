@@ -10,7 +10,10 @@ import {
   isWakeLockUnsupported,
   requestWakeLock,
 } from "../audio/wakeLock";
+import { BrandLogo } from "../brand/BrandLogo";
 import { RoomMap } from "../components/RoomMap";
+import { PillButton } from "../components/ui/PillButton";
+import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { mark } from "../lib/telemetry";
 import { getSignalingClient } from "../signaling/SignalingClient";
@@ -61,7 +64,6 @@ export function JoinPage() {
 
     setUi("connecting");
 
-    // Synchronously create/resume AudioEngine inside the gesture
     const engine = AudioEngine.get();
     await engine.unlock();
 
@@ -72,12 +74,20 @@ export function JoinPage() {
   }
 
   return (
-    <section className="join-page">
-      <div className="join-card panel">
-        <h1 className="brand" style={{ fontSize: "2rem" }}>
-          Swarm <span>Speaker</span>
-        </h1>
-        <p className="hint">Enter the room code or open a QR link.</p>
+    <section className="relative grid min-h-dvh place-items-center overflow-hidden bg-canvas px-4 py-8">
+      <div
+        className="pointer-events-none absolute inset-0"
+        aria-hidden
+        style={{
+          background:
+            "radial-gradient(800px 420px at 50% -20%, rgba(30,215,96,0.14), transparent 55%)",
+        }}
+      />
+      <PanelCard className="relative z-10 w-full max-w-md text-center shadow-dialog">
+        <div className="mb-2 flex justify-center">
+          <BrandLogo size="md" />
+        </div>
+        <p className="m-0 text-sm text-muted">Enter the room code or open a QR link.</p>
         <input
           value={code}
           onChange={(e) => setCode(normalizeRoomCode(e.target.value).slice(0, 4))}
@@ -86,9 +96,12 @@ export function JoinPage() {
           aria-label="Room code"
           autoCapitalize="characters"
           autoCorrect="off"
+          className="mt-4 w-full rounded-pill bg-elevated px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.35em] text-ink uppercase inset-ring"
         />
-        <button
-          className="btn"
+        <PillButton
+          className="mt-4 w-full"
+          variant="primary"
+          size="lg"
           disabled={
             ui === "connecting" ||
             ui === "joined" ||
@@ -101,21 +114,21 @@ export function JoinPage() {
             : ui === "joined"
               ? "Joined — sound enabled"
               : "Join & Enable Sound"}
-        </button>
+        </PillButton>
         {(localError || (ui === "error" && state.error)) && (
-          <p className="error">{localError ?? state.error}</p>
+          <p className="mt-3 text-sm text-danger">{localError ?? state.error}</p>
         )}
         {ui === "joined" && (
           <>
-            <p className="hint" style={{ marginTop: "1rem" }}>
+            <p className="mt-4 text-sm text-muted">
               {wakeOk === false || isWakeLockUnsupported()
                 ? "Keep this screen on for the best experience."
                 : "Screen wake lock active."}
             </p>
             {!state.throwAllowed && (
-              <p className="hint">Throwing is disabled by the host.</p>
+              <p className="text-sm text-muted">Throwing is disabled by the host.</p>
             )}
-            <div style={{ marginTop: "1rem", textAlign: "left" }}>
+            <div className="mt-4 text-left">
               <RoomMap
                 devices={state.nodes.map((n) => {
                   const layout = state.layout.find((l) => l.nodeId === n.nodeId);
@@ -140,11 +153,13 @@ export function JoinPage() {
                         },
                       ]
                     : []),
-                  ...state.throws.map((t) => ({
-                    id: t.throwId,
-                    x: t.position.x,
-                    y: t.position.y,
-                  })),
+                  ...state.throws.map((t) => (
+                    {
+                      id: t.throwId,
+                      x: t.position.x,
+                      y: t.position.y,
+                    }
+                  )),
                 ]}
                 onSwipe={
                   state.throwAllowed
@@ -164,10 +179,12 @@ export function JoinPage() {
             </div>
           </>
         )}
-        <p style={{ marginTop: "1.5rem" }}>
-          <Link to="/">Back</Link>
+        <p className="mt-6">
+          <Link to="/" className="text-sm font-semibold text-muted no-underline hover:text-ink">
+            Back
+          </Link>
         </p>
-      </div>
+      </PanelCard>
     </section>
   );
 }
