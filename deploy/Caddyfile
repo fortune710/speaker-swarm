@@ -1,0 +1,30 @@
+{
+	# Behind the shared HAProxy only TCP 80/443 are forwarded; don't advertise
+	# HTTP/3 (UDP) that clients could never reach.
+	servers {
+		protocols h1 h2
+	}
+}
+
+# SITE_ADDRESS: the public hostname (e.g. swarm.example.com).
+#   - A hostname: Caddy obtains and renews its own certificate. The HTTP-01
+#     challenge arrives through HAProxy's port-80 route for this hostname, and
+#     HTTP is redirected to HTTPS.
+#   - ":80": plain HTTP only (local testing; browsers need HTTPS for audio/mic).
+{$SITE_ADDRESS} {
+	encode gzip
+
+	# Signaling server: WebSocket, REST, health, and the demo audio files.
+	# Caddy proxies WebSocket upgrades automatically.
+	@server path /ws /healthz /rooms/* /assets/demo.*
+	handle @server {
+		reverse_proxy server:8787
+	}
+
+	# Everything else is the built web app (single-page app fallback).
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -1,0 +1,151 @@
+name: Production Deployment
+
+# Deploys main to the shared VPS after CI succeeds on a push to main.
+# Same pattern as the other projects on the host: SSH in, fast-forward the
+# checkout at /root/speaker-swarm, and (re)start the Compose project. The host
+# HAProxy (managed outside this repo) routes traffic to the loopback ports.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # Only deploy a green CI run that came from a push to main, or a manual run
+    # started from main.
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: speaker-swarm-production-vps
+      cancel-in-progress: false
+    env:
+      # Same shared VPS as the other projects; override with the VPS_HOST
+      # Environment variable if the address changes.
+      VPS_HOST: ${{ vars.VPS_HOST || '13.140.233.20' }}
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Validate deployment inputs
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          JOIN_TOKEN_SECRET: ${{ secrets.JOIN_TOKEN_SECRET }}
+          SITE_ADDRESS: ${{ vars.SITE_ADDRESS }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VPS_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          test -n "$VPS_SSH_PRIVATE_KEY"
+          test -n "$VPS_SSH_KNOWN_HOSTS"
+          test -n "$JOIN_TOKEN_SECRET"
+          test -n "$SITE_ADDRESS"
+          # The public hostname only: no scheme, port, or path.
+          [[ "$SITE_ADDRESS" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
+
+      - name: Configure verified SSH access
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d "$RUNNER_TEMP/swarm-ssh"
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/swarm-ssh/id_ed25519"
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/swarm-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/swarm-ssh/id_ed25519" "$RUNNER_TEMP/swarm-ssh/known_hosts"
+
+      - name: Render production environment
+        env:
+          JOIN_TOKEN_SECRET: ${{ secrets.JOIN_TOKEN_SECRET }}
+          SITE_ADDRESS: ${{ vars.SITE_ADDRESS }}
+          HTTP_LOOPBACK_PORT: ${{ vars.HTTP_LOOPBACK_PORT }}
+          HTTPS_LOOPBACK_PORT: ${{ vars.HTTPS_LOOPBACK_PORT }}
+          MAX_NODES: ${{ vars.MAX_NODES }}
+          MAX_ASSET_BYTES: ${{ vars.MAX_ASSET_BYTES }}
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$RUNNER_TEMP/speaker-swarm-production.env"
+          : > "$out"
+          emit() {
+            local name="$1" value="${!1-}"
+            [ -n "$value" ] || return 0
+            # A newline would let a value inject extra variables.
+            case "$value" in *$'\n'*|*$'\r'*) echo "::error::$name contains a newline"; exit 1 ;; esac
+            printf '%s=%s\n' "$name" "$value" >> "$out"
+          }
+          for name in JOIN_TOKEN_SECRET SITE_ADDRESS HTTP_LOOPBACK_PORT HTTPS_LOOPBACK_PORT MAX_NODES MAX_ASSET_BYTES; do
+            emit "$name"
+          done
+          for name in HTTP_LOOPBACK_PORT HTTPS_LOOPBACK_PORT MAX_NODES MAX_ASSET_BYTES; do
+            value="${!name-}"
+            if [ -n "$value" ] && ! [[ "$value" =~ ^[0-9]+$ ]]; then
+              echo "::error::$name must be a number"; exit 1
+            fi
+          done
+
+      - name: Transfer candidate environment
+        run: |
+          set -euo pipefail
+          ssh -T -i "$RUNNER_TEMP/swarm-ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/swarm-ssh/known_hosts" "root@$VPS_HOST" \
+            'umask 077; cd /root/speaker-swarm && cat > .env.production.next && chmod 600 .env.production.next' \
+            < "$RUNNER_TEMP/speaker-swarm-production.env"
+
+      - name: Deploy on VPS
+        run: |
+          set -euo pipefail
+          ssh -i "$RUNNER_TEMP/swarm-ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/swarm-ssh/known_hosts" "root@$VPS_HOST" bash -se -- "$DEPLOY_SHA" <<'REMOTE'
+          set -euo pipefail
+          deploy_sha="$1"
+          [[ "$deploy_sha" =~ ^[0-9a-f]{40}$ ]]
+          cd /root/speaker-swarm
+          trap 'rm -f .env.production.next' EXIT
+          test "$(git branch --show-current)" = main
+          git diff --quiet
+          git diff --cached --quiet
+          test -f .env.production.next
+          export GIT_TERMINAL_PROMPT=0
+          git fetch origin main
+          # Only fast-forward to a commit that is on main and newer than what
+          # is deployed, so an old re-run can never roll the VPS backwards.
+          git merge-base --is-ancestor "$deploy_sha" origin/main
+          git merge-base --is-ancestor HEAD "$deploy_sha"
+          git merge --ff-only "$deploy_sha"
+          test "$(git rev-parse HEAD)" = "$deploy_sha"
+          compose() { docker compose --env-file .env.production -f compose.production.yaml "$@"; }
+          # Validate the candidate before it replaces the live environment.
+          docker compose --env-file .env.production.next -f compose.production.yaml config --quiet
+          mv -f .env.production.next .env.production
+          compose up -d --build --wait --remove-orphans
+          compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          compose exec -T server bun -e "const r = await fetch('http://127.0.0.1:' + (process.env.PORT || 8787) + '/healthz'); process.exit(r.ok ? 0 : 1)"
+          printf '%s\n' "$deploy_sha" > .git/speaker-swarm-deployed-revision.next
+          mv -f .git/speaker-swarm-deployed-revision.next .git/speaker-swarm-deployed-revision
+          REMOTE
+
+      - name: Verify public endpoint through the shared ingress
+        env:
+          SITE_ADDRESS: ${{ vars.SITE_ADDRESS }}
+        run: |
+          set -euo pipefail
+          # The first deploy may need a minute for Caddy to obtain its
+          # certificate through HAProxy's port-80 route.
+          for attempt in $(seq 1 12); do
+            if curl -fsS --max-time 10 "https://$SITE_ADDRESS/healthz" >/dev/null; then
+              echo "https://$SITE_ADDRESS/healthz is healthy"
+              exit 0
+            fi
+            echo "Attempt $attempt: not reachable yet"
+            sleep 10
+          done
+          echo "::error::https://$SITE_ADDRESS/healthz is unreachable. Check DNS and the HAProxy routes (docs/production-deployment.md)."
+          exit 1
