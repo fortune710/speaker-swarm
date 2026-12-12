@@ -155,7 +155,7 @@ describe("signaling server integration", () => {
     const created = (await waitFor(host, (m) => m.type === "room.created")) as {
       code: string;
     };
-    server.registry.close(created.code, "explicit");
+    await server.registry.close(created.code, "explicit");
     host.close();
 
     const node = new WebSocket(base);

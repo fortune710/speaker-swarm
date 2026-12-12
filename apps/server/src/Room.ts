@@ -6,6 +6,7 @@ import type {
 } from "@swarm/core";
 import { PROTOCOL_VERSION } from "@swarm/core";
 import { serverNowMs } from "./config";
+import type { StateStore } from "./store/types";
 import { randomId } from "./tokens";
 
 export interface ConnectedClient {
@@ -13,6 +14,7 @@ export interface ConnectedClient {
   role: Role;
   displayName?: string;
   resumeToken: string;
+  /** Process-local socket — never persisted to StateStore. */
   ws: ServerWebSocketLike;
   lastSeenMs: number;
   rateWindowStart: number;
@@ -40,6 +42,8 @@ export interface RoomOptions {
   maxNodes: number;
   resumeGraceMs: number;
   idleTimeoutMs: number;
+  store?: StateStore;
+  assetTtlMs?: number;
 }
 
 export class Room {
@@ -49,13 +53,18 @@ export class Room {
   private readonly maxNodes: number;
   private readonly resumeGraceMs: number;
   private readonly idleTimeoutMs: number;
+  private readonly assetTtlMs: number;
+  private readonly store?: StateStore;
+  /** Process-local connected sockets. */
   private clients = new Map<string, ConnectedClient>();
+  /** Fallback resume index when no StateStore is attached (tests). */
   private resumeIndex = new Map<string, { nodeId: string; role: Role; expiresAt: number }>();
   private hostNodeId: string | null = null;
   throwAllowed = false;
   lastActivityMs = serverNowMs();
   /** Bumped on each host disconnect/resume to invalidate obsolete close timers. */
   hostCloseGeneration = 0;
+  /** Local cache of asset metadata; durable copy lives in StateStore. */
   assets = new Map<string, RoomAsset>();
   assetReady = new Map<string, Set<string>>(); // assetId -> nodeIds
   assetFailed = new Map<string, Set<string>>();
@@ -70,6 +79,8 @@ export class Room {
     this.maxNodes = opts.maxNodes;
     this.resumeGraceMs = opts.resumeGraceMs;
     this.idleTimeoutMs = opts.idleTimeoutMs;
+    this.assetTtlMs = opts.assetTtlMs ?? 60 * 60 * 1000;
+    this.store = opts.store;
   }
 
   get size(): number {
@@ -82,13 +93,14 @@ export class Room {
 
   touch(): void {
     this.lastActivityMs = serverNowMs();
+    void this.store?.touchRoom(this.code, this.lastActivityMs, this.idleTimeoutMs);
   }
 
   isIdle(now = serverNowMs()): boolean {
     return now - this.lastActivityMs > this.idleTimeoutMs;
   }
 
-  createHost(ws: ServerWebSocketLike, displayName?: string): ConnectedClient {
+  async createHost(ws: ServerWebSocketLike, displayName?: string): Promise<ConnectedClient> {
     const nodeId = randomId();
     const resumeToken = randomId(24);
     const client: ConnectedClient = {
@@ -106,17 +118,22 @@ export class Room {
     ws.data.nodeId = nodeId;
     ws.data.roomCode = this.code;
     this.touch();
+    await this.persistNode(client);
+    await this.store?.patchRoom(
+      this.code,
+      { hostNodeId: nodeId, lastActivityMs: this.lastActivityMs },
+      this.idleTimeoutMs,
+    );
     return client;
   }
 
-  join(
+  async join(
     ws: ServerWebSocketLike,
     opts: { resumeToken?: string; displayName?: string },
-  ): ConnectedClient | { error: "ROOM_FULL" } {
+  ): Promise<ConnectedClient | { error: "ROOM_FULL" }> {
     if (opts.resumeToken) {
-      const pending = this.resumeIndex.get(opts.resumeToken);
-      if (pending && pending.expiresAt > serverNowMs()) {
-        this.resumeIndex.delete(opts.resumeToken);
+      const pending = await this.takeResume(opts.resumeToken);
+      if (pending) {
         const resumeToken = randomId(24);
         const client: ConnectedClient = {
           nodeId: pending.nodeId,
@@ -133,6 +150,14 @@ export class Room {
         ws.data.nodeId = pending.nodeId;
         ws.data.roomCode = this.code;
         this.touch();
+        await this.persistNode(client);
+        if (pending.role === "host") {
+          await this.store?.patchRoom(
+            this.code,
+            { hostNodeId: pending.nodeId, lastActivityMs: this.lastActivityMs },
+            this.idleTimeoutMs,
+          );
+        }
         return client;
       }
     }
@@ -157,18 +182,23 @@ export class Room {
     ws.data.nodeId = nodeId;
     ws.data.roomCode = this.code;
     this.touch();
+    await this.persistNode(client);
     return client;
   }
 
-  disconnect(nodeId: string): { hostLeft: boolean; closedImmediately: boolean } {
+  async disconnect(nodeId: string): Promise<{ hostLeft: boolean; closedImmediately: boolean }> {
     const client = this.clients.get(nodeId);
     if (!client) return { hostLeft: false, closedImmediately: false };
     this.clients.delete(nodeId);
-    this.resumeIndex.set(client.resumeToken, {
-      nodeId: client.nodeId,
-      role: client.role,
-      expiresAt: serverNowMs() + this.resumeGraceMs,
-    });
+    // Wall-clock expiry so StateStore / Redis TTLs agree (not serverNowMs).
+    const expiresAt = Date.now() + this.resumeGraceMs;
+    const pending = { nodeId: client.nodeId, role: client.role, expiresAt };
+    if (this.store) {
+      await this.store.putResume(this.code, client.resumeToken, pending, this.resumeGraceMs);
+      await this.store.deleteNode(this.code, nodeId);
+    } else {
+      this.resumeIndex.set(client.resumeToken, pending);
+    }
     const hostLeft = client.role === "host" || nodeId === this.hostNodeId;
     this.touch();
     return { hostLeft, closedImmediately: false };
@@ -178,11 +208,12 @@ export class Room {
     return this.clients.get(nodeId);
   }
 
-  setRole(nodeId: string, role: Role): PresenceNode | null {
+  async setRole(nodeId: string, role: Role): Promise<PresenceNode | null> {
     const client = this.clients.get(nodeId);
     if (!client || role === "host") return null;
     client.role = role;
     this.touch();
+    await this.persistNode(client);
     return this.toPresence(client);
   }
 
@@ -257,5 +288,41 @@ export class Room {
     const known = new Set([...ready, ...failed]);
     const pending = [...this.clients.keys()].filter((id) => !known.has(id));
     return { ready, pending, failed };
+  }
+
+  async persistThrowAllowed(): Promise<void> {
+    await this.store?.patchRoom(
+      this.code,
+      { throwAllowed: this.throwAllowed, lastActivityMs: this.lastActivityMs },
+      this.idleTimeoutMs,
+    );
+  }
+
+  private async persistNode(client: ConnectedClient): Promise<void> {
+    await this.store?.putNode(this.code, {
+      nodeId: client.nodeId,
+      role: client.role,
+      displayName: client.displayName,
+      resumeToken: client.resumeToken,
+      lastSeenMs: client.lastSeenMs,
+    });
+  }
+
+  private async takeResume(
+    token: string,
+  ): Promise<{ nodeId: string; role: Role } | null> {
+    if (this.store) {
+      const pending = await this.store.takeResume(this.code, token);
+      if (!pending) return null;
+      if (pending.expiresAt <= Date.now()) return null;
+      return { nodeId: pending.nodeId, role: pending.role };
+    }
+    const pending = this.resumeIndex.get(token);
+    if (!pending || pending.expiresAt <= Date.now()) {
+      this.resumeIndex.delete(token);
+      return null;
+    }
+    this.resumeIndex.delete(token);
+    return { nodeId: pending.nodeId, role: pending.role };
   }
 }

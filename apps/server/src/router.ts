@@ -117,7 +117,7 @@ export class MessageRouter {
     }
 
     const msg = parsed.data as ClientMessage;
-    this.dispatch(ws, msg);
+    void this.dispatch(ws, msg);
   }
 
   private noteBad(
@@ -151,13 +151,13 @@ export class MessageRouter {
     return true;
   }
 
-  private dispatch(ws: ServerWebSocketLike, msg: ClientMessage): void {
+  private async dispatch(ws: ServerWebSocketLike, msg: ClientMessage): Promise<void> {
     switch (msg.type) {
       case "room.create":
-        this.onCreate(ws, msg);
+        await this.onCreate(ws, msg);
         return;
       case "room.join":
-        this.onJoin(ws, msg);
+        await this.onJoin(ws, msg);
         return;
       case "ping":
         ws.send(JSON.stringify({ v: PROTOCOL_VERSION, type: "pong" }));
@@ -203,7 +203,7 @@ export class MessageRouter {
 
     switch (msg.type) {
       case "room.leave":
-        this.onLeave(room, client);
+        await this.onLeave(room, client);
         break;
       case "relay":
         room.sendTo(
@@ -222,10 +222,11 @@ export class MessageRouter {
         } as AnyMessage);
         break;
       case "role.set":
-        this.onRoleSet(room, client, msg.nodeId, msg.role);
+        await this.onRoleSet(room, client, msg.nodeId, msg.role);
         break;
       case "room.permissions":
         room.throwAllowed = msg.throwAllowed;
+        await room.persistThrowAllowed();
         room.broadcast({
           v: PROTOCOL_VERSION,
           type: "room.permissions",
@@ -264,16 +265,16 @@ export class MessageRouter {
     }
   }
 
-  private onCreate(
+  private async onCreate(
     ws: ServerWebSocketLike,
     msg: Extract<ClientMessage, { type: "room.create" }>,
-  ): void {
+  ): Promise<void> {
     if (!this.ensureNoMembership(ws)) {
       ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Already in a room", msg.id)));
       return;
     }
-    const room = this.registry.create();
-    const host = room.createHost(ws, msg.displayName);
+    const room = await this.registry.create();
+    const host = await room.createHost(ws, msg.displayName);
     ws.send(
       JSON.stringify({
         v: PROTOCOL_VERSION,
@@ -295,10 +296,10 @@ export class MessageRouter {
     );
   }
 
-  private onJoin(
+  private async onJoin(
     ws: ServerWebSocketLike,
     msg: Extract<ClientMessage, { type: "room.join" }>,
-  ): void {
+  ): Promise<void> {
     // Allow resume on same socket only when already bound to same code+node
     if (ws.data.roomCode && ws.data.nodeId) {
       const existingRoom = this.registry.get(ws.data.roomCode);
@@ -327,7 +328,7 @@ export class MessageRouter {
       }
     }
 
-    const found = this.registry.lookup(msg.code);
+    const found = await this.registry.lookup(msg.code);
     if ("error" in found) {
       ws.send(JSON.stringify(errorMsg(found.error, `Cannot join ${msg.code}`, msg.id)));
       return;
@@ -346,7 +347,7 @@ export class MessageRouter {
       }
     }
 
-    const result = room.join(ws, {
+    const result = await room.join(ws, {
       resumeToken: msg.resumeToken,
       displayName: msg.displayName,
     });
@@ -411,8 +412,8 @@ export class MessageRouter {
     }
   }
 
-  private onLeave(room: Room, client: ConnectedClient): void {
-    const { hostLeft } = room.disconnect(client.nodeId);
+  private async onLeave(room: Room, client: ConnectedClient): Promise<void> {
+    const { hostLeft } = await room.disconnect(client.nodeId);
     room.broadcast({
       v: PROTOCOL_VERSION,
       type: "presence.delta",
@@ -422,21 +423,23 @@ export class MessageRouter {
       const gen = (room.hostCloseGeneration = (room.hostCloseGeneration ?? 0) + 1);
       const deadline = serverNowMs() + this.config.resumeGraceMs;
       setTimeout(() => {
-        const still = this.registry.get(room.code);
-        if (!still) return;
-        if (still.hostCloseGeneration !== gen) return;
-        if (serverNowMs() < deadline) return;
-        const host = still.getHostId();
-        const hostClient = host ? still.get(host) : undefined;
-        if (!hostClient) {
-          still.broadcast({
-            v: PROTOCOL_VERSION,
-            type: "room.closed",
-            code: still.code,
-            reason: "host_left",
-          });
-          this.registry.close(still.code, "host_left");
-        }
+        void (async () => {
+          const still = this.registry.get(room.code);
+          if (!still) return;
+          if (still.hostCloseGeneration !== gen) return;
+          if (serverNowMs() < deadline) return;
+          const host = still.getHostId();
+          const hostClient = host ? still.get(host) : undefined;
+          if (!hostClient) {
+            still.broadcast({
+              v: PROTOCOL_VERSION,
+              type: "room.closed",
+              code: still.code,
+              reason: "host_left",
+            });
+            await this.registry.close(still.code, "host_left");
+          }
+        })();
       }, this.config.resumeGraceMs);
     }
   }
@@ -458,13 +461,13 @@ export class MessageRouter {
     );
   }
 
-  private onRoleSet(
+  private async onRoleSet(
     room: Room,
     host: ConnectedClient,
     targetId: string,
     role: Exclude<Role, "host">,
-  ): void {
-    const updated = room.setRole(targetId, role);
+  ): Promise<void> {
+    const updated = await room.setRole(targetId, role);
     if (!updated) {
       room.send(host.nodeId, errorMsg("BAD_MESSAGE", "Cannot set role"));
       return;
@@ -513,6 +516,6 @@ export class MessageRouter {
     if (!room) return;
     const client = room.get(nodeId);
     if (!client || client.ws !== ws) return;
-    this.onLeave(room, client);
+    void this.onLeave(room, client);
   }
 }

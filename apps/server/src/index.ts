@@ -1,10 +1,18 @@
 import { PROTOCOL_VERSION } from "@swarm/core";
 import { join } from "node:path";
-import { cleanupExpiredAssets, ensureAssetDirs, saveRoomAsset } from "./assets";
+import {
+  cleanupExpiredAssets,
+  createAssetBlobStore,
+  ensureAssetDirs,
+  saveRoomAsset,
+} from "./assets";
+import type { AssetBlobStore } from "./assets/blobStore";
 import { loadConfig, serverNowMs } from "./config";
 import type { ServerWebSocketLike } from "./Room";
 import { RoomRegistry } from "./RoomRegistry";
 import { MessageRouter } from "./router";
+import { createStateStore } from "./store/create";
+import type { StateStore } from "./store/types";
 import { coreSmoke } from "@swarm/core";
 
 export interface SwarmServer {
@@ -12,12 +20,18 @@ export interface SwarmServer {
   stop: () => void;
   registry: RoomRegistry;
   url: string;
+  store: StateStore;
+  blobStore: AssetBlobStore;
 }
 
 export async function startServer(
-  overrides: Partial<ReturnType<typeof loadConfig>> = {},
+  overrides: Partial<ReturnType<typeof loadConfig>> & {
+    store?: StateStore;
+    blobStore?: AssetBlobStore;
+  } = {},
 ): Promise<SwarmServer> {
-  const config = { ...loadConfig(), ...overrides };
+  const { store: storeOverride, blobStore: blobOverride, ...configOverrides } = overrides;
+  const config = { ...loadConfig(), ...configOverrides };
   await ensureAssetDirs(config);
 
   // Smoke: core imports cleanly in server
@@ -25,10 +39,20 @@ export async function startServer(
     throw new Error("core smoke failed");
   }
 
-  const registry = new RoomRegistry(config);
+  const store = storeOverride ?? createStateStore(config);
+  const blobStore = blobOverride ?? createAssetBlobStore(config);
+  const registry = new RoomRegistry(config, store);
   const router = new MessageRouter(registry, config);
 
   const staticDemoDir = join(import.meta.dir, "../public/assets");
+
+  if (config.redisUrl) {
+    console.log(
+      `[server] StateStore=redis prefix=${config.redisKeyPrefix} url=${config.redisUrl.replace(/:[^:@/]+@/, ":***@")}`,
+    );
+  } else {
+    console.log("[server] StateStore=memory (set REDIS_URL for Redis)");
+  }
 
   const server = Bun.serve<{ nodeId?: string; roomCode?: string }>({
     port: config.port,
@@ -66,9 +90,9 @@ export async function startServer(
         });
       }
 
-      // Room asset upload
+      // Room asset upload (streamed — never buffers full body in RAM)
       if (url.pathname.match(/^\/rooms\/[A-Z0-9]{4}\/assets$/) && req.method === "POST") {
-        return handleUpload(req, url, registry, config);
+        return handleUpload(req, url, registry, config, blobStore, store);
       }
 
       // Room asset fetch
@@ -81,7 +105,7 @@ export async function startServer(
         const room = registry.get(code);
         const asset = room?.assets.get(assetId);
         if (!asset) return new Response("Not found", { status: 404 });
-        return new Response(Bun.file(asset.path), {
+        return new Response(blobStore.open(asset.path), {
           headers: {
             "Content-Type": asset.mime,
             "Cache-Control": "private, max-age=3600",
@@ -122,16 +146,18 @@ export async function startServer(
   }
 
   const sweepTimer = setInterval(() => {
-    const closed = registry.sweep();
-    for (const room of closed) {
-      room.broadcast({
-        v: PROTOCOL_VERSION,
-        type: "room.closed",
-        code: room.code,
-        reason: "idle",
-      });
-    }
-    void cleanupExpiredAssets(registry.all(), config);
+    void (async () => {
+      const closed = await registry.sweep();
+      for (const room of closed) {
+        room.broadcast({
+          v: PROTOCOL_VERSION,
+          type: "room.closed",
+          code: room.code,
+          reason: "idle",
+        });
+      }
+      await cleanupExpiredAssets(registry.all(), config, blobStore, store);
+    })();
   }, 10_000);
 
   const heartbeatTimer = setInterval(() => {
@@ -152,10 +178,13 @@ export async function startServer(
     port,
     url: `http://localhost:${port}`,
     registry,
+    store,
+    blobStore,
     stop: () => {
       clearInterval(sweepTimer);
       clearInterval(heartbeatTimer);
       server.stop(true);
+      void registry.dispose();
     },
   };
 }
@@ -165,8 +194,9 @@ async function handleUpload(
   url: URL,
   registry: RoomRegistry,
   config: ReturnType<typeof loadConfig>,
+  blobStore: AssetBlobStore,
+  store: StateStore,
 ): Promise<Response> {
-  void config;
   const parts = url.pathname.split("/");
   const code = parts[2]!;
   const room = registry.get(code);
@@ -187,10 +217,14 @@ async function handleUpload(
   }
 
   const mime = req.headers.get("content-type") ?? "application/octet-stream";
-  const body = await req.arrayBuffer();
-  const result = await saveRoomAsset(room, config, body, mime);
+  if (!req.body) {
+    return Response.json({ error: "Missing request body" }, { status: 400 });
+  }
+
+  const result = await saveRoomAsset(room, config, req.body, mime, blobStore, store);
   if ("error" in result) {
-    return Response.json({ error: result.error }, { status: 400 });
+    const status = "status" in result ? result.status : 400;
+    return Response.json({ error: result.error }, { status });
   }
 
   room.broadcast({
