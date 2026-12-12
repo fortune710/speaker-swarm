@@ -10,10 +10,6 @@ export function SpeakersCard({
   nodes,
   latencyByNode,
   isHost,
-  muted,
-  soloId,
-  onMute,
-  onSolo,
   onTrim,
   onSetRole,
   onAdd,
@@ -24,10 +20,6 @@ export function SpeakersCard({
     { measuredOutputLatencyMs: number; delayTrimMs: number; skewWarning: boolean }
   >;
   isHost: boolean;
-  muted: Set<string>;
-  soloId: string | null;
-  onMute: (nodeId: string) => void;
-  onSolo: (nodeId: string) => void;
   onTrim: (nodeId: string, delayTrimMs: number) => void;
   onSetRole: (nodeId: string, role: "controller" | "node") => void;
   onAdd: () => void;
@@ -47,8 +39,6 @@ export function SpeakersCard({
           const lat = latencyByNode[n.nodeId];
           const latencyMs = lat?.measuredOutputLatencyMs ?? n.outputLatencyMs ?? 0;
           const isBt = latencyMs >= BT_BRIDGE_MS;
-          const isMuted = muted.has(n.nodeId);
-          const isSolo = soloId === n.nodeId;
           const level = Math.min(
             100,
             Math.max(8, 18 + (latencyMs > 0 ? 40 : 20) + (n.connected ? 25 : 0)),
@@ -93,48 +83,30 @@ export function SpeakersCard({
 
                   <div className="mt-2 h-1.5 overflow-hidden rounded-pill bg-canvas">
                     <div
-                      className={clsx(
-                        "h-full rounded-pill transition-all",
-                        isMuted ? "bg-faint w-[8%]" : "bg-accent",
-                      )}
-                      style={isMuted ? undefined : { width: `${level}%` }}
+                      className="h-full rounded-pill bg-accent transition-all"
+                      style={{ width: `${level}%` }}
                     />
                   </div>
 
-                  {isHost && (
+                  {isHost && n.role !== "host" && (
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      <PillButton
-                        size="sm"
-                        active={isMuted}
-                        onClick={() => onMute(n.nodeId)}
-                      >
-                        Mute
-                      </PillButton>
-                      <PillButton
-                        size="sm"
-                        active={isSolo}
-                        onClick={() => onSolo(n.nodeId)}
-                      >
-                        Solo
-                      </PillButton>
-                      {n.role !== "host" &&
-                        (n.role !== "controller" ? (
-                          <PillButton
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => onSetRole(n.nodeId, "controller")}
-                          >
-                            Co-control
-                          </PillButton>
-                        ) : (
-                          <PillButton
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => onSetRole(n.nodeId, "node")}
-                          >
-                            Demote
-                          </PillButton>
-                        ))}
+                      {n.role !== "controller" ? (
+                        <PillButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onSetRole(n.nodeId, "controller")}
+                        >
+                          Co-control
+                        </PillButton>
+                      ) : (
+                        <PillButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onSetRole(n.nodeId, "node")}
+                        >
+                          Demote
+                        </PillButton>
+                      )}
                     </div>
                   )}
 
@@ -174,9 +146,11 @@ export function SpeakersCard({
 }
 
 export function countBluetoothBridges(
+  nodes: Array<{ nodeId: string }>,
   latencyByNode: Record<string, { measuredOutputLatencyMs: number }>,
 ): number {
-  return Object.values(latencyByNode).filter(
-    (l) => l.measuredOutputLatencyMs >= BT_BRIDGE_MS,
-  ).length;
+  return nodes.filter((n) => {
+    const lat = latencyByNode[n.nodeId];
+    return lat !== undefined && lat.measuredOutputLatencyMs >= BT_BRIDGE_MS;
+  }).length;
 }

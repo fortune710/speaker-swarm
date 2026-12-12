@@ -12,12 +12,12 @@ export type WorkspaceNavId =
   | "devices"
   | "settings";
 
-const NAV: Array<{ id: WorkspaceNavId; label: string }> = [
+const NAV: Array<{ id: WorkspaceNavId; label: string; hostOnly?: boolean }> = [
   { id: "room", label: "Room" },
-  { id: "demo", label: "Demo pack" },
-  { id: "sources", label: "Sources" },
+  { id: "demo", label: "Demo pack", hostOnly: true },
+  { id: "sources", label: "Sources", hostOnly: true },
   { id: "devices", label: "Devices" },
-  { id: "settings", label: "Settings" },
+  { id: "settings", label: "Settings", hostOnly: true },
 ];
 
 export function Sidebar({
@@ -30,6 +30,7 @@ export function Sidebar({
   onCopy,
   canShare,
   onShare,
+  isHost = true,
 }: {
   code: string;
   joinUrl: string;
@@ -40,7 +41,10 @@ export function Sidebar({
   onCopy: () => void;
   canShare: boolean;
   onShare: () => void;
+  isHost?: boolean;
 }) {
+  const items = NAV.filter((item) => isHost || !item.hostOnly);
+
   return (
     <>
       <PanelCard className="!p-3">
@@ -48,7 +52,7 @@ export function Sidebar({
           <BrandLogo size="sm" />
         </Link>
         <nav className="mt-4 flex flex-col gap-1" aria-label="Workspace">
-          {NAV.map((item) => (
+          {items.map((item) => (
             <button
               key={item.id}
               type="button"

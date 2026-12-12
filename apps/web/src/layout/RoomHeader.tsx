@@ -54,6 +54,8 @@ export function RoomHeader({
           <SegmentedControl
             value={mode}
             onChange={onMode}
+            disabled={!isHost}
+            label="Room mode"
             options={[
               { value: "surround", label: "Surround" },
               { value: "throw", label: "Throw" },

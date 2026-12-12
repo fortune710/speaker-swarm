@@ -46,10 +46,11 @@ export function LandingPage() {
           >
             {state.status === "connecting" ? "Creating…" : "Create room"}
           </PillButton>
-          <Link to="/join" className="no-underline">
-            <PillButton variant="outline" size="lg">
-              Join room
-            </PillButton>
+          <Link
+            to="/join"
+            className="inline-flex items-center justify-center rounded-pill border border-border-light bg-transparent px-6 py-3 text-sm font-label text-ink no-underline transition hover:border-ink"
+          >
+            Join room
           </Link>
         </div>
         {state.error && (

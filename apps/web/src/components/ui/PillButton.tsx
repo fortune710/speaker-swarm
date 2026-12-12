@@ -7,7 +7,7 @@ type Size = "sm" | "md" | "lg";
 export function PillButton({
   variant = "secondary",
   size = "md",
-  active = false,
+  active,
   className,
   children,
   ...props
@@ -17,6 +17,13 @@ export function PillButton({
   active?: boolean;
   children: ReactNode;
 }) {
+  const ariaPressed =
+    props["aria-pressed"] !== undefined
+      ? props["aria-pressed"]
+      : active === undefined
+        ? undefined
+        : active;
+
   return (
     <button
       type="button"
@@ -40,6 +47,7 @@ export function PillButton({
         className,
       )}
       {...props}
+      aria-pressed={ariaPressed}
     >
       {children}
     </button>

@@ -59,8 +59,6 @@ export function HostLobby() {
   const [mode, setMode] = useState<StageMode>("static");
   const [activeNav, setActiveNav] = useState<WorkspaceNavId>("room");
   const [showSoundboard, setShowSoundboard] = useState(false);
-  const [muted, setMuted] = useState<Set<string>>(() => new Set());
-  const [soloId, setSoloId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const playStartedAt = useRef<number | null>(null);
   const sessionMetrics = state.metrics;
@@ -224,25 +222,31 @@ export function HostLobby() {
       setTrackTitle(file.name);
       setTrackSubtitle("Local upload");
       setArtworkClass(DEMO_ART.local!);
-      setDurationMs(decoded.duration * 1000);
-      setPositionMs(0);
-      setPlaying(false);
+      // Keep loaded-asset metadata separate from active transport: only refresh
+      // duration/position UI when nothing is currently playing.
+      if (!playing) {
+        setDurationMs(decoded.duration * 1000);
+        setPositionMs(0);
+      } else {
+        setDurationMs(decoded.duration * 1000);
+      }
     } catch (e) {
       setFileError(e instanceof Error ? e.message : "Upload failed");
     }
   }
 
-  function playCurrentAsset() {
+  function playCurrentAsset(fromMs = 0) {
     if (!isHost || !currentAssetId) return;
+    const startMs = Math.max(0, fromMs);
     const hostTimeMs = (clock.current?.hostTimeNow() ?? Date.now()) + 500;
     client.send({
       type: "transport.play",
       assetId: currentAssetId,
       hostTimeMs,
-      positionMs: 0,
+      positionMs: startMs,
     });
-    playStartedAt.current = performance.now() + 500;
-    setPositionMs(0);
+    playStartedAt.current = performance.now() + 500 - startMs;
+    setPositionMs(startMs);
     setPlaying(true);
   }
 
@@ -364,7 +368,8 @@ export function HostLobby() {
 
   useEffect(() => {
     if (state.surround.enabled) setMode("surround");
-    else if (state.throwAllowed) setMode((m) => (m === "surround" ? "throw" : m));
+    else if (state.throwAllowed) setMode("throw");
+    else setMode("static");
   }, [state.surround.enabled, state.throwAllowed]);
 
   const mapDevices = state.nodes.map((n) => {
@@ -395,7 +400,7 @@ export function HostLobby() {
   ];
 
   const liveCount = state.nodes.filter((n) => n.connected !== false).length;
-  const btBridges = countBluetoothBridges(state.latencyByNode);
+  const btBridges = countBluetoothBridges(state.nodes, state.latencyByNode);
   const skewValues = Object.values(state.latencyByNode);
   const skewReadout =
     skewValues.length >= 2
@@ -466,6 +471,7 @@ export function HostLobby() {
             onShare={() =>
               void navigator.share({ title: "Join Swarm Speaker", url: joinUrl })
             }
+            isHost={isHost}
           />
         }
         main={
@@ -601,7 +607,11 @@ export function HostLobby() {
                   </div>
                   {fileError && <p className="mt-2 text-sm text-danger">{fileError}</p>}
                   {currentAssetId && (
-                    <PillButton className="mt-3" variant="primary" onClick={playCurrentAsset}>
+                    <PillButton
+                      className="mt-3"
+                      variant="primary"
+                      onClick={() => playCurrentAsset(0)}
+                    >
                       Play uploaded / current asset
                     </PillButton>
                   )}
@@ -651,19 +661,6 @@ export function HostLobby() {
               nodes={state.nodes}
               latencyByNode={state.latencyByNode}
               isHost={isHost}
-              muted={muted}
-              soloId={soloId}
-              onMute={(nodeId) => {
-                setMuted((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(nodeId)) next.delete(nodeId);
-                  else next.add(nodeId);
-                  return next;
-                });
-              }}
-              onSolo={(nodeId) => {
-                setSoloId((prev) => (prev === nodeId ? null : nodeId));
-              }}
               onTrim={(nodeId, delayTrimMs) =>
                 client.send({ type: "delay.trim", nodeId, delayTrimMs })
               }
@@ -711,13 +708,13 @@ export function HostLobby() {
             isHost={isHost}
             onPlayPause={() => {
               if (playing) pauseTransport();
-              else playCurrentAsset();
+              else playCurrentAsset(positionMs);
             }}
             onSeek={seekTransport}
             onToggleThrow={setThrowAllowed}
             onVolume={(v) => {
               setVolume(v);
-              AudioEngine.get().gain.gain.value = v;
+              AudioEngine.get().setUserVolume(v);
             }}
           />
         }

@@ -46,7 +46,7 @@ export function SurroundCard({
           />
           <span
             className={clsx(
-              "relative h-6 w-11 rounded-pill transition",
+              "relative h-6 w-11 rounded-pill transition peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-panel",
               surround.enabled ? "bg-accent" : "bg-elevated",
               disabled && "opacity-50",
             )}
@@ -75,6 +75,7 @@ export function SurroundCard({
               key={preset.id}
               type="button"
               disabled={disabled}
+              aria-pressed={active}
               className={clsx(
                 "rounded-md border p-3 text-left transition",
                 active

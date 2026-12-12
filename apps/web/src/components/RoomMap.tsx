@@ -330,19 +330,24 @@ export function RoomMap({
               </g>
             );
           })}
-          <g transform={`translate(${Math.max(16, width - 88)}, ${height - 28})`}>
-            <line
-              x1={0}
-              y1={0}
-              x2={Math.min(56, Math.max(24, scalePx))}
-              y2={0}
-              stroke="#6a6a6a"
-              strokeWidth={2}
-            />
-            <text y={14} fontSize={10} fill="#6a6a6a" fontFamily="JetBrains Mono, monospace">
-              1 m
-            </text>
-          </g>
+          {(() => {
+            const maxBarPx = 56;
+            const candidates = [1, 0.5, 0.25, 2];
+            const meters =
+              candidates.find((m) => m * scalePx <= maxBarPx && m * scalePx >= 24) ??
+              Math.max(0.1, maxBarPx / Math.max(1, scalePx));
+            const barPx = Math.min(maxBarPx, Math.max(24, meters * scalePx));
+            const label =
+              meters >= 1 ? `${meters} m` : `${Math.round(meters * 100)} cm`;
+            return (
+              <g transform={`translate(${Math.max(16, width - 88)}, ${height - 28})`}>
+                <line x1={0} y1={0} x2={barPx} y2={0} stroke="#6a6a6a" strokeWidth={2} />
+                <text y={14} fontSize={10} fill="#6a6a6a" fontFamily="JetBrains Mono, monospace">
+                  {label}
+                </text>
+              </g>
+            );
+          })()}
         </svg>
         <p className="m-0 border-t border-border/40 px-3 py-2 text-center text-xs text-muted">
           {modeHint}

@@ -6,18 +6,24 @@ export function SegmentedControl<T extends string>({
   onChange,
   className,
   size = "md",
+  disabled = false,
+  label = "Mode",
 }: {
   value: T;
   options: Array<{ value: T; label: string }>;
   onChange: (value: T) => void;
   className?: string;
   size?: "sm" | "md";
+  disabled?: boolean;
+  label?: string;
 }) {
   return (
     <div
-      role="tablist"
+      role="group"
+      aria-label={label}
       className={clsx(
         "inline-flex rounded-pill bg-elevated p-1",
+        disabled && "opacity-60",
         className,
       )}
     >
@@ -27,8 +33,8 @@ export function SegmentedControl<T extends string>({
           <button
             key={opt.value}
             type="button"
-            role="tab"
-            aria-selected={selected}
+            aria-pressed={selected}
+            disabled={disabled}
             className={clsx(
               "rounded-pill font-semibold transition",
               size === "sm" ? "px-3 py-1 text-xs" : "px-4 py-1.5 text-sm",
