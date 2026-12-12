@@ -9,7 +9,7 @@ export function QrCode({ value }: { value: string }) {
     void QRCode.toString(value, {
       type: "svg",
       errorCorrectionLevel: "H",
-      margin: 4,
+      margin: 2,
       color: { dark: "#000000", light: "#ffffff" },
     }).then((out) => {
       if (!cancelled) setSvg(out);
@@ -21,7 +21,7 @@ export function QrCode({ value }: { value: string }) {
 
   return (
     <div
-      className="qr-wrap"
+      className="grid place-items-center [&_svg]:h-auto [&_svg]:w-full"
       aria-label="Join QR code"
       dangerouslySetInnerHTML={{ __html: svg }}
     />

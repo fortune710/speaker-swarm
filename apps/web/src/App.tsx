@@ -7,7 +7,7 @@ import { coreSmoke } from "@swarm/core";
 
 function SmokeBadge() {
   return (
-    <span style={{ display: "none" }} data-core-smoke={coreSmoke()}>
+    <span className="hidden" data-core-smoke={coreSmoke()}>
       {coreSmoke()}
     </span>
   );
@@ -16,7 +16,7 @@ function SmokeBadge() {
 export function App() {
   return (
     <RoomProvider>
-      <div className="app-shell">
+      <div className="min-h-dvh">
         <SmokeBadge />
         <Routes>
           <Route path="/" element={<LandingPage />} />

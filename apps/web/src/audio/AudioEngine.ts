@@ -4,18 +4,26 @@ import { mark } from "../lib/telemetry";
  * Singleton AudioContext unlocked inside a user gesture.
  * Creates AudioContext({ latencyHint: 'interactive' }) and plays a silent
  * 1-sample buffer to unlock iOS Safari.
+ *
+ * Graph: sources → spatialGain → userGain → destination.
+ * Spatial frames automate `gain` (spatialGain); the transport volume slider
+ * owns `userGain` so the two never overwrite each other.
  */
 export class AudioEngine {
   private static instance: AudioEngine | null = null;
   readonly ctx: AudioContext;
-  private nodeGain: GainNode;
+  private spatialGain: GainNode;
+  private masterUserGain: GainNode;
   private unlocked = false;
 
   private constructor() {
     this.ctx = new AudioContext({ latencyHint: "interactive" });
-    this.nodeGain = this.ctx.createGain();
-    this.nodeGain.gain.value = 1;
-    this.nodeGain.connect(this.ctx.destination);
+    this.spatialGain = this.ctx.createGain();
+    this.masterUserGain = this.ctx.createGain();
+    this.spatialGain.gain.value = 1;
+    this.masterUserGain.gain.value = 1;
+    this.spatialGain.connect(this.masterUserGain);
+    this.masterUserGain.connect(this.ctx.destination);
     this.ctx.addEventListener("statechange", () => {
       // Track suspend/resume for playback queueing
     });
@@ -33,8 +41,21 @@ export class AudioEngine {
     AudioEngine.instance = null;
   }
 
+  /** Spatial / mix automation target (RoomAudioSession writes here). */
   get gain(): GainNode {
-    return this.nodeGain;
+    return this.spatialGain;
+  }
+
+  /** User master volume (transport slider). */
+  get userGain(): GainNode {
+    return this.masterUserGain;
+  }
+
+  setUserVolume(v: number): void {
+    const clamped = Math.max(0, Math.min(1, v));
+    const now = this.ctx.currentTime;
+    this.masterUserGain.gain.cancelScheduledValues(now);
+    this.masterUserGain.gain.setValueAtTime(clamped, now);
   }
 
   /** Must be called synchronously from a user gesture. */
@@ -46,7 +67,7 @@ export class AudioEngine {
       const buf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
-      src.connect(this.nodeGain);
+      src.connect(this.spatialGain);
       src.start(0);
       this.unlocked = true;
     }

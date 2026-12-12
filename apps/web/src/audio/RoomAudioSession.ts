@@ -248,7 +248,8 @@ export class RoomAudioSession {
     if (!this.throwBus) {
       this.throwBus = this.engine.ctx.createGain();
       this.throwBus.gain.value = 1;
-      this.throwBus.connect(this.engine.ctx.destination);
+      // Route through userGain so the transport volume slider still applies.
+      this.throwBus.connect(this.engine.userGain);
     }
     return this.throwBus;
   }
