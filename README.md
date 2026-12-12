@@ -29,6 +29,16 @@ By default the signaling server uses an in-memory `StateStore` (zero config). Se
 
 See [docs/redis-state-store.md](docs/redis-state-store.md) and [docs/asset-blob-store.md](docs/asset-blob-store.md) (streamed uploads / S3 extension point).
 
+## Deployment
+
+Production runs on a shared VPS behind a host HAProxy (routing by hostname; Caddy
+terminates TLS). `compose.production.yaml` publishes loopback-only ports for
+HAProxy, and `.github/workflows/deploy.yml` deploys `main` over SSH after CI
+passes. See [docs/production-deployment.md](docs/production-deployment.md) for the
+GitHub Environment settings, the HAProxy routes
+([`deploy/haproxy/`](deploy/haproxy/speaker-swarm.cfg.example)), and the first-time
+setup.
+
 ## Scripts
 
 | Command | Description |

@@ -1,0 +1,96 @@
+# Production stack for the shared-ingress VPS.
+#
+# Same pattern as the other apps on this host (trace 18080/18443, keepsafe
+# 28080/28443, ghost-hands 38080/38443): nothing here binds a public port.
+# Caddy publishes loopback-only ports, and the host HAProxy forwards
+#   public :80  -> 127.0.0.1:48080  (HTTP, routed by Host)
+#   public :443 -> 127.0.0.1:48443  (TLS passthrough, routed by SNI)
+# Caddy terminates TLS itself and obtains its own certificate (HTTP-01 via the
+# :80 route), so HAProxy never holds this app's certificate.
+# See docs/production-deployment.md and deploy/haproxy/.
+name: speaker-swarm
+
+services:
+  caddy:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    image: speaker-swarm-web:production
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS to the public hostname}
+    ports:
+      - "127.0.0.1:48080:80"
+      - "127.0.0.1:48443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    networks:
+      - edge
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  server:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.server
+    image: speaker-swarm-server:production
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: "8787"
+      JOIN_TOKEN_SECRET: ${JOIN_TOKEN_SECRET:?Set JOIN_TOKEN_SECRET}
+      REDIS_URL: redis://redis:6379
+      ASSET_DIR: /data/assets
+    volumes:
+      - assets:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - edge
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+
+  # Private to this stack: no published port, own volume, separate from any
+  # Redis used by the other projects on the VPS.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # Start as the unprivileged user so no capabilities are needed to drop root.
+    user: redis
+    networks:
+      - edge
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+networks:
+  edge:
+
+volumes:
+  assets:
+  caddy_data:
+  caddy_config:

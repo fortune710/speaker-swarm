@@ -1,0 +1,16 @@
+# Signaling server (Bun). Build from the repo root:
+#   docker build -f deploy/Dockerfile.server -t swarm-server .
+FROM oven/bun:1
+WORKDIR /app
+COPY . .
+RUN bun install
+ENV NODE_ENV=production \
+    PORT=8787 \
+    ASSET_DIR=/data/assets
+RUN mkdir -p /data/assets && chown -R bun:bun /data /app
+VOLUME ["/data"]
+USER bun
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=3s \
+  CMD bun -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["bun", "run", "apps/server/src/index.ts"]

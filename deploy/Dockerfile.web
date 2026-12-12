@@ -1,0 +1,10 @@
+# Web app build + Caddy (HTTPS, static files, reverse proxy to the server).
+#   docker build -f deploy/Dockerfile.web -t swarm-web .
+FROM oven/bun:1 AS build
+WORKDIR /app
+COPY . .
+RUN bun install && bun run build
+
+FROM caddy:2
+COPY --from=build /app/apps/web/dist /srv
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
