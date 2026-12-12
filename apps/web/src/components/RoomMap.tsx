@@ -178,114 +178,181 @@ export function RoomMap({
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
+  const scalePx = transform.metersToPx;
+  const modeHint = onSwipe
+    ? "Swipe to throw · drag speakers to place"
+    : interactive
+      ? "Drag speakers to place · calibrate for auto-layout"
+      : "Live room map";
+
   return (
-    <div ref={wrapRef} className="room-map" style={{ width: "100%", maxWidth: 720 }}>
-      <svg
-        width={width}
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
-        style={{ touchAction: "none", width: "100%", height: "auto", display: "block" }}
-        onPointerDown={(e) => {
-          const p = pointerPos(e);
-          const id = hitTest(p.x, p.y);
-          if (interactive && id && onDragDevice) {
-            setDragId(id);
-            (e.target as Element).setPointerCapture?.(e.pointerId);
-            return;
-          }
-          if (onSwipe) {
-            const w = screenToWorld(p.x, p.y, transform);
-            swipeRef.current = { x0: p.x, y0: p.y, t0: performance.now(), wx: w.x, wy: w.y };
-            (e.target as Element).setPointerCapture?.(e.pointerId);
-          }
-        }}
-        onPointerMove={(e) => {
-          const p = pointerPos(e);
-          if (dragId && onDragDevice) {
-            const w = screenToWorld(p.x, p.y, transform);
-            onDragDevice(dragId, w.x, w.y);
-            return;
-          }
-        }}
-        onPointerUp={(e) => {
-          const p = pointerPos(e);
-          if (dragId) {
-            setDragId(null);
-            return;
-          }
-          const s = swipeRef.current;
-          swipeRef.current = null;
-          if (s && onSwipe) {
-            const dt = Math.max(16, performance.now() - s.t0);
-            const w1 = screenToWorld(p.x, p.y, transform);
-            const metersPerPixel = 1 / transform.metersToPx;
-            onSwipe(
-              { x: s.wx, y: s.wy },
-              {
-                x: ((p.x - s.x0) * metersPerPixel) / (dt / 1000) * 1.8,
-                y: ((s.y0 - p.y) * metersPerPixel) / (dt / 1000) * 1.8,
-              },
-            );
-            void w1;
-          }
-        }}
-      >
-        <rect width={width} height={height} rx={12} fill="rgba(20,40,32,0.65)" />
-        <GridLines transform={transform} />
-        {devices.map((d) => {
-          const p = animRef.current.get(d.nodeId) ?? d;
-          const s = worldToScreen(p.x, p.y, transform);
-          const uncertain = !d.calibrated;
-          const r = 14;
-          return (
-            <g key={d.nodeId} transform={`translate(${s.x},${s.y})`}>
-              {(d.uncertaintyM ?? 0) > 0 && (
+    <div ref={wrapRef} className="room-map w-full" style={{ maxWidth: 960 }}>
+      <div className="overflow-hidden rounded-lg border border-border/50 bg-canvas">
+        <svg
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full"
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => {
+            const p = pointerPos(e);
+            const id = hitTest(p.x, p.y);
+            if (interactive && id && onDragDevice) {
+              setDragId(id);
+              (e.target as Element).setPointerCapture?.(e.pointerId);
+              return;
+            }
+            if (onSwipe) {
+              const w = screenToWorld(p.x, p.y, transform);
+              swipeRef.current = { x0: p.x, y0: p.y, t0: performance.now(), wx: w.x, wy: w.y };
+              (e.target as Element).setPointerCapture?.(e.pointerId);
+            }
+          }}
+          onPointerMove={(e) => {
+            const p = pointerPos(e);
+            if (dragId && onDragDevice) {
+              const w = screenToWorld(p.x, p.y, transform);
+              onDragDevice(dragId, w.x, w.y);
+              return;
+            }
+          }}
+          onPointerUp={(e) => {
+            const p = pointerPos(e);
+            if (dragId) {
+              setDragId(null);
+              return;
+            }
+            const s = swipeRef.current;
+            swipeRef.current = null;
+            if (s && onSwipe) {
+              const dt = Math.max(16, performance.now() - s.t0);
+              const w1 = screenToWorld(p.x, p.y, transform);
+              const metersPerPixel = 1 / transform.metersToPx;
+              onSwipe(
+                { x: s.wx, y: s.wy },
+                {
+                  x: ((p.x - s.x0) * metersPerPixel) / (dt / 1000) * 1.8,
+                  y: ((s.y0 - p.y) * metersPerPixel) / (dt / 1000) * 1.8,
+                },
+              );
+              void w1;
+            }
+          }}
+        >
+          <rect width={width} height={height} rx={8} fill="#121212" />
+          <GridLines transform={transform} />
+          {devices.length > 1 &&
+            devices.map((a, i) =>
+              devices.slice(i + 1).map((b) => {
+                const pa = animRef.current.get(a.nodeId) ?? a;
+                const pb = animRef.current.get(b.nodeId) ?? b;
+                const sa = worldToScreen(pa.x, pa.y, transform);
+                const sb = worldToScreen(pb.x, pb.y, transform);
+                return (
+                  <line
+                    key={`${a.nodeId}-${b.nodeId}`}
+                    x1={sa.x}
+                    y1={sa.y}
+                    x2={sb.x}
+                    y2={sb.y}
+                    stroke="rgba(179,179,179,0.12)"
+                    strokeWidth={1}
+                  />
+                );
+              }),
+            )}
+          {devices.map((d) => {
+            const p = animRef.current.get(d.nodeId) ?? d;
+            const s = worldToScreen(p.x, p.y, transform);
+            const uncertain = !d.calibrated;
+            const r = 14;
+            return (
+              <g key={d.nodeId} transform={`translate(${s.x},${s.y})`}>
+                {(d.uncertaintyM ?? 0) > 0 && (
+                  <circle
+                    r={Math.min(60, (d.uncertaintyM ?? 0.5) * transform.metersToPx)}
+                    fill="rgba(30,215,96,0.08)"
+                    stroke="rgba(30,215,96,0.28)"
+                  />
+                )}
+                {uncertain && (
+                  <circle
+                    r={r + 8}
+                    fill="none"
+                    stroke="rgba(30,215,96,0.35)"
+                    strokeDasharray="3 3"
+                  />
+                )}
                 <circle
-                  r={Math.min(60, (d.uncertaintyM ?? 0.5) * transform.metersToPx)}
-                  fill="rgba(61,214,140,0.08)"
-                  stroke="rgba(61,214,140,0.25)"
+                  r={r}
+                  fill={uncertain ? "rgba(106,106,106,0.55)" : "#1ed760"}
+                  stroke={d.skewWarning ? "#ffa42b" : "rgba(255,255,255,0.45)"}
+                  strokeWidth={d.skewWarning ? 3 : 1}
                 />
-              )}
-              <circle
-                r={r}
-                fill={uncertain ? "rgba(155,181,168,0.35)" : "rgba(61,214,140,0.9)"}
-                stroke={d.skewWarning ? "var(--warn)" : "rgba(232,242,236,0.5)"}
-                strokeWidth={d.skewWarning ? 3 : 1}
-              />
-              <text
-                y={4}
-                textAnchor="middle"
-                fontSize={10}
-                fill="#062214"
-                fontWeight={700}
-              >
-                {d.role[0]!.toUpperCase()}
-              </text>
-              <text
-                y={r + 14}
-                textAnchor="middle"
-                fontSize={11}
-                fill="var(--ink)"
-              >
-                {d.label.slice(0, 12)}
-              </text>
-            </g>
-          );
-        })}
-        {sounds.map((snd) => {
-          const s = worldToScreen(snd.x, snd.y, transform);
-          return (
-            <circle
-              key={snd.id}
-              cx={s.x}
-              cy={s.y}
-              r={8}
-              fill="rgba(240,195,90,0.9)"
-              className="sound-dot"
-            />
-          );
-        })}
-      </svg>
+                <text
+                  y={4}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="#000000"
+                  fontWeight={700}
+                >
+                  {d.role[0]!.toUpperCase()}
+                </text>
+                <text
+                  y={r + 14}
+                  textAnchor="middle"
+                  fontSize={11}
+                  fill="#ffffff"
+                >
+                  {d.label.slice(0, 12)}
+                </text>
+              </g>
+            );
+          })}
+          {sounds.map((snd) => {
+            const s = worldToScreen(snd.x, snd.y, transform);
+            return (
+              <g key={snd.id}>
+                <circle
+                  cx={s.x}
+                  cy={s.y}
+                  r={16}
+                  fill="rgba(30,215,96,0.12)"
+                  className="sound-dot"
+                />
+                <circle
+                  cx={s.x}
+                  cy={s.y}
+                  r={8}
+                  fill="#3be477"
+                  className="sound-dot"
+                />
+              </g>
+            );
+          })}
+          {(() => {
+            const maxBarPx = 56;
+            const candidates = [1, 0.5, 0.25, 2];
+            const meters =
+              candidates.find((m) => m * scalePx <= maxBarPx && m * scalePx >= 24) ??
+              Math.max(0.1, maxBarPx / Math.max(1, scalePx));
+            const barPx = Math.min(maxBarPx, Math.max(24, meters * scalePx));
+            const label =
+              meters >= 1 ? `${meters} m` : `${Math.round(meters * 100)} cm`;
+            return (
+              <g transform={`translate(${Math.max(16, width - 88)}, ${height - 28})`}>
+                <line x1={0} y1={0} x2={barPx} y2={0} stroke="#6a6a6a" strokeWidth={2} />
+                <text y={14} fontSize={10} fill="#6a6a6a" fontFamily="JetBrains Mono, monospace">
+                  {label}
+                </text>
+              </g>
+            );
+          })()}
+        </svg>
+        <p className="m-0 border-t border-border/40 px-3 py-2 text-center text-xs text-muted">
+          {modeHint}
+        </p>
+      </div>
     </div>
   );
 }
@@ -303,7 +370,7 @@ function GridLines({ transform }: { transform: MapTransform }) {
         y1={a.y}
         x2={b.x}
         y2={b.y}
-        stroke="rgba(155,181,168,0.12)"
+        stroke="rgba(106,106,106,0.18)"
       />,
     );
   }
@@ -317,7 +384,7 @@ function GridLines({ transform }: { transform: MapTransform }) {
         y1={a.y}
         x2={b.x}
         y2={b.y}
-        stroke="rgba(155,181,168,0.12)"
+        stroke="rgba(106,106,106,0.18)"
       />,
     );
   }
