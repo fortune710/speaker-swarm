@@ -18,7 +18,7 @@ frontend http_in
 
 backend swarm_http
     mode http
-    server swarm 127.0.0.1:38080
+    server swarm 127.0.0.1:48080
 
 # ---- HTTPS :443, TLS passthrough routed by SNI (HAProxy never sees the cert) ----
 frontend https_in
@@ -31,4 +31,4 @@ frontend https_in
 
 backend swarm_tls
     mode tcp
-    server swarm 127.0.0.1:38443
+    server swarm 127.0.0.1:48443

@@ -5,8 +5,8 @@ belong to a **host-level HAProxy** that routes by hostname; this app never binds
 a public port. The pattern matches the other projects on the host.
 
 ```
-public :80  ──HAProxy (HTTP, Host header)──▶ 127.0.0.1:38080 ─▶ caddy :80
-public :443 ──HAProxy (TCP, SNI passthrough)▶ 127.0.0.1:38443 ─▶ caddy :443
+public :80  ──HAProxy (HTTP, Host header)──▶ 127.0.0.1:48080 ─▶ caddy :80
+public :443 ──HAProxy (TCP, SNI passthrough)▶ 127.0.0.1:48443 ─▶ caddy :443
                                                     caddy ─▶ server :8787 ─▶ redis
 ```
 
@@ -18,7 +18,8 @@ public :443 ──HAProxy (TCP, SNI passthrough)▶ 127.0.0.1:38443 ─▶ caddy
   and `/assets/demo.*` to the Bun signaling server. Redis is private to this
   stack (no published port) and separate from other projects' Redis.
 - The loopback ports are fixed in `compose.production.yaml`, following the
-  other projects on the host (trace `18080`/`18443`, keepsafe `28080`/`28443`).
+  other projects on the host (trace `18080`/`18443`, keepsafe `28080`/`28443`, ghost-hands
+  `38080`/`38443`).
 
 ## GitHub `production` Environment
 
@@ -40,7 +41,7 @@ values.
 
 1. **HAProxy.** Stage routes for the hostname in the host's HAProxy config using
    `deploy/haproxy/speaker-swarm.cfg.example` as the template: HTTP port 80 →
-   `127.0.0.1:38080` (Host match) and HTTPS port 443 → `127.0.0.1:38443`
+   `127.0.0.1:48080` (Host match) and HTTPS port 443 → `127.0.0.1:48443`
    (SNI passthrough, no TLS termination). Keep this config outside every app's
    own configuration, validate with `haproxy -c -f`, and reload without
    dropping the other projects' traffic.
@@ -67,7 +68,7 @@ push to `main`, one at a time per VPS. On the VPS it:
 3. Validates the candidate `.env.production.next` with `docker compose config`
    before replacing `.env.production` (both are git-ignored and never printed).
 4. Runs `docker compose up -d --build --wait`, validates the Caddy config, and
-   checks `/healthz` inside the stack and over HTTPS on `127.0.0.1:38443`
+   checks `/healthz` inside the stack and over HTTPS on `127.0.0.1:48443`
    (retrying while Caddy obtains its first certificate).
 5. Records the deployed revision in `.git/speaker-swarm-deployed-revision`.
 6. Runs `scripts/deploy/verify-shared-ingress.sh` from the runner to confirm the

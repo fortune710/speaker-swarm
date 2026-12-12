@@ -1,10 +1,10 @@
 # Production stack for the shared-ingress VPS.
 #
 # Same pattern as the other apps on this host (trace 18080/18443, keepsafe
-# 28080/28443): nothing here binds a public port. Caddy publishes loopback-only
-# ports, and the host HAProxy forwards
-#   public :80  -> 127.0.0.1:38080  (HTTP, routed by Host)
-#   public :443 -> 127.0.0.1:38443  (TLS passthrough, routed by SNI)
+# 28080/28443, ghost-hands 38080/38443): nothing here binds a public port.
+# Caddy publishes loopback-only ports, and the host HAProxy forwards
+#   public :80  -> 127.0.0.1:48080  (HTTP, routed by Host)
+#   public :443 -> 127.0.0.1:48443  (TLS passthrough, routed by SNI)
 # Caddy terminates TLS itself and obtains its own certificate (HTTP-01 via the
 # :80 route), so HAProxy never holds this app's certificate.
 # See docs/production-deployment.md and deploy/haproxy/.
@@ -20,8 +20,8 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS to the public hostname}
     ports:
-      - "127.0.0.1:38080:80"
-      - "127.0.0.1:38443:443"
+      - "127.0.0.1:48080:80"
+      - "127.0.0.1:48443:443"
     volumes:
       - caddy_data:/data
       - caddy_config:/config

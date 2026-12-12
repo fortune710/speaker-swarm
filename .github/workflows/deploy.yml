@@ -143,16 +143,16 @@ jobs:
           for attempt in $(seq 1 24); do
             if curl --fail --silent --show-error \
               --connect-timeout 5 --max-time 15 --noproxy '*' \
-              --resolve "$site_address:38443:127.0.0.1" \
+              --resolve "$site_address:48443:127.0.0.1" \
               --output /dev/null \
-              "https://$site_address:38443/healthz"; then
+              "https://$site_address:48443/healthz"; then
               healthy=1
               break
             fi
             sleep 5
           done
           if [ "$healthy" -ne 1 ]; then
-            echo 'Speaker Swarm health check failed on 127.0.0.1:38443; the refreshed stack remains running for diagnosis or retry.' >&2
+            echo 'Speaker Swarm health check failed on 127.0.0.1:48443; the refreshed stack remains running for diagnosis or retry.' >&2
             exit 1
           fi
           printf '%s\n' "$deploy_sha" > .git/speaker-swarm-deployed-revision.next
