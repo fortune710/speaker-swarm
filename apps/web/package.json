@@ -12,12 +12,16 @@
     "test": "bun test src"
   },
   "dependencies": {
+    "@floating-ui/dom": "^1.8.0",
     "@swarm/core": "workspace:*",
     "clsx": "^2.1.1",
+    "lucide-react": "^1.91.0",
+    "motion": "^15.0.2",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.1.1"
+    "react-router-dom": "^7.1.1",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
