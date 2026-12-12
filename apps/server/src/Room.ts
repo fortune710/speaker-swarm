@@ -6,6 +6,7 @@ import type {
 } from "@swarm/core";
 import { PROTOCOL_VERSION } from "@swarm/core";
 import { serverNowMs } from "./config";
+import { RoomSessionController } from "./roomState";
 import type { StateStore } from "./store/types";
 import { randomId } from "./tokens";
 
@@ -52,9 +53,11 @@ export class Room {
   readonly createdAt = serverNowMs();
   private readonly maxNodes: number;
   private readonly resumeGraceMs: number;
-  private readonly idleTimeoutMs: number;
+  readonly idleTimeoutMs: number;
   private readonly assetTtlMs: number;
-  private readonly store?: StateStore;
+  readonly store?: StateStore;
+  /** Layout / latency / surround / throw controller. */
+  readonly session: RoomSessionController;
   /** Process-local connected sockets. */
   private clients = new Map<string, ConnectedClient>();
   /** Fallback resume index when no StateStore is attached (tests). */
@@ -81,6 +84,8 @@ export class Room {
     this.idleTimeoutMs = opts.idleTimeoutMs;
     this.assetTtlMs = opts.assetTtlMs ?? 60 * 60 * 1000;
     this.store = opts.store;
+    this.session = new RoomSessionController(this);
+    void this.session.loadFromStore();
   }
 
   get size(): number {
@@ -222,6 +227,8 @@ export class Room {
   }
 
   toPresence(client: ConnectedClient): PresenceNode {
+    const lat = this.session.durable.latencyByNode[client.nodeId];
+    const layout = this.session.durable.layoutNodes.find((n) => n.nodeId === client.nodeId);
     return {
       nodeId: client.nodeId,
       role: client.role,
@@ -229,6 +236,11 @@ export class Room {
       connected: true,
       lastSeenHostMs: client.lastSeenMs,
       throwAllowed: this.throwAllowed,
+      calibrated: layout?.calibrated,
+      outputLatencyMs: lat?.measuredOutputLatencyMs,
+      delayTrimMs: lat?.delayTrimMs,
+      skewWarning: lat?.skewWarning,
+      health: "ok",
     };
   }
 

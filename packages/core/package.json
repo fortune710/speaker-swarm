@@ -32,6 +32,26 @@
     "./dsp": {
       "types": "./src/dsp/index.ts",
       "import": "./src/dsp/index.ts"
+    },
+    "./solver": {
+      "types": "./src/solver/index.ts",
+      "import": "./src/solver/index.ts"
+    },
+    "./spatial": {
+      "types": "./src/spatial/index.ts",
+      "import": "./src/spatial/index.ts"
+    },
+    "./surround": {
+      "types": "./src/surround/index.ts",
+      "import": "./src/surround/index.ts"
+    },
+    "./trajectory": {
+      "types": "./src/trajectory/index.ts",
+      "import": "./src/trajectory/index.ts"
+    },
+    "./metrics": {
+      "types": "./src/metrics/index.ts",
+      "import": "./src/metrics/index.ts"
     }
   },
   "scripts": {

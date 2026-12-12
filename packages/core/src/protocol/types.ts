@@ -43,8 +43,24 @@ export type MessageType =
   | "calib.cancel"
   | "calib.report"
   | "calib.done"
+  | "layout.update"
+  | "layout.override"
+  | "layout.transform"
+  | "layout.reset"
+  | "latency.report"
+  | "latency.state"
+  | "delay.trim"
+  | "surround.set"
+  | "surround.state"
+  | "spatial.frame"
+  | "throw.intent"
+  | "throw.state"
+  | "node.health"
+  | "demo.play"
   | "ping"
   | "pong";
+
+export type NodeHealthStatus = "ok" | "degraded" | "offline" | "low_battery";
 
 export interface PresenceNode {
   nodeId: string;
@@ -54,6 +70,11 @@ export interface PresenceNode {
   lastSeenHostMs: number;
   calibrated?: boolean;
   throwAllowed?: boolean;
+  health?: NodeHealthStatus;
+  batteryLevel?: number;
+  outputLatencyMs?: number;
+  delayTrimMs?: number;
+  skewWarning?: boolean;
 }
 
 export interface EnvelopeBase {

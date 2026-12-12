@@ -51,7 +51,11 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/server/**/*.{ts,tsx}", "apps/server/scripts/**/*.ts"],
+    files: [
+      "apps/server/**/*.{ts,tsx}",
+      "apps/server/scripts/**/*.ts",
+      "scripts/**/*.ts",
+    ],
     languageOptions: {
       globals: { ...globals.node },
     },

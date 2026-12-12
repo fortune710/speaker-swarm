@@ -3,6 +3,7 @@ import type { RedisCommands } from "./redisCommands";
 import type {
   NodeRecord,
   ResumePending,
+  RoomDurableState,
   RoomRecord,
   StateStore,
   Tombstone,
@@ -65,6 +66,10 @@ export class RedisStateStore implements StateStore {
     return this.k("tombstone", code);
   }
 
+  private roomStateKey(code: string): string {
+    return this.k("room", code, "state");
+  }
+
   async putRoom(record: RoomRecord, ttlMs: number): Promise<void> {
     const key = this.roomKey(record.code);
     const sec = ttlSeconds(ttlMs);
@@ -91,6 +96,7 @@ export class RedisStateStore implements StateStore {
       this.roomKey(code),
       this.nodesKey(code),
       this.assetsSet(code),
+      this.roomStateKey(code),
       ...assetIds.map((id) => this.assetKey(code, id)),
     ];
     if (keys.length) await this.redis.del(...keys);
@@ -243,6 +249,25 @@ export class RedisStateStore implements StateStore {
     await this.redis.del(this.tombstoneKey(code));
   }
 
+  async putRoomState(code: string, state: RoomDurableState, ttlMs: number): Promise<void> {
+    const key = this.roomStateKey(code);
+    const sec = ttlSeconds(ttlMs);
+    if (sec > 0) {
+      await this.redis.set(key, JSON.stringify(state), "EX", sec);
+    } else {
+      await this.redis.set(key, JSON.stringify(state));
+    }
+  }
+
+  async getRoomState(code: string): Promise<RoomDurableState | null> {
+    const raw = await this.redis.get(this.roomStateKey(code));
+    return raw ? (JSON.parse(raw) as RoomDurableState) : null;
+  }
+
+  async deleteRoomState(code: string): Promise<void> {
+    await this.redis.del(this.roomStateKey(code));
+  }
+
   async close(): Promise<void> {
     this.redis.close?.();
   }
@@ -255,6 +280,7 @@ export class RedisStateStore implements StateStore {
     asset: (code: string, assetId: string) => this.assetKey(code, assetId),
     assets: (code: string) => this.assetsSet(code),
     tombstone: (code: string) => this.tombstoneKey(code),
+    roomState: (code: string) => this.roomStateKey(code),
     rooms: () => this.roomsSet(),
   };
 }

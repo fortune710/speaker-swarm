@@ -14,6 +14,12 @@ const CONTROL_TYPES: MessageType[] = [
   "calib.start",
   "calib.cancel",
   "calib.done",
+  "layout.override",
+  "layout.transform",
+  "layout.reset",
+  "delay.trim",
+  "surround.set",
+  "demo.play",
 ];
 
 describe("permissions matrix (host-only controls)", () => {
@@ -31,6 +37,9 @@ describe("permissions matrix (host-only controls)", () => {
     expect(can("controller", "transport.play")).toBe(false);
     expect(can("controller", "calib.start")).toBe(false);
     expect(can("controller", "role.set")).toBe(false);
+    expect(can("controller", "surround.set")).toBe(false);
+    expect(can("controller", "layout.override")).toBe(false);
+    expect(can("controller", "demo.play")).toBe(false);
   });
 
   test("nodes can report asset/calib results", () => {
