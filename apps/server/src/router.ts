@@ -1,0 +1,518 @@
+import {
+  PROTOCOL_VERSION,
+  can,
+  safeParseMessage,
+  type AnyMessage,
+  type ClientMessage,
+  type Role,
+} from "@swarm/core";
+import type { ServerConfig } from "./config";
+import { serverNowMs } from "./config";
+import type { ConnectedClient, Room, ServerWebSocketLike } from "./Room";
+import type { RoomRegistry } from "./RoomRegistry";
+import { verifyJoinToken } from "./tokens";
+
+function errorMsg(
+  code:
+    | "ROOM_NOT_FOUND"
+    | "ROOM_EXPIRED"
+    | "ROOM_FULL"
+    | "BAD_MESSAGE"
+    | "UNSUPPORTED_VERSION"
+    | "FORBIDDEN",
+  message: string,
+  refId?: string,
+) {
+  return {
+    v: PROTOCOL_VERSION,
+    type: "error" as const,
+    code,
+    message: message.slice(0, 240),
+    refId,
+  };
+}
+
+interface SocketMeta {
+  badFrames: number;
+  badWindowStart: number;
+  hostCloseGen?: number;
+}
+
+const socketMeta = new WeakMap<object, SocketMeta>();
+
+function metaFor(ws: ServerWebSocketLike): SocketMeta {
+  let m = socketMeta.get(ws as object);
+  if (!m) {
+    m = { badFrames: 0, badWindowStart: serverNowMs() };
+    socketMeta.set(ws as object, m);
+  }
+  return m;
+}
+
+export class MessageRouter {
+  constructor(
+    private readonly registry: RoomRegistry,
+    private readonly config: ServerConfig,
+  ) {}
+
+  handleRaw(ws: ServerWebSocketLike, raw: string | Buffer): void {
+    const meta = metaFor(ws);
+    const now = serverNowMs();
+    if (now - meta.badWindowStart > 1000) {
+      meta.badWindowStart = now;
+      meta.badFrames = 0;
+    }
+
+    if (typeof raw !== "string" && !(raw instanceof Buffer)) {
+      this.noteBad(ws, meta, "Unsupported payload");
+      return;
+    }
+    const text = typeof raw === "string" ? raw : raw.toString("utf8");
+    if (Buffer.byteLength(text, "utf8") > this.config.maxMessageBytes) {
+      this.noteBad(ws, meta, "Message too large");
+      return;
+    }
+
+    // Pre-parse rate limit for unauthenticated / malformed flood
+    if (meta.badFrames >= this.config.rateLimitPerSec) {
+      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Rate limit exceeded")));
+      return;
+    }
+
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      this.noteBad(ws, meta, "Invalid JSON");
+      return;
+    }
+
+    if (
+      typeof json === "object" &&
+      json !== null &&
+      "v" in json &&
+      (json as { v: unknown }).v !== PROTOCOL_VERSION
+    ) {
+      this.noteBad(ws, meta, `Expected protocol v${PROTOCOL_VERSION}`, "UNSUPPORTED_VERSION");
+      return;
+    }
+
+    // Bound calib.report before deep zod validation
+    if (
+      typeof json === "object" &&
+      json !== null &&
+      (json as { type?: string }).type === "calib.report"
+    ) {
+      const measurements = (json as { measurements?: unknown }).measurements;
+      if (Array.isArray(measurements) && measurements.length > 64) {
+        this.noteBad(ws, meta, "Too many measurements");
+        return;
+      }
+    }
+
+    const parsed = safeParseMessage(json);
+    if (!parsed.success) {
+      this.noteBad(ws, meta, "Invalid message");
+      return;
+    }
+
+    const msg = parsed.data as ClientMessage;
+    this.dispatch(ws, msg);
+  }
+
+  private noteBad(
+    ws: ServerWebSocketLike,
+    meta: SocketMeta,
+    message: string,
+    code: "BAD_MESSAGE" | "UNSUPPORTED_VERSION" = "BAD_MESSAGE",
+  ): void {
+    meta.badFrames += 1;
+    ws.send(JSON.stringify(errorMsg(code, message)));
+  }
+
+  private rateLimit(client: ConnectedClient): boolean {
+    const now = serverNowMs();
+    if (now - client.rateWindowStart > 1000) {
+      client.rateWindowStart = now;
+      client.rateCount = 0;
+    }
+    client.rateCount += 1;
+    return client.rateCount <= this.config.rateLimitPerSec;
+  }
+
+  private ensureNoMembership(ws: ServerWebSocketLike): boolean {
+    if (ws.data.roomCode && ws.data.nodeId) {
+      const room = this.registry.get(ws.data.roomCode);
+      const existing = room?.get(ws.data.nodeId);
+      if (existing && existing.ws === ws) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private dispatch(ws: ServerWebSocketLike, msg: ClientMessage): void {
+    switch (msg.type) {
+      case "room.create":
+        this.onCreate(ws, msg);
+        return;
+      case "room.join":
+        this.onJoin(ws, msg);
+        return;
+      case "ping":
+        ws.send(JSON.stringify({ v: PROTOCOL_VERSION, type: "pong" }));
+        return;
+      case "clock.ping":
+        this.onClockPing(ws, msg);
+        return;
+      default:
+        break;
+    }
+
+    const roomCode = ws.data.roomCode;
+    const nodeId = ws.data.nodeId;
+    if (!roomCode || !nodeId) {
+      ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Not in a room", msg.id)));
+      return;
+    }
+    const room = this.registry.get(roomCode);
+    if (!room) {
+      ws.send(JSON.stringify(errorMsg("ROOM_NOT_FOUND", "Room gone", msg.id)));
+      return;
+    }
+    const client = room.get(nodeId);
+    if (!client) {
+      ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Unknown node", msg.id)));
+      return;
+    }
+    if (!this.rateLimit(client)) {
+      ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Rate limit exceeded", msg.id)));
+      return;
+    }
+    client.lastSeenMs = serverNowMs();
+    room.touch();
+
+    if (!can(client.role, msg.type)) {
+      ws.send(
+        JSON.stringify(
+          errorMsg("FORBIDDEN", `Role ${client.role} cannot send ${msg.type}`, msg.id),
+        ),
+      );
+      return;
+    }
+
+    switch (msg.type) {
+      case "room.leave":
+        this.onLeave(room, client);
+        break;
+      case "relay":
+        room.sendTo(
+          msg.to,
+          { ...msg, v: PROTOCOL_VERSION, from: client.nodeId } as AnyMessage,
+          client.nodeId,
+        );
+        break;
+      case "rtc.offer":
+      case "rtc.answer":
+      case "rtc.ice":
+        room.send(msg.to, {
+          ...msg,
+          v: PROTOCOL_VERSION,
+          from: client.nodeId,
+        } as AnyMessage);
+        break;
+      case "role.set":
+        this.onRoleSet(room, client, msg.nodeId, msg.role);
+        break;
+      case "room.permissions":
+        room.throwAllowed = msg.throwAllowed;
+        room.broadcast({
+          v: PROTOCOL_VERSION,
+          type: "room.permissions",
+          throwAllowed: room.throwAllowed,
+        });
+        room.broadcast({
+          v: PROTOCOL_VERSION,
+          type: "presence.delta",
+          updated: room.presenceList(),
+        });
+        break;
+      case "transport.play":
+      case "transport.pause":
+      case "transport.seek":
+        this.onTransport(room, msg);
+        break;
+      case "asset.ready":
+        room.markAssetReady(msg.assetId, client.nodeId);
+        this.broadcastReadiness(room, msg.assetId);
+        break;
+      case "asset.failed":
+        room.markAssetFailed(msg.assetId, client.nodeId);
+        this.broadcastReadiness(room, msg.assetId);
+        break;
+      case "calib.prepare":
+      case "calib.start":
+      case "calib.cancel":
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        break;
+      case "calib.ready":
+      case "calib.report":
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private onCreate(
+    ws: ServerWebSocketLike,
+    msg: Extract<ClientMessage, { type: "room.create" }>,
+  ): void {
+    if (!this.ensureNoMembership(ws)) {
+      ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Already in a room", msg.id)));
+      return;
+    }
+    const room = this.registry.create();
+    const host = room.createHost(ws, msg.displayName);
+    ws.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        type: "room.created",
+        code: room.code,
+        joinToken: room.joinToken,
+        nodeId: host.nodeId,
+        resumeToken: host.resumeToken,
+        role: "host",
+        id: msg.id,
+      }),
+    );
+    ws.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        type: "presence.update",
+        nodes: room.presenceList(),
+      }),
+    );
+  }
+
+  private onJoin(
+    ws: ServerWebSocketLike,
+    msg: Extract<ClientMessage, { type: "room.join" }>,
+  ): void {
+    // Allow resume on same socket only when already bound to same code+node
+    if (ws.data.roomCode && ws.data.nodeId) {
+      const existingRoom = this.registry.get(ws.data.roomCode);
+      const existing = existingRoom?.get(ws.data.nodeId);
+      if (existing && existing.ws === ws) {
+        if (msg.resumeToken && msg.code === ws.data.roomCode) {
+          // Already joined — acknowledge
+          ws.send(
+            JSON.stringify({
+              v: PROTOCOL_VERSION,
+              type: "room.joined",
+              code: existingRoom!.code,
+              nodeId: existing.nodeId,
+              resumeToken: existing.resumeToken,
+              role: existing.role,
+              nodes: existingRoom!.presenceList(),
+              throwAllowed: existingRoom!.throwAllowed,
+              serverTimeMs: serverNowMs(),
+              id: msg.id,
+            }),
+          );
+          return;
+        }
+        ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Already in a room", msg.id)));
+        return;
+      }
+    }
+
+    const found = this.registry.lookup(msg.code);
+    if ("error" in found) {
+      ws.send(JSON.stringify(errorMsg(found.error, `Cannot join ${msg.code}`, msg.id)));
+      return;
+    }
+    const { room } = found;
+
+    if (msg.joinToken) {
+      const verified = verifyJoinToken(
+        this.config.joinTokenSecret,
+        msg.joinToken,
+        Date.now(),
+      );
+      if (!verified || verified.code !== room.code) {
+        ws.send(JSON.stringify(errorMsg("FORBIDDEN", "Invalid join token", msg.id)));
+        return;
+      }
+    }
+
+    const result = room.join(ws, {
+      resumeToken: msg.resumeToken,
+      displayName: msg.displayName,
+    });
+    if ("error" in result) {
+      ws.send(JSON.stringify(errorMsg(result.error, "Room is full", msg.id)));
+      return;
+    }
+
+    const client = result;
+    if (client.role === "host") {
+      // Clear obsolete host-close generations on successful host resume
+      const m = metaFor(ws);
+      m.hostCloseGen = (m.hostCloseGen ?? 0) + 1;
+      room.hostCloseGeneration = (room.hostCloseGeneration ?? 0) + 1;
+    }
+
+    ws.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        type: "room.joined",
+        code: room.code,
+        nodeId: client.nodeId,
+        resumeToken: client.resumeToken,
+        role: client.role,
+        nodes: room.presenceList(),
+        throwAllowed: room.throwAllowed,
+        serverTimeMs: serverNowMs(),
+        id: msg.id,
+      }),
+    );
+
+    room.broadcast(
+      {
+        v: PROTOCOL_VERSION,
+        type: "presence.delta",
+        added: [room.toPresence(client)],
+      },
+      client.nodeId,
+    );
+
+    if (room.currentAssetId) {
+      const asset = room.assets.get(room.currentAssetId);
+      if (asset) {
+        room.send(client.nodeId, {
+          v: PROTOCOL_VERSION,
+          type: "asset.load",
+          assetId: asset.assetId,
+          url: `/rooms/${room.code}/assets/${asset.assetId}`,
+          sha256: asset.sha256,
+          mime: asset.mime,
+          bytes: asset.bytes,
+        });
+        room.send(client.nodeId, {
+          v: PROTOCOL_VERSION,
+          type: "transport.state",
+          playing: room.transportPlaying,
+          assetId: room.currentAssetId,
+          positionMs: room.transportPositionMs,
+          hostTimeMs: room.transportAnchorHostMs,
+        });
+      }
+    }
+  }
+
+  private onLeave(room: Room, client: ConnectedClient): void {
+    const { hostLeft } = room.disconnect(client.nodeId);
+    room.broadcast({
+      v: PROTOCOL_VERSION,
+      type: "presence.delta",
+      removed: [client.nodeId],
+    });
+    if (hostLeft) {
+      const gen = (room.hostCloseGeneration = (room.hostCloseGeneration ?? 0) + 1);
+      const deadline = serverNowMs() + this.config.resumeGraceMs;
+      setTimeout(() => {
+        const still = this.registry.get(room.code);
+        if (!still) return;
+        if (still.hostCloseGeneration !== gen) return;
+        if (serverNowMs() < deadline) return;
+        const host = still.getHostId();
+        const hostClient = host ? still.get(host) : undefined;
+        if (!hostClient) {
+          still.broadcast({
+            v: PROTOCOL_VERSION,
+            type: "room.closed",
+            code: still.code,
+            reason: "host_left",
+          });
+          this.registry.close(still.code, "host_left");
+        }
+      }, this.config.resumeGraceMs);
+    }
+  }
+
+  private onClockPing(
+    ws: ServerWebSocketLike,
+    msg: Extract<ClientMessage, { type: "clock.ping" }>,
+  ): void {
+    const t1 = serverNowMs();
+    const t2 = serverNowMs();
+    ws.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        type: "clock.pong",
+        t0: msg.t0,
+        t1,
+        t2,
+      }),
+    );
+  }
+
+  private onRoleSet(
+    room: Room,
+    host: ConnectedClient,
+    targetId: string,
+    role: Exclude<Role, "host">,
+  ): void {
+    const updated = room.setRole(targetId, role);
+    if (!updated) {
+      room.send(host.nodeId, errorMsg("BAD_MESSAGE", "Cannot set role"));
+      return;
+    }
+    room.broadcast({
+      v: PROTOCOL_VERSION,
+      type: "presence.delta",
+      updated: [updated],
+    });
+  }
+
+  private onTransport(room: Room, msg: ClientMessage): void {
+    if (msg.type === "transport.play") {
+      room.currentAssetId = msg.assetId;
+      room.transportPlaying = true;
+      room.transportPositionMs = msg.positionMs;
+      room.transportAnchorHostMs = msg.hostTimeMs;
+    } else if (msg.type === "transport.pause") {
+      room.transportPlaying = false;
+      room.transportPositionMs = msg.positionMs;
+      room.transportAnchorHostMs = msg.hostTimeMs;
+    } else if (msg.type === "transport.seek") {
+      room.transportPositionMs = msg.positionMs;
+      room.transportAnchorHostMs = msg.hostTimeMs;
+    }
+    room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+  }
+
+  private broadcastReadiness(room: Room, assetId: string): void {
+    const r = room.readiness(assetId);
+    room.broadcast({
+      v: PROTOCOL_VERSION,
+      type: "asset.readiness",
+      assetId,
+      ready: r.ready,
+      pending: r.pending,
+      failed: r.failed,
+    });
+  }
+
+  onSocketClose(ws: ServerWebSocketLike): void {
+    const roomCode = ws.data.roomCode;
+    const nodeId = ws.data.nodeId;
+    if (!roomCode || !nodeId) return;
+    const room = this.registry.get(roomCode);
+    if (!room) return;
+    const client = room.get(nodeId);
+    if (!client || client.ws !== ws) return;
+    this.onLeave(room, client);
+  }
+}

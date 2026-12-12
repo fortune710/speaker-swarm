@@ -1,0 +1,158 @@
+import {
+  PROTOCOL_VERSION,
+  safeParseMessage,
+  type AnyMessage,
+  type ClientMessage,
+  type ServerMessage,
+} from "@swarm/core";
+
+type Handler = (msg: ServerMessage | AnyMessage) => void;
+type ConnectionHandler = (connected: boolean) => void;
+
+/** Distributive omit so discriminated unions stay narrowable for send(). */
+type OutboundMessage = ClientMessage extends infer M
+  ? M extends ClientMessage
+    ? Omit<M, "v"> & { v?: typeof PROTOCOL_VERSION }
+    : never
+  : never;
+
+export interface SignalingClientOptions {
+  url?: string;
+  maxBackoffMs?: number;
+}
+
+/**
+ * Typed WebSocket wrapper with exponential backoff reconnect.
+ */
+export class SignalingClient {
+  private ws: WebSocket | null = null;
+  private readonly url: string;
+  private readonly maxBackoffMs: number;
+  private handlers = new Set<Handler>();
+  private connectionHandlers = new Set<ConnectionHandler>();
+  private intentionalClose = false;
+  private attempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private openPromise: Promise<void> | null = null;
+  private openWaiters: Array<{
+    resolve: () => void;
+    reject: (err: Error) => void;
+  }> = [];
+  connected = false;
+
+  constructor(opts: SignalingClientOptions = {}) {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    this.url = opts.url ?? `${proto}//${location.host}/ws`;
+    this.maxBackoffMs = opts.maxBackoffMs ?? 8000;
+  }
+
+  connect(): Promise<void> {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN ||
+        this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return this.openPromise ?? Promise.resolve();
+    }
+    this.intentionalClose = false;
+    this.openPromise = new Promise((resolve, reject) => {
+      this.openWaiters.push({ resolve, reject });
+    });
+    this.openSocket();
+    return this.openPromise;
+  }
+
+  private settleOpen(ok: boolean, err?: Error): void {
+    const waiters = this.openWaiters.splice(0, this.openWaiters.length);
+    for (const w of waiters) {
+      if (ok) w.resolve();
+      else w.reject(err ?? new Error("WebSocket connection failed"));
+    }
+    if (ok) this.openPromise = Promise.resolve();
+  }
+
+  private openSocket(): void {
+    this.ws = new WebSocket(this.url);
+    this.ws.addEventListener("open", () => {
+      this.connected = true;
+      this.attempt = 0;
+      this.settleOpen(true);
+      for (const h of this.connectionHandlers) h(true);
+    });
+    this.ws.addEventListener("message", (ev) => {
+      try {
+        const raw = JSON.parse(String(ev.data));
+        const parsed = safeParseMessage(raw);
+        if (!parsed.success) return;
+        for (const h of this.handlers) h(parsed.data);
+      } catch {
+        // ignore
+      }
+    });
+    this.ws.addEventListener("close", () => {
+      const wasConnected = this.connected;
+      this.connected = false;
+      for (const h of this.connectionHandlers) h(false);
+      if (!this.intentionalClose) {
+        if (!wasConnected && this.openWaiters.length > 0 && this.attempt >= 5) {
+          this.settleOpen(false, new Error("WebSocket unreachable"));
+          return;
+        }
+        this.scheduleReconnect();
+      } else if (this.openWaiters.length > 0) {
+        this.settleOpen(false, new Error("WebSocket closed"));
+      }
+    });
+    this.ws.addEventListener("error", () => {
+      // close handler drives reconnect / failure
+    });
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer) return;
+    const delay = Math.min(this.maxBackoffMs, 250 * 2 ** this.attempt);
+    this.attempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      // Keep existing openWaiters across retries
+      this.openSocket();
+    }, delay);
+  }
+
+  onMessage(handler: Handler): () => void {
+    this.handlers.add(handler);
+    return () => this.handlers.delete(handler);
+  }
+
+  onConnection(handler: ConnectionHandler): () => void {
+    this.connectionHandlers.add(handler);
+    return () => this.connectionHandlers.delete(handler);
+  }
+
+  send(msg: OutboundMessage): void {
+    const payload = { v: PROTOCOL_VERSION, ...msg };
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error("WebSocket not connected");
+    }
+    this.ws.send(JSON.stringify(payload));
+  }
+
+  async sendWhenOpen(msg: OutboundMessage): Promise<void> {
+    await this.connect();
+    this.send(msg);
+  }
+
+  close(): void {
+    this.intentionalClose = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.ws?.close();
+    this.ws = null;
+  }
+}
+
+let singleton: SignalingClient | null = null;
+
+export function getSignalingClient(): SignalingClient {
+  if (!singleton) singleton = new SignalingClient();
+  return singleton;
+}

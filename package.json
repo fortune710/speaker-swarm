@@ -1,0 +1,25 @@
+{
+  "name": "speaker-swarm",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "build": "bun run --filter @swarm/core build && bun run --filter @swarm/server build && bun run --filter @swarm/web build",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "bun run --filter '*' typecheck",
+    "test": "bun run --filter '*' test",
+    "test:load": "bun run apps/server/scripts/load.ts",
+    "test:clock": "bun run apps/server/scripts/clock-harness.ts",
+    "ci": "bun run lint && bun run typecheck && bun run test && bun run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/bun": "^1.1.14",
+    "eslint": "^9.17.0",
+    "globals": "^15.14.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1"
+  }
+}
