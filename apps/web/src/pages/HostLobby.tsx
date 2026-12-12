@@ -505,8 +505,8 @@ export function HostLobby() {
                 onSwipe={
                   state.throwAllowed
                     ? (origin, velocity) => {
-                        markThrowGesture();
                         const hostTimeMs = clock.current?.hostTimeNow() ?? Date.now();
+                        markThrowGesture(hostTimeMs);
                         client.send({
                           type: "throw.intent",
                           soundId: selectedThrowSound,
@@ -678,7 +678,13 @@ export function HostLobby() {
                     placeholder="0.40"
                     className="mt-1 w-full rounded-md bg-elevated px-3 py-2 text-ink inset-ring"
                     onBlur={(e) => {
-                      const v = Number(e.target.value);
+                      const raw = e.target.value.trim();
+                      // Blank means "not measured"; an explicit 0 is still valid.
+                      if (raw === "") {
+                        setLocalizationError(undefined);
+                        return;
+                      }
+                      const v = Number(raw);
                       if (Number.isFinite(v) && v >= 0) setLocalizationError(v);
                     }}
                   />

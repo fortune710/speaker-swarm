@@ -46,6 +46,22 @@ describe("surround presets", () => {
     expect(d).toBeGreaterThan(0.3);
   });
 
+  test("motion phase is independent of the enable fade", () => {
+    for (const preset of [gentleDriftPreset, roomOrbitPreset]) {
+      const base = {
+        hostTimeMs: 602_250,
+        epochHostMs: 1000,
+        devices,
+        intensity: "balanced" as const,
+        speed: "medium" as const,
+      };
+      const full = preset.sample({ ...base, enableMix: 1 });
+      const fading = preset.sample({ ...base, enableMix: 0.5 });
+      expect(fading.position.x).toBeCloseTo(full.position.x, 9);
+      expect(fading.position.y).toBeCloseTo(full.position.y, 9);
+    }
+  });
+
   test("orbit follows convex hull perimeter", () => {
     const hull = convexHull(devices.map((d) => d.position));
     expect(hull.length).toBeGreaterThanOrEqual(4);

@@ -79,7 +79,7 @@ export class PlaybackEngine {
 
   pause(hostTimeMs: number, positionMs: number): void {
     this.transport.apply({ kind: "pause", hostTimeMs, positionMs });
-    this.stopSource();
+    this.stop();
   }
 
   seek(hostTimeMs: number, positionMs: number): void {
@@ -90,10 +90,13 @@ export class PlaybackEngine {
   }
 
   private async schedule(hostTimeMs: number, positionMs: number): Promise<void> {
+    const request = { hostTimeMs, positionMs };
+    this.pending = request;
     if (this.engine.state === "suspended") {
-      this.pending = { hostTimeMs, positionMs };
       await this.engine.unlock();
     }
+    // Cancelled (stop/dispose) or superseded while unlocking.
+    if (this.pending !== request) return;
     if (!this.buffer) return;
 
     this.stopSource();
@@ -143,6 +146,19 @@ export class PlaybackEngine {
     }
     this.source?.disconnect();
     this.source = null;
+  }
+
+  /** Stop and release the transport source and cancel any pending start. */
+  dispose(): void {
+    this.pending = null;
+    this.buffer = null;
+    this.stopSource();
+  }
+
+  /** Stop audible playback without discarding the loaded buffer. */
+  stop(): void {
+    this.pending = null;
+    this.stopSource();
   }
 
   getTransport(): Transport {

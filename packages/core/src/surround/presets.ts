@@ -71,7 +71,8 @@ export const gentleDriftPreset: SurroundPreset = {
   sample(ctx) {
     const { depth } = INTENSITY_PARAMS[ctx.intensity];
     const { periodSec } = SPEED_PARAMS[ctx.speed];
-    const t = ((ctx.hostTimeMs - ctx.epochHostMs) / 1000) * ctx.enableMix;
+    // Motion phase follows elapsed host time only; enableMix fades gains, not phase.
+    const t = (ctx.hostTimeMs - ctx.epochHostMs) / 1000;
     const c = centroid(ctx.devices);
     const span = roomSpan(ctx.devices);
     const wx = (Math.PI * 2) / periodSec;
@@ -91,7 +92,7 @@ export const roomOrbitPreset: SurroundPreset = {
   sample(ctx) {
     const { depth } = INTENSITY_PARAMS[ctx.intensity];
     const { periodSec } = SPEED_PARAMS[ctx.speed];
-    const t = ((ctx.hostTimeMs - ctx.epochHostMs) / 1000) * ctx.enableMix;
+    const t = (ctx.hostTimeMs - ctx.epochHostMs) / 1000;
     const hull = convexHull(ctx.devices.map((d) => d.position));
     if (hull.length === 0) {
       return { position: { x: 0, y: 0 }, velocity: { x: 0, y: 0 } };

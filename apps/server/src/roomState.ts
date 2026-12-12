@@ -6,10 +6,13 @@ import {
   clampTrim,
   launchThrow,
   mergeManualOverrides,
+  renderSpatialMix,
   solveLayout,
   stepTrajectory,
   type CalibMeasurement,
+  type DevicePose,
   type LayoutNode,
+  type LayoutTransform,
   type PairMeasurement,
 } from "@swarm/core";
 import { serverNowMs } from "./config";
@@ -51,13 +54,14 @@ export class RoomSessionController {
     const stored = await this.room.store?.getRoomState(this.room.code);
     if (stored) {
       this.durable = stored;
-      this.calibratedBase = stored.layoutNodes.map((n) => ({
-        nodeId: n.nodeId,
-        position: { ...n.position },
-        uncertaintyM: n.uncertaintyM,
-        calibrated: n.calibrated,
-        manualOverride: n.manualOverride,
-      }));
+      // layoutNodes are stored post-transform; prefer the persisted
+      // untransformed base, else invert the stored transform.
+      this.calibratedBase = stored.layoutBase
+        ? stored.layoutBase.map(cloneLayoutNode)
+        : invertLayoutTransform(
+            stored.layoutNodes.map(cloneLayoutNode),
+            stored.layoutTransform,
+          );
       this.surround.setPreset(stored.surround.presetId);
       this.surround.setIntensity(stored.surround.intensity);
       this.surround.setSpeed(stored.surround.speed);
@@ -103,25 +107,32 @@ export class RoomSessionController {
     const nodeIds = this.room.presenceList().map((n) => n.nodeId);
     const latency = this.durable.latencyByNode;
 
-    // Pairwise flight-time estimates from each receiver hearing each emitter.
-    // Self-loopback samples update latency separately via latency.report.
+    // Pass 1: refresh every node's output latency from high-confidence
+    // self-loopback samples, so pair corrections below use a complete snapshot.
+    let latencyChanged = false;
+    for (const [receiverId, measurements] of this.calibMeasurements) {
+      for (const m of measurements) {
+        if (m.emitterNodeId !== receiverId) continue;
+        if (m.confidence < 0.5 || !isFiniteNumber(m.tdoaMs)) continue;
+        latency[receiverId] = {
+          measuredOutputLatencyMs: Math.max(0, m.tdoaMs),
+          delayTrimMs: latency[receiverId]?.delayTrimMs ?? 0,
+          sessionId: "calib-loopback",
+          calibratedAtHostMs: serverNowMs(),
+          skewWarning: false,
+        };
+        latencyChanged = true;
+      }
+    }
+    // Clients apply output compensation only from latency.state.
+    if (latencyChanged) this.broadcastLatency();
+
+    // Pass 2: pairwise flight-time estimates from each receiver hearing each emitter.
     const rebuilt: PairMeasurement[] = [];
     for (const [receiverId, measurements] of this.calibMeasurements) {
       for (const m of measurements) {
-        if (m.emitterNodeId === receiverId) {
-          // Self-loopback → refresh output latency when confidence is high
-          if (m.confidence >= 0.5 && m.tdoaMs !== undefined) {
-            this.durable.latencyByNode[receiverId] = {
-              measuredOutputLatencyMs: Math.max(0, m.tdoaMs),
-              delayTrimMs: latency[receiverId]?.delayTrimMs ?? 0,
-              sessionId: "calib-loopback",
-              calibratedAtHostMs: serverNowMs(),
-              skewWarning: false,
-            };
-          }
-          continue;
-        }
-        if (m.tdoaMs === undefined) continue;
+        if (m.emitterNodeId === receiverId) continue;
+        if (!isFiniteNumber(m.tdoaMs)) continue;
         const emitterLat = latency[m.emitterNodeId]?.measuredOutputLatencyMs ?? 0;
         rebuilt.push({
           fromId: m.emitterNodeId,
@@ -154,6 +165,7 @@ export class RoomSessionController {
             manualOverride: n.manualOverride,
           }));
     const withManuals = mergeManualOverrides(base, this.durable.manualOverrides);
+    this.durable.layoutBase = withManuals.map(cloneLayoutNode);
     const transformed = applyLayoutTransform(withManuals, this.durable.layoutTransform);
     this.durable.layoutNodes = transformed.map((n) => ({
       nodeId: n.nodeId,
@@ -317,16 +329,7 @@ export class RoomSessionController {
 
   tickSpatial(): void {
     const now = serverNowMs();
-    // Connected = present in the live socket map. lastSeenMs is not refreshed by
-    // clock.ping (handled before membership touch), so do not use it for liveness.
-    const devices = this.durable.layoutNodes.map((n) => {
-      const presence = this.room.get(n.nodeId);
-      return {
-        nodeId: n.nodeId,
-        position: n.position,
-        active: Boolean(presence),
-      };
-    });
+    const devices = this.devicePoses();
 
     // Advance throws
     for (const [id, t] of this.throws) {
@@ -335,6 +338,11 @@ export class RoomSessionController {
         bounds: roomBounds(this.durable.layoutNodes),
       });
       t.lastHostMs = now;
+      // Per-device mix for this throw so its sound moves between speakers.
+      const mixes = renderSpatialMix(
+        { id: t.throwId, position: t.state.position, velocity: t.state.velocity },
+        devices,
+      );
       this.room.broadcast({
         v: PROTOCOL_VERSION,
         type: "throw.state",
@@ -345,6 +353,7 @@ export class RoomSessionController {
         energy: t.state.energy,
         alive: t.state.alive,
         hostTimeMs: now,
+        mixes,
       });
       if (!t.state.alive) this.throws.delete(id);
     }
@@ -362,6 +371,33 @@ export class RoomSessionController {
     } else if (this.throws.size === 0) {
       // idle — can stop loop later; keep for now for health
     }
+  }
+
+  /**
+   * Speaker poses for spatial rendering. Connected = present in the live socket
+   * map (lastSeenMs is not refreshed by clock.ping). Connected nodes without a
+   * layout position (e.g. joined after calibration) get a fallback position at
+   * the centroid of placed nodes so they still receive a mix.
+   */
+  devicePoses(): DevicePose[] {
+    const placed = this.durable.layoutNodes;
+    const devices: DevicePose[] = placed.map((n) => ({
+      nodeId: n.nodeId,
+      position: n.position,
+      active: Boolean(this.room.get(n.nodeId)),
+    }));
+    const placedIds = new Set(placed.map((n) => n.nodeId));
+    const fallback = placed.length
+      ? {
+          x: placed.reduce((a, n) => a + n.position.x, 0) / placed.length,
+          y: placed.reduce((a, n) => a + n.position.y, 0) / placed.length,
+        }
+      : { x: 0, y: 0 };
+    for (const p of this.room.presenceList()) {
+      if (placedIds.has(p.nodeId)) continue;
+      devices.push({ nodeId: p.nodeId, position: { ...fallback }, active: true });
+    }
+    return devices;
   }
 
   allowThrow(nodeId: string): boolean {
@@ -393,6 +429,10 @@ export class RoomSessionController {
     const state = launchThrow({ origin, velocity, target });
     this.throws.set(throwId, { throwId, soundId, state, lastHostMs: hostTimeMs });
     this.ensureSpatialLoop();
+    const mixes = renderSpatialMix(
+      { id: throwId, position: state.position, velocity: state.velocity },
+      this.devicePoses(),
+    );
     this.room.broadcast({
       v: PROTOCOL_VERSION,
       type: "throw.state",
@@ -403,6 +443,7 @@ export class RoomSessionController {
       energy: state.energy,
       alive: state.alive,
       hostTimeMs,
+      mixes,
     });
   }
 
@@ -415,6 +456,32 @@ export class RoomSessionController {
       manualOverride: n.manualOverride,
     }));
   }
+}
+
+function isFiniteNumber(v: number | undefined): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function cloneLayoutNode(n: RoomDurableState["layoutNodes"][number]): LayoutNode {
+  return {
+    nodeId: n.nodeId,
+    position: { ...n.position },
+    uncertaintyM: n.uncertaintyM,
+    calibrated: n.calibrated,
+    manualOverride: n.manualOverride,
+  };
+}
+
+/** Inverse of applyLayoutTransform (which rotates, then flips). */
+function invertLayoutTransform(nodes: LayoutNode[], t: LayoutTransform): LayoutNode[] {
+  const c = Math.cos(-t.rotationRad);
+  const s = Math.sin(-t.rotationRad);
+  return nodes.map((n) => {
+    let { x, y } = n.position;
+    if (t.flipX) x = -x;
+    if (t.flipY) y = -y;
+    return { ...n, position: { x: x * c - y * s, y: x * s + y * c } };
+  });
 }
 
 function roomBounds(nodes: RoomDurableState["layoutNodes"]) {
