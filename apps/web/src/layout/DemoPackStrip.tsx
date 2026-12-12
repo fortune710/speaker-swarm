@@ -1,38 +1,18 @@
-import { clsx } from "clsx";
 import type { DemoId } from "../audio/demoAssets";
-import { PillButton } from "../components/ui/PillButton";
-import { PanelCard } from "../components/ui/PanelCard";
+import type { ArtworkVariant } from "@/components/ui/Artwork";
+import { Button } from "@/components/ui/Button";
+import { DemoTile } from "./DemoTile";
 
 const DEMOS: Array<{
   id: DemoId | "soundboard";
   title: string;
   subtitle: string;
-  gradient: string;
+  variant: ArtworkVariant;
 }> = [
-  {
-    id: "flying_bee",
-    title: "Flying Bee",
-    subtitle: "Orbiting buzz",
-    gradient: "from-[#f6d365] via-[#fda085] to-[#fbc2eb]",
-  },
-  {
-    id: "rolling_thunder",
-    title: "Rolling Thunder",
-    subtitle: "Room sweep",
-    gradient: "from-[#667eea] via-[#764ba2] to-[#1e3a5f]",
-  },
-  {
-    id: "ping_pong",
-    title: "Ping-Pong",
-    subtitle: "Bounce pass",
-    gradient: "from-[#11998e] via-[#38ef7d] to-[#1ed760]",
-  },
-  {
-    id: "soundboard",
-    title: "Soundboard",
-    subtitle: "One-shots",
-    gradient: "from-[#ff6a88] via-[#ff99ac] to-[#f9d423]",
-  },
+  { id: "flying_bee", title: "Flying Bee", subtitle: "Orbiting buzz", variant: "bee" },
+  { id: "rolling_thunder", title: "Rolling Thunder", subtitle: "Room sweep", variant: "thunder" },
+  { id: "ping_pong", title: "Ping-Pong", subtitle: "Bounce pass", variant: "ping" },
+  { id: "soundboard", title: "Soundboard", subtitle: "One-shots", variant: "board" },
 ];
 
 export function DemoPackStrip({
@@ -49,41 +29,31 @@ export function DemoPackStrip({
   disabled?: boolean;
 }) {
   return (
-    <PanelCard
-      id="panel-demo"
-      title="60-second demo pack"
-      action={
-        <PillButton size="sm" variant="outline" onClick={onUploadClick} disabled={disabled}>
+    <section id="panel-demo">
+      <div className="mb-2.5 flex items-baseline justify-between">
+        <h2 className="m-0 text-xl font-bold tracking-[-0.3px] text-ink">
+          60-second demo pack
+        </h2>
+        <Button size="sm" variant="ghost" onClick={onUploadClick} disabled={disabled}>
           Local audio
-        </PillButton>
-      }
-    >
-      <div className="flex gap-3 overflow-x-auto pb-1 scrollbar-thin">
+        </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 min-[1600px]:grid-cols-4">
         {DEMOS.map((demo) => (
-          <button
+          <DemoTile
             key={demo.id}
-            type="button"
+            title={demo.title}
+            subtitle={demo.subtitle}
+            variant={demo.variant}
             disabled={disabled}
-            className={clsx(
-              "group w-36 shrink-0 text-left transition disabled:opacity-50",
-            )}
             onClick={() => {
               if (demo.id === "soundboard") onOpenSoundboard();
               else onPlayDemo(demo.id);
             }}
-          >
-            <div
-              className={clsx(
-                "aspect-square rounded-md bg-gradient-to-br shadow-card transition group-hover:scale-[1.02]",
-                demo.gradient,
-              )}
-            />
-            <div className="mt-2 text-sm font-bold text-ink">{demo.title}</div>
-            <div className="text-xs text-muted">{demo.subtitle}</div>
-          </button>
+          />
         ))}
       </div>
       {fileError && <p className="mt-2 text-sm text-danger">{fileError}</p>}
-    </PanelCard>
+    </section>
   );
 }

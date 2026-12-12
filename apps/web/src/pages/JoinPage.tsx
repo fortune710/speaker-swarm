@@ -12,7 +12,7 @@ import {
 } from "../audio/wakeLock";
 import { BrandLogo } from "../brand/BrandLogo";
 import { RoomMap } from "../components/RoomMap";
-import { PillButton } from "../components/ui/PillButton";
+import { Button } from "../components/ui/Button";
 import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { mark } from "../lib/telemetry";
@@ -98,7 +98,7 @@ export function JoinPage() {
           autoCorrect="off"
           className="mt-4 w-full rounded-pill bg-elevated px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.35em] text-ink uppercase inset-ring"
         />
-        <PillButton
+        <Button
           className="mt-4 w-full"
           variant="primary"
           size="lg"
@@ -114,7 +114,7 @@ export function JoinPage() {
             : ui === "joined"
               ? "Joined — sound enabled"
               : "Join & Enable Sound"}
-        </PillButton>
+        </Button>
         {(localError || (ui === "error" && state.error)) && (
           <p className="mt-3 text-sm text-danger">{localError ?? state.error}</p>
         )}

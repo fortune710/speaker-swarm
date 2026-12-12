@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DeviceTypeIcon, type DeviceKind } from "./icons";
 
 export interface MapDevice {
   nodeId: string;
@@ -10,6 +11,10 @@ export interface MapDevice {
   calibrated?: boolean;
   health?: string;
   skewWarning?: boolean;
+  /** Glyph shown in the device dot; defaults from role. */
+  kind?: DeviceKind;
+  /** Bluetooth bridge: tinted blue. */
+  bluetooth?: boolean;
 }
 
 export interface MapSound {
@@ -27,6 +32,8 @@ export interface RoomMapProps {
   onDragDevice?: (nodeId: string, x: number, y: number) => void;
   onSwipe?: (origin: { x: number; y: number }, velocity: { x: number; y: number }) => void;
   selectedSoundId?: string;
+  /** Show the caption under the map (join page). Host view renders its own. */
+  showHint?: boolean;
 }
 
 export interface MapTransform {
@@ -106,6 +113,7 @@ export function RoomMap({
   interactive = false,
   onDragDevice,
   onSwipe,
+  showHint = true,
 }: RoomMapProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(widthProp ?? 360);
@@ -186,8 +194,12 @@ export function RoomMap({
       : "Live room map";
 
   return (
-    <div ref={wrapRef} className="room-map w-full" style={{ maxWidth: 960 }}>
-      <div className="overflow-hidden rounded-lg border border-border/50 bg-canvas">
+    <div
+      ref={wrapRef}
+      className="room-map w-full"
+      style={showHint ? { maxWidth: 960 } : undefined}
+    >
+      <div className="overflow-hidden rounded-lg bg-[radial-gradient(120%_90%_at_50%_40%,#1c1c1c_0%,#141414_55%,#101010_100%)] shadow-[inset_0_0_0_1px_rgba(124,124,124,0.18)]">
         <svg
           width={width}
           height={height}
@@ -239,7 +251,15 @@ export function RoomMap({
             }
           }}
         >
-          <rect width={width} height={height} rx={8} fill="#121212" />
+          <rect
+            x={width * 0.04}
+            y={height * 0.06}
+            width={width * 0.92}
+            height={height * 0.88}
+            fill="none"
+            stroke="rgba(255,255,255,0.08)"
+            strokeDasharray="4 6"
+          />
           <GridLines transform={transform} />
           {devices.length > 1 &&
             devices.map((a, i) =>
@@ -265,7 +285,14 @@ export function RoomMap({
             const p = animRef.current.get(d.nodeId) ?? d;
             const s = worldToScreen(p.x, p.y, transform);
             const uncertain = !d.calibrated;
-            const r = 14;
+            const r = 22;
+            const isHostNode = d.role === "host";
+            const kind: DeviceKind = d.kind ?? (isHostNode ? "laptop" : "phone");
+            const ring = d.skewWarning
+              ? "#ffa42b"
+              : d.calibrated
+                ? "rgba(30,215,96,0.55)"
+                : "#4d4d4d";
             return (
               <g key={d.nodeId} transform={`translate(${s.x},${s.y})`}>
                 {(d.uncertaintyM ?? 0) > 0 && (
@@ -277,7 +304,7 @@ export function RoomMap({
                 )}
                 {uncertain && (
                   <circle
-                    r={r + 8}
+                    r={r + 7}
                     fill="none"
                     stroke="rgba(30,215,96,0.35)"
                     strokeDasharray="3 3"
@@ -285,26 +312,32 @@ export function RoomMap({
                 )}
                 <circle
                   r={r}
-                  fill={uncertain ? "rgba(106,106,106,0.55)" : "#1ed760"}
-                  stroke={d.skewWarning ? "#ffa42b" : "rgba(255,255,255,0.45)"}
-                  strokeWidth={d.skewWarning ? 3 : 1}
+                  fill={isHostNode ? "#ffffff" : "#1f1f1f"}
+                  stroke={ring}
+                  strokeWidth={d.skewWarning ? 2 : 1}
+                  style={{ filter: "drop-shadow(0 8px 12px rgba(0,0,0,0.5))" }}
                 />
-                <text
-                  y={4}
-                  textAnchor="middle"
-                  fontSize={10}
-                  fill="#000000"
-                  fontWeight={700}
+                <g
+                  color={isHostNode ? "#000000" : d.bluetooth ? "#539df5" : "#ffffff"}
                 >
-                  {d.role[0]!.toUpperCase()}
-                </text>
+                  <DeviceTypeIcon kind={kind} x={-10} y={-10} size={20} />
+                </g>
                 <text
-                  y={r + 14}
+                  y={r + 16}
                   textAnchor="middle"
-                  fontSize={11}
+                  fontSize={12}
+                  fontWeight={700}
                   fill="#ffffff"
                 >
-                  {d.label.slice(0, 12)}
+                  {d.label.slice(0, 14)}
+                </text>
+                <text
+                  y={r + 29}
+                  textAnchor="middle"
+                  fontSize={10.5}
+                  fill="#b3b3b3"
+                >
+                  {d.bluetooth ? "BT bridge" : d.role}
                 </text>
               </g>
             );
@@ -316,16 +349,17 @@ export function RoomMap({
                 <circle
                   cx={s.x}
                   cy={s.y}
-                  r={16}
-                  fill="rgba(30,215,96,0.12)"
+                  r={26}
+                  fill="rgba(30,215,96,0.16)"
                   className="sound-dot"
                 />
                 <circle
                   cx={s.x}
                   cy={s.y}
-                  r={8}
-                  fill="#3be477"
+                  r={14}
+                  fill="#1ed760"
                   className="sound-dot"
+                  style={{ filter: "drop-shadow(0 0 14px rgba(30,215,96,0.6))" }}
                 />
               </g>
             );
@@ -349,9 +383,11 @@ export function RoomMap({
             );
           })()}
         </svg>
-        <p className="m-0 border-t border-border/40 px-3 py-2 text-center text-xs text-muted">
-          {modeHint}
-        </p>
+        {showHint && (
+          <p className="m-0 border-t border-border/40 px-3 py-2 text-center text-xs text-muted">
+            {modeHint}
+          </p>
+        )}
       </div>
     </div>
   );

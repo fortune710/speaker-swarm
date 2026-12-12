@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../brand/BrandLogo";
-import { PillButton } from "../components/ui/PillButton";
+import { Button } from "../components/ui/Button";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { getSignalingClient } from "../signaling/SignalingClient";
 
@@ -38,14 +38,14 @@ export function LandingPage() {
           room, share the code, and hit play.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <PillButton
+          <Button
             variant="primary"
             size="lg"
             disabled={state.status === "connecting"}
             onClick={() => void createRoom()}
           >
             {state.status === "connecting" ? "Creating…" : "Create room"}
-          </PillButton>
+          </Button>
           <Link
             to="/join"
             className="inline-flex items-center justify-center rounded-pill border border-border-light bg-transparent px-6 py-3 text-sm font-label text-ink no-underline transition hover:border-ink"
@@ -57,14 +57,14 @@ export function LandingPage() {
           <p className="mt-6 text-sm text-danger">
             {state.error}{" "}
             {state.errorCode === "UNREACHABLE" && (
-              <PillButton
+              <Button
                 className="ml-2"
                 size="sm"
                 variant="secondary"
                 onClick={() => void createRoom()}
               >
                 Retry
-              </PillButton>
+              </Button>
             )}
           </p>
         )}
