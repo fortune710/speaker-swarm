@@ -71,28 +71,38 @@ export function solveLayout(input: SolverInput): SolveResult {
     const [a, b] = ids as [string, string];
     const { edges } = buildDistanceMatrix(ids, input.measurements, temperatureC);
     const d = edges[0]?.distanceM ?? 1;
+    const posA = manuals[a] ?? { x: 0, y: 0 };
+    const posB =
+      manuals[b] ??
+      (manuals[a]
+        ? { x: posA.x + d, y: posA.y }
+        : { x: d, y: 0 });
     const nodes: LayoutNode[] = [
       {
         nodeId: a,
-        position: manuals[a] ?? { x: 0, y: 0 },
+        position: { ...posA },
         uncertaintyM: 0.15,
         calibrated: edges.length > 0,
         manualOverride: a in manuals,
       },
       {
         nodeId: b,
-        position: manuals[b] ?? { x: d, y: 0 },
+        position: { ...posB },
         uncertaintyM: 0.25,
         calibrated: edges.length > 0,
         manualOverride: b in manuals,
       },
     ];
+    const residual =
+      edges.length === 0
+        ? 0
+        : Math.abs(Math.hypot(posB.x - posA.x, posB.y - posA.y) - d);
     return finish(
       nodes,
-      0,
+      residual,
       t0,
       "line",
-      "Two-device fallback: 1D line on +X. Add a third device for 2D.",
+      "Two-device fallback: 1D line. Add a third device for 2D.",
     );
   }
 
@@ -102,31 +112,37 @@ export function solveLayout(input: SolverInput): SolveResult {
     temperatureC,
   );
   const init = classicalMds(distances, 2);
-  // Seed manual overrides into the initial guess.
+  const locked = new Set<number>();
+  // Seed manual overrides into the initial guess and lock them during refine.
   for (let i = 0; i < ids.length; i++) {
     const id = ids[i]!;
-    if (manuals[id]) init[i] = { ...manuals[id]! };
+    if (manuals[id]) {
+      init[i] = { ...manuals[id]! };
+      locked.add(i);
+    }
   }
 
   const refined = refineLayout(init, edges, {
     maxIterations: input.options?.maxIterations,
     huberDeltaM: input.options?.huberDeltaM,
     tol: input.options?.tol,
+    locked,
   });
 
   const nodes: LayoutNode[] = ids.map((id, i) => {
     const overridden = id in manuals;
-    const position = overridden ? { ...manuals[id]! } : refined.positions[i]!;
+    const position = refined.positions[i]!;
     const uncertaintyM = estimateUncertainty(i, edges, refined.positions);
     return {
       nodeId: id,
-      position,
+      position: { ...position },
       uncertaintyM,
       calibrated: edges.length >= ids.length - 1,
       manualOverride: overridden,
     };
   });
 
+  // Residuals/uncertainty already reflect final coordinates (locks honored).
   return finish(
     nodes,
     refined.medianResidualM,

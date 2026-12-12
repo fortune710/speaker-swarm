@@ -47,6 +47,7 @@ export interface RoomDurableState {
     presetId: "noop" | "gentle_drift" | "room_orbit";
     intensity: "subtle" | "balanced" | "dramatic";
     speed: "slow" | "medium" | "dynamic";
+    /** 0 is a valid epoch; use 0 when unset for wire compat. */
     epochHostMs: number;
   };
   /** Host preference when a node reports low battery. */

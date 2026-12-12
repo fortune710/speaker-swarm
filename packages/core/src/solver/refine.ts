@@ -12,36 +12,47 @@ export function huberWeight(r: number, delta: number): number {
  * Nonlinear least-squares refinement of 2D positions against distance edges.
  * Uses a damped Gauss–Newton / Levenberg–Marquardt style update with Huber
  * weights. Fixes node 0 at origin and node 1 on +X when available to remove
- * rigid motion gauge freedom.
+ * rigid motion gauge freedom — unless {@link opts.locked} pins nodes (manual
+ * overrides), in which case locked positions stay fixed and free nodes fit
+ * around them.
  */
 export function refineLayout(
   positions: Vec2[],
   edges: DistanceEdge[],
-  opts: { maxIterations?: number; huberDeltaM?: number; tol?: number } = {},
+  opts: {
+    maxIterations?: number;
+    huberDeltaM?: number;
+    tol?: number;
+    /** Indices that must not move (manual overrides). */
+    locked?: ReadonlySet<number>;
+  } = {},
 ): { positions: Vec2[]; medianResidualM: number } {
   const maxIterations = opts.maxIterations ?? 40;
   const delta = opts.huberDeltaM ?? 0.35;
   const tol = opts.tol ?? 1e-6;
+  const locked = opts.locked ?? new Set<number>();
   const n = positions.length;
   if (n === 0 || edges.length === 0) {
     return { positions: positions.map((p) => ({ ...p })), medianResidualM: 0 };
   }
 
   const pts = positions.map((p) => ({ ...p }));
+  const useGauge = locked.size === 0;
   // Gauge: pin node 0 to origin; keep node 1 on +X axis when present.
-  pts[0] = { x: 0, y: 0 };
+  if (useGauge) pts[0] = { x: 0, y: 0 };
 
   let prevCost = Infinity;
   for (let iter = 0; iter < maxIterations; iter++) {
-    // Build free variables: all x,y except (0,x)(0,y) and optionally (1,y)
+    // Build free variables: unlocked coords (and gauge constraints when unlocked).
     const free: { i: number; axis: "x" | "y" }[] = [];
-    for (let i = 1; i < n; i++) {
+    for (let i = 0; i < n; i++) {
+      if (locked.has(i)) continue;
+      if (useGauge && i === 0) continue;
       free.push({ i, axis: "x" });
-      if (i !== 1) free.push({ i, axis: "y" });
-      else if (n === 2) {
-        // 2 nodes: keep on X axis (y locked)
+      if (useGauge && i === 1) {
+        // keep on +X for gauge
       } else {
-        // allow y for node 1 after first iterations? Keep on +X for gauge.
+        free.push({ i, axis: "y" });
       }
     }
 
@@ -96,27 +107,29 @@ export function refineLayout(
       const f = free[a]!;
       pts[f.i]![f.axis] += step[a] ?? 0;
     }
-    // Re-pin gauge
-    const origin = pts[0]!;
-    for (const p of pts) {
-      p.x -= origin.x;
-      p.y -= origin.y;
-    }
-    origin.x = 0;
-    origin.y = 0;
-    if (n >= 2) {
-      const p1 = pts[1]!;
-      const ang = Math.atan2(p1.y, p1.x);
-      const c = Math.cos(-ang);
-      const s = Math.sin(-ang);
+    // Re-pin gauge only when no manual locks.
+    if (useGauge) {
+      const origin = pts[0]!;
       for (const p of pts) {
-        const x = p.x * c - p.y * s;
-        const y = p.x * s + p.y * c;
-        p.x = x;
-        p.y = y;
+        p.x -= origin.x;
+        p.y -= origin.y;
       }
-      if (p1.x < 0) {
-        for (const p of pts) p.x = -p.x;
+      origin.x = 0;
+      origin.y = 0;
+      if (n >= 2) {
+        const p1 = pts[1]!;
+        const ang = Math.atan2(p1.y, p1.x);
+        const c = Math.cos(-ang);
+        const s = Math.sin(-ang);
+        for (const p of pts) {
+          const x = p.x * c - p.y * s;
+          const y = p.x * s + p.y * c;
+          p.x = x;
+          p.y = y;
+        }
+        if (p1.x < 0) {
+          for (const p of pts) p.x = -p.x;
+        }
       }
     }
 

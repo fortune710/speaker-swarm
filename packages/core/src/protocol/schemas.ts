@@ -317,7 +317,7 @@ export const layoutResetSchema = envelopeBase.extend({
 export const latencyReportSchema = envelopeBase.extend({
   type: z.literal("latency.report"),
   sessionId: z.string().min(1),
-  measuredOutputLatencyMs: z.number().nonnegative(),
+  measuredOutputLatencyMs: z.number().finite().nonnegative(),
   confidence: z.number().min(0).max(1).default(1),
 });
 
@@ -326,11 +326,11 @@ export const latencyStateSchema = envelopeBase.extend({
   nodes: z.array(
     z.object({
       nodeId: z.string().min(1),
-      measuredOutputLatencyMs: z.number(),
-      delayTrimMs: z.number().default(0),
+      measuredOutputLatencyMs: z.number().finite(),
+      delayTrimMs: z.number().finite().default(0),
       skewWarning: z.boolean().default(false),
       sessionId: z.string().optional(),
-      calibratedAtHostMs: z.number().optional(),
+      calibratedAtHostMs: z.number().finite().optional(),
     }),
   ),
 });
@@ -338,7 +338,7 @@ export const latencyStateSchema = envelopeBase.extend({
 export const delayTrimSchema = envelopeBase.extend({
   type: z.literal("delay.trim"),
   nodeId: z.string().min(1),
-  delayTrimMs: z.number().min(-50).max(50),
+  delayTrimMs: z.number().finite().min(-50).max(50),
 });
 
 export const surroundSetSchema = envelopeBase.extend({

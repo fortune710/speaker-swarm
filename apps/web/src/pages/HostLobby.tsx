@@ -16,14 +16,23 @@ import { PROTOCOL_VERSION } from "@swarm/core";
 
 export function HostLobby() {
   const { code: routeCode } = useParams();
-  const { state, setRole, setThrowAllowed, client, clock, createRoom } =
-    useRoomContext();
+  const {
+    state,
+    setRole,
+    setThrowAllowed,
+    client,
+    clock,
+    createRoom,
+    markThrowGesture,
+    setLocalizationError,
+  } = useRoomContext();
   const [copied, setCopied] = useState(false);
   const [micBanner, setMicBanner] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [selectedThrowSound, setSelectedThrowSound] = useState("click");
   const [skipCalib, setSkipCalib] = useState(false);
+  const [currentAssetId, setCurrentAssetId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const sessionMetrics = state.metrics;
 
@@ -168,10 +177,22 @@ export function HostLobby() {
         return;
       }
       // Server broadcasts asset.load after streamed upload.
-      await res.json();
+      const json = (await res.json()) as { assetId: string };
+      setCurrentAssetId(json.assetId);
     } catch (e) {
       setFileError(e instanceof Error ? e.message : "Upload failed");
     }
+  }
+
+  function playCurrentAsset() {
+    if (!isHost || !currentAssetId) return;
+    const hostTimeMs = (clock.current?.hostTimeNow() ?? Date.now()) + 500;
+    client.send({
+      type: "transport.play",
+      assetId: currentAssetId,
+      hostTimeMs,
+      positionMs: 0,
+    });
   }
 
   async function playDemo(demoId: DemoId) {
@@ -191,6 +212,7 @@ export function HostLobby() {
       return;
     }
     const json = (await res.json()) as { assetId: string; url?: string };
+    setCurrentAssetId(json.assetId);
     // Server already broadcast asset.load from the upload handler.
     client.send({ type: "demo.play", demoId });
     const hostTimeMs = (clock.current?.hostTimeNow() ?? Date.now()) + 500;
@@ -201,7 +223,7 @@ export function HostLobby() {
         hostTimeMs,
         positionMs: 0,
       });
-    }, 300);
+    }, 400);
   }
 
   function exportMetrics() {
@@ -312,8 +334,8 @@ export function HostLobby() {
             onSwipe={
               state.throwAllowed
                 ? (origin, velocity) => {
+                    markThrowGesture();
                     const hostTimeMs = clock.current?.hostTimeNow() ?? Date.now();
-                    const t0 = performance.now();
                     client.send({
                       type: "throw.intent",
                       soundId: selectedThrowSound,
@@ -321,8 +343,6 @@ export function HostLobby() {
                       velocity,
                       hostTimeMs,
                     });
-                    // Instrument gesture→send latency (target ≤80 ms p95)
-                    void (performance.now() - t0);
                   }
                 : undefined
             }
@@ -470,6 +490,24 @@ export function HostLobby() {
                 <p className="hint">Drop up to 50 MB — UI stays interactive during upload.</p>
               </div>
               {fileError && <p className="error">{fileError}</p>}
+              {currentAssetId && (
+                <button className="btn" onClick={playCurrentAsset}>
+                  Play uploaded / current asset
+                </button>
+              )}
+              <label className="hint">
+                Localization error vs tape (m)
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0.40"
+                  onBlur={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0) setLocalizationError(v);
+                  }}
+                />
+              </label>
 
               <h3>Surround</h3>
               <label className="switch">

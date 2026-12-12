@@ -85,6 +85,23 @@ describe("surround engine", () => {
     expect(eng.enableMix(SURROUND_RAMP_MS)).toBeCloseTo(1, 2);
   });
 
+  test("mid-ramp reverse continues from current mix", () => {
+    const eng = new SurroundEngine();
+    eng.setEnabled(true, 0);
+    const mid = eng.enableMix(SURROUND_RAMP_MS / 2);
+    eng.setEnabled(false, SURROUND_RAMP_MS / 2);
+    expect(eng.enableMix(SURROUND_RAMP_MS / 2)).toBeCloseTo(mid, 2);
+  });
+
+  test("epoch 0 is preserved and presets move after ramp", () => {
+    const eng = new SurroundEngine();
+    eng.setPreset("gentle_drift");
+    eng.setEnabled(true, 0);
+    const a = eng.tick(600, devices).soundPosition;
+    const b = eng.tick(5000, devices).soundPosition;
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(0.05);
+  });
+
   test("subtle intensity never drops below floor", () => {
     const eng = new SurroundEngine();
     eng.setIntensity("subtle");

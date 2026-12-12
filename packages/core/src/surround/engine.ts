@@ -16,9 +16,12 @@ export interface SurroundState {
   presetId: SurroundPresetId;
   intensity: SurroundIntensity;
   speed: SurroundSpeed;
-  epochHostMs: number;
+  /** null until first enable — distinguishes unset from epoch 0. */
+  epochHostMs: number | null;
   /** Host time when enable/disable last toggled. */
   rampStartedHostMs: number;
+  /** Enable-mix value at ramp start (for smooth mid-ramp reversals). */
+  rampFrom: number;
   /** Target enable (0 or 1) after ramp. */
   rampTarget: 0 | 1;
 }
@@ -40,8 +43,9 @@ export class SurroundEngine {
     presetId: "gentle_drift",
     intensity: "subtle",
     speed: "medium",
-    epochHostMs: 0,
+    epochHostMs: null,
     rampStartedHostMs: 0,
+    rampFrom: 0,
     rampTarget: 0,
   };
 
@@ -64,15 +68,20 @@ export class SurroundEngine {
 
   /**
    * Toggle surround on/off with ≥500 ms equal-power ramp.
+   * Mid-ramp reversals continue from the current mix value.
    */
   setEnabled(enabled: boolean, hostTimeMs: number): void {
-    if (enabled === this.state.enabled && this.enableMix(hostTimeMs) === (enabled ? 1 : 0)) {
-      return;
+    const target: 0 | 1 = enabled ? 1 : 0;
+    if (this.state.rampTarget === target && this.state.enabled === enabled) {
+      const mix = this.enableMix(hostTimeMs);
+      if (Math.abs(mix - target) < 1e-6) return;
     }
+    const from = this.enableMix(hostTimeMs);
     this.state.enabled = enabled;
-    this.state.rampTarget = enabled ? 1 : 0;
+    this.state.rampTarget = target;
+    this.state.rampFrom = from;
     this.state.rampStartedHostMs = hostTimeMs;
-    if (enabled && this.state.epochHostMs === 0) {
+    if (enabled && this.state.epochHostMs === null) {
       this.state.epochHostMs = hostTimeMs;
     }
   }
@@ -80,9 +89,8 @@ export class SurroundEngine {
   enableMix(hostTimeMs: number): number {
     const elapsed = hostTimeMs - this.state.rampStartedHostMs;
     const t = Math.max(0, Math.min(1, elapsed / SURROUND_RAMP_MS));
-    // Smoothstep
     const s = t * t * (3 - 2 * t);
-    return this.state.rampTarget === 1 ? s : 1 - s;
+    return this.state.rampFrom + (this.state.rampTarget - this.state.rampFrom) * s;
   }
 
   /**
@@ -92,9 +100,10 @@ export class SurroundEngine {
     const enableMix = this.enableMix(hostTimeMs);
     const floor = INTENSITY_PARAMS[this.state.intensity].floor;
     const preset = PRESETS[this.state.presetId] ?? PRESETS.noop;
+    const epoch = this.state.epochHostMs ?? hostTimeMs;
     const sample = preset.sample({
       hostTimeMs,
-      epochHostMs: this.state.epochHostMs || hostTimeMs,
+      epochHostMs: epoch,
       devices,
       intensity: this.state.intensity,
       speed: this.state.speed,

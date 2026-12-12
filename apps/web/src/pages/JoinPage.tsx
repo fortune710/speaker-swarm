@@ -19,7 +19,8 @@ type JoinUiState = "idle" | "connecting" | "joined" | "error";
 
 export function JoinPage() {
   const [params] = useSearchParams();
-  const { state, joinRoom } = useRoomContext();
+  const { state, joinRoom, markThrowGesture, client: roomClient, clock } =
+    useRoomContext();
   const initial = normalizeRoomCode(params.get("c") ?? "");
   const token = params.get("t") ?? undefined;
   const [code, setCode] = useState(initial);
@@ -148,13 +149,13 @@ export function JoinPage() {
                 onSwipe={
                   state.throwAllowed
                     ? (origin, velocity) => {
-                        const client = getSignalingClient();
-                        client.send({
+                        markThrowGesture();
+                        roomClient.send({
                           type: "throw.intent",
                           soundId: "click",
                           origin,
                           velocity,
-                          hostTimeMs: Date.now(),
+                          hostTimeMs: clock.current?.hostTimeNow() ?? Date.now(),
                         });
                       }
                     : undefined

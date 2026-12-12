@@ -252,19 +252,23 @@ export class MessageRouter {
         this.broadcastReadiness(room, msg.assetId);
         break;
       case "calib.prepare":
-        room.session.clearCalibSession();
+        room.session.beginCalibSession(msg.sessionId);
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.start":
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        break;
       case "calib.cancel":
+        room.session.clearCalibSession();
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.ready":
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
         break;
       case "calib.report":
-        room.session.ingestCalibReport(client.nodeId, msg.measurements);
-        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
+        if (room.session.ingestCalibReport(client.nodeId, msg.sessionId, msg.measurements)) {
+          room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
+        }
         break;
       case "layout.override":
         room.session.overridePosition(msg.nodeId, msg.position);

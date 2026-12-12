@@ -27,6 +27,10 @@ export class RoomSessionController {
   durable: RoomDurableState = defaultRoomDurableState();
   private readonly surround = new SurroundEngine();
   private calibMeasurements = new Map<string, CalibMeasurement[]>();
+  /** Active calibration session; reports for other ids are ignored. */
+  private activeCalibSessionId: string | null = null;
+  /** Untransformed calibrated positions (before flip/rotate). */
+  private calibratedBase: LayoutNode[] = [];
   private throws = new Map<
     string,
     {
@@ -38,7 +42,7 @@ export class RoomSessionController {
   >();
   private spatialTimer: ReturnType<typeof setInterval> | null = null;
   private throwRate = new Map<string, { windowStart: number; count: number }>();
-  /** Offline detection grace (ms). */
+  /** Offline detection grace (ms) — used after socket disconnect only. */
   readonly offlineGraceMs = 3000;
 
   constructor(private readonly room: Room) {}
@@ -47,11 +51,18 @@ export class RoomSessionController {
     const stored = await this.room.store?.getRoomState(this.room.code);
     if (stored) {
       this.durable = stored;
+      this.calibratedBase = stored.layoutNodes.map((n) => ({
+        nodeId: n.nodeId,
+        position: { ...n.position },
+        uncertaintyM: n.uncertaintyM,
+        calibrated: n.calibrated,
+        manualOverride: n.manualOverride,
+      }));
       this.surround.setPreset(stored.surround.presetId);
       this.surround.setIntensity(stored.surround.intensity);
       this.surround.setSpeed(stored.surround.speed);
       if (stored.surround.enabled) {
-        this.surround.setEnabled(true, stored.surround.epochHostMs || serverNowMs());
+        this.surround.setEnabled(true, stored.surround.epochHostMs);
       }
     }
   }
@@ -64,13 +75,27 @@ export class RoomSessionController {
     );
   }
 
-  ingestCalibReport(nodeId: string, measurements: CalibMeasurement[]): void {
+  beginCalibSession(sessionId: string): void {
+    this.activeCalibSessionId = sessionId;
+    this.calibMeasurements.clear();
+  }
+
+  ingestCalibReport(
+    nodeId: string,
+    sessionId: string,
+    measurements: CalibMeasurement[],
+  ): boolean {
+    if (!this.activeCalibSessionId || sessionId !== this.activeCalibSessionId) {
+      return false;
+    }
     const prev = this.calibMeasurements.get(nodeId) ?? [];
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-128));
     this.solveAndBroadcast();
+    return true;
   }
 
   clearCalibSession(): void {
+    this.activeCalibSessionId = null;
     this.calibMeasurements.clear();
   }
 
@@ -112,9 +137,25 @@ export class RoomSessionController {
       measurements: rebuilt,
       manualOverrides: this.durable.manualOverrides,
     });
-    const transformed = applyLayoutTransform(result.nodes, this.durable.layoutTransform);
-    const merged = mergeManualOverrides(transformed, this.durable.manualOverrides);
-    this.durable.layoutNodes = merged.map((n) => ({
+    // Store untransformed base (manuals already merged by solver).
+    this.calibratedBase = mergeManualOverrides(result.nodes, this.durable.manualOverrides);
+    this.publishLayout(result.mode === "mds" ? "mds" : result.mode);
+  }
+
+  private publishLayout(mode: "mds" | "line" | "point" | "empty" | "manual"): void {
+    const base =
+      this.calibratedBase.length > 0
+        ? this.calibratedBase
+        : this.durable.layoutNodes.map((n) => ({
+            nodeId: n.nodeId,
+            position: { ...n.position },
+            uncertaintyM: n.uncertaintyM,
+            calibrated: n.calibrated,
+            manualOverride: n.manualOverride,
+          }));
+    const withManuals = mergeManualOverrides(base, this.durable.manualOverrides);
+    const transformed = applyLayoutTransform(withManuals, this.durable.layoutTransform);
+    this.durable.layoutNodes = transformed.map((n) => ({
       nodeId: n.nodeId,
       position: n.position,
       uncertaintyM: n.uncertaintyM,
@@ -126,7 +167,7 @@ export class RoomSessionController {
       v: PROTOCOL_VERSION,
       type: "layout.update",
       nodes: this.durable.layoutNodes,
-      mode: result.mode === "mds" ? "mds" : result.mode,
+      mode,
       transform: this.durable.layoutTransform,
     });
   }
@@ -158,14 +199,7 @@ export class RoomSessionController {
 
   setTransform(rotationRad: number, flipX: boolean, flipY: boolean): void {
     this.durable.layoutTransform = { rotationRad, flipX, flipY };
-    // Re-apply on calibrated base without manuals? Keep manuals in room coords after transform.
-    void this.persistDurable();
-    this.room.broadcast({
-      v: PROTOCOL_VERSION,
-      type: "layout.update",
-      nodes: this.durable.layoutNodes,
-      transform: this.durable.layoutTransform,
-    });
+    this.publishLayout(this.calibratedBase.length ? "mds" : "manual");
   }
 
   resetManual(nodeId?: string): void {
@@ -257,7 +291,8 @@ export class RoomSessionController {
     if (patch.enabled !== undefined) {
       this.durable.surround.enabled = patch.enabled;
       this.surround.setEnabled(patch.enabled, now);
-      if (patch.enabled) this.durable.surround.epochHostMs = now;
+      const epoch = this.surround.getState().epochHostMs;
+      if (epoch !== null) this.durable.surround.epochHostMs = epoch;
       this.ensureSpatialLoop();
     }
     void this.persistDurable();
@@ -282,13 +317,14 @@ export class RoomSessionController {
 
   tickSpatial(): void {
     const now = serverNowMs();
+    // Connected = present in the live socket map. lastSeenMs is not refreshed by
+    // clock.ping (handled before membership touch), so do not use it for liveness.
     const devices = this.durable.layoutNodes.map((n) => {
       const presence = this.room.get(n.nodeId);
-      const healthOk = !presence || presence.lastSeenMs > now - this.offlineGraceMs;
       return {
         nodeId: n.nodeId,
         position: n.position,
-        active: Boolean(presence) && healthOk,
+        active: Boolean(presence),
       };
     });
 

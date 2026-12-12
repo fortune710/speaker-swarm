@@ -7,6 +7,7 @@ import {
 } from "@swarm/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalibrationSession, type CalibUiState } from "../audio/CalibrationSession";
+import { RoomAudioSession } from "../audio/RoomAudioSession";
 import { getSignalingClient, type SignalingClient } from "../signaling/SignalingClient";
 import { useNodeHealth } from "./useNodeHealth";
 import { mark, getMark } from "../lib/telemetry";
@@ -98,7 +99,11 @@ export function useRoom() {
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
   const calibRef = useRef<CalibrationSession | null>(null);
+  const audioRef = useRef<RoomAudioSession | null>(null);
   const joinStarted = useRef<number | null>(null);
+  const calibStarted = useRef<number | null>(null);
+  const surroundStarted = useRef<number | null>(null);
+  const throwGestureAt = useRef<number | null>(null);
   const [state, setState] = useState<RoomState>({
     status: "idle",
     nodes: [],
@@ -128,6 +133,8 @@ export function useRoom() {
         };
         sessionRef.current = session;
         saveResume(session);
+        audioRef.current?.setLocalNodeId(session.nodeId);
+        void audioRef.current?.preloadSoundboard();
         setState((s) => ({
           ...s,
           status: "joined",
@@ -154,6 +161,8 @@ export function useRoom() {
           };
           sessionRef.current = session;
           saveResume(session);
+          audioRef.current?.setLocalNodeId(session.nodeId);
+          void audioRef.current?.preloadSoundboard();
           return {
             ...s,
             status: "joined",
@@ -210,14 +219,8 @@ export function useRoom() {
       case "room.permissions":
         setState((s) => ({ ...s, throwAllowed: msg.throwAllowed }));
         break;
-      case "layout.update":
-        setState((s) => ({
-          ...s,
-          layout: msg.nodes,
-          layoutTransform: msg.transform ?? s.layoutTransform,
-        }));
-        break;
       case "latency.state":
+        audioRef.current?.onLatencyState(msg.nodes);
         setState((s) => {
           const latencyByNode = { ...s.latencyByNode };
           for (const n of msg.nodes) {
@@ -231,21 +234,53 @@ export function useRoom() {
         });
         break;
       case "surround.state":
-        setState((s) => ({
-          ...s,
-          surround: {
-            enabled: msg.enabled,
-            presetId: msg.presetId,
-            intensity: msg.intensity,
-            speed: msg.speed,
-            epochHostMs: msg.epochHostMs,
-          },
-        }));
+        setState((s) => {
+          if (msg.enabled && !s.surround.enabled) {
+            surroundStarted.current = performance.now();
+          } else if (!msg.enabled && s.surround.enabled && surroundStarted.current) {
+            const dur = performance.now() - surroundStarted.current;
+            surroundStarted.current = null;
+            return {
+              ...s,
+              surround: {
+                enabled: msg.enabled,
+                presetId: msg.presetId,
+                intensity: msg.intensity,
+                speed: msg.speed,
+                epochHostMs: msg.epochHostMs,
+              },
+              metrics: {
+                ...s.metrics,
+                surroundSessionMs: (s.metrics.surroundSessionMs ?? 0) + dur,
+              },
+            };
+          }
+          return {
+            ...s,
+            surround: {
+              enabled: msg.enabled,
+              presetId: msg.presetId,
+              intensity: msg.intensity,
+              speed: msg.speed,
+              epochHostMs: msg.epochHostMs,
+            },
+          };
+        });
         break;
       case "spatial.frame":
+        audioRef.current?.onSpatialFrame(msg.mixes);
         setState((s) => ({ ...s, soundPosition: msg.position }));
         break;
       case "throw.state":
+        void audioRef.current?.onThrowState(msg);
+        if (throwGestureAt.current && msg.alive) {
+          const latency = performance.now() - throwGestureAt.current;
+          throwGestureAt.current = null;
+          setState((s) => ({
+            ...s,
+            metrics: { ...s.metrics, throwLatencyMs: latency },
+          }));
+        }
         setState((s) => {
           const throws = s.throws.filter((t) => t.throwId !== msg.throwId && t.alive);
           if (msg.alive) {
@@ -263,7 +298,30 @@ export function useRoom() {
           };
         });
         break;
+      case "asset.load":
+        void audioRef.current?.onAssetLoad(msg).then(() => {
+          setState((s) => ({
+            ...s,
+            metrics: {
+              ...s.metrics,
+              timeToAudioReadyMs: joinStarted.current
+                ? performance.now() - joinStarted.current
+                : s.metrics.timeToAudioReadyMs,
+            },
+          }));
+        });
+        break;
+      case "transport.play":
+        void audioRef.current?.onTransportPlay(msg);
+        break;
+      case "transport.pause":
+        audioRef.current?.onTransportPause(msg);
+        break;
+      case "transport.seek":
+        audioRef.current?.onTransportSeek(msg);
+        break;
       case "calib.prepare":
+        calibStarted.current = performance.now();
         void calibRef.current?.onPrepare(msg.sessionId);
         break;
       case "calib.start":
@@ -271,9 +329,36 @@ export function useRoom() {
         break;
       case "calib.cancel":
         calibRef.current?.onCancel();
+        calibStarted.current = null;
         break;
       case "calib.done":
         calibRef.current?.onDone();
+        if (calibStarted.current) {
+          const dur = performance.now() - calibStarted.current;
+          calibStarted.current = null;
+          setState((s) => ({
+            ...s,
+            metrics: { ...s.metrics, calibrationDurationMs: dur },
+          }));
+        }
+        break;
+      case "layout.update":
+        if (calibStarted.current) {
+          const dur = performance.now() - calibStarted.current;
+          calibStarted.current = null;
+          setState((s) => ({
+            ...s,
+            layout: msg.nodes,
+            layoutTransform: msg.transform ?? s.layoutTransform,
+            metrics: { ...s.metrics, calibrationDurationMs: dur },
+          }));
+          break;
+        }
+        setState((s) => ({
+          ...s,
+          layout: msg.nodes,
+          layoutTransform: msg.transform ?? s.layoutTransform,
+        }));
         break;
       case "room.closed":
         saveResume(null);
@@ -305,6 +390,7 @@ export function useRoom() {
 
   useEffect(() => {
     const client = clientRef.current;
+    audioRef.current = new RoomAudioSession(client);
 
     calibRef.current = new CalibrationSession(client, () => sessionRef.current?.nodeId);
     const unsubCalib = calibRef.current.subscribe((calib) => {
@@ -371,8 +457,21 @@ export function useRoom() {
       unsubCalib();
       clockRef.current?.stop();
       calibRef.current?.onCancel();
+      audioRef.current?.dispose();
+      audioRef.current = null;
     };
   }, [handleServerMessage]);
+
+  // Keep playback host offset aligned with clock sync.
+  useEffect(() => {
+    const id = setInterval(() => {
+      const clock = clockRef.current;
+      if (!clock) return;
+      // localToHost(0) equals the host−local offset.
+      audioRef.current?.setHostOffsetMs(clock.localToHost(0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const createRoom = useCallback(async (displayName?: string) => {
     joinStarted.current = performance.now();
@@ -469,11 +568,23 @@ export function useRoom() {
     }
   }, []);
 
+  const markThrowGesture = useCallback(() => {
+    throwGestureAt.current = performance.now();
+  }, []);
+
+  const setLocalizationError = useCallback((meters: number) => {
+    setState((s) => ({
+      ...s,
+      metrics: { ...s.metrics, localizationErrorM: meters },
+    }));
+  }, []);
+
   const api = useMemo(
     () => ({
       state,
       client: clientRef.current,
       clock: clockRef,
+      audio: audioRef,
       createRoom,
       joinRoom,
       setRole,
@@ -482,8 +593,20 @@ export function useRoom() {
       retryConnect,
       loadResume,
       getMark,
+      markThrowGesture,
+      setLocalizationError,
     }),
-    [state, createRoom, joinRoom, setRole, setThrowAllowed, leave, retryConnect],
+    [
+      state,
+      createRoom,
+      joinRoom,
+      setRole,
+      setThrowAllowed,
+      leave,
+      retryConnect,
+      markThrowGesture,
+      setLocalizationError,
+    ],
   );
 
   return api;
