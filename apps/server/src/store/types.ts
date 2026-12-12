@@ -30,6 +30,18 @@ export interface RoomDurableState {
     calibrated: boolean;
     manualOverride?: boolean;
   }>;
+  /**
+   * Untransformed layout (before flip/rotate). layoutNodes holds the
+   * transformed positions; this lets a restored room re-apply transforms.
+   * Optional for snapshots written before it existed.
+   */
+  layoutBase?: Array<{
+    nodeId: string;
+    position: { x: number; y: number };
+    uncertaintyM: number;
+    calibrated: boolean;
+    manualOverride?: boolean;
+  }>;
   layoutTransform: { rotationRad: number; flipX: boolean; flipY: boolean };
   manualOverrides: Record<string, { x: number; y: number }>;
   latencyByNode: Record<

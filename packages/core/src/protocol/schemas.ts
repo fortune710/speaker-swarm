@@ -265,8 +265,8 @@ export const calibCancelSchema = envelopeBase.extend({
 export const calibMeasurementSchema = z.object({
   emitterNodeId: z.string().min(1),
   rep: z.number().int().nonnegative(),
-  toaHostMs: z.number(),
-  tdoaMs: z.number().optional(),
+  toaHostMs: z.number().finite(),
+  tdoaMs: z.number().finite().optional(),
   confidence: z.number().min(0).max(1),
   peakSample: z.number().optional(),
   snrDb: z.number().optional(),
@@ -358,20 +358,20 @@ export const surroundStateSchema = envelopeBase.extend({
   epochHostMs: z.number(),
 });
 
+const nodeMixSchema = z.object({
+  nodeId: z.string().min(1),
+  gain: z.number(),
+  pan: z.number().default(0),
+  delayMs: z.number().default(0),
+  playbackRate: z.number().default(1),
+});
+
 export const spatialFrameSchema = envelopeBase.extend({
   type: z.literal("spatial.frame"),
   hostTimeMs: z.number(),
   soundId: z.string().default("primary"),
   position: vec2Schema,
-  mixes: z.array(
-    z.object({
-      nodeId: z.string().min(1),
-      gain: z.number(),
-      pan: z.number().default(0),
-      delayMs: z.number().default(0),
-      playbackRate: z.number().default(1),
-    }),
-  ),
+  mixes: z.array(nodeMixSchema),
 });
 
 export const throwIntentSchema = envelopeBase.extend({
@@ -392,6 +392,8 @@ export const throwStateSchema = envelopeBase.extend({
   energy: z.number(),
   alive: z.boolean(),
   hostTimeMs: z.number(),
+  /** Per-device spatial mix for this throw (each node applies its own gain). */
+  mixes: z.array(nodeMixSchema).optional(),
 });
 
 export const nodeHealthSchema = envelopeBase.extend({

@@ -149,13 +149,15 @@ export function JoinPage() {
                 onSwipe={
                   state.throwAllowed
                     ? (origin, velocity) => {
-                        markThrowGesture();
+                        const hostTimeMs =
+                          clock.current?.hostTimeNow() ?? Date.now();
+                        markThrowGesture(hostTimeMs);
                         roomClient.send({
                           type: "throw.intent",
                           soundId: "click",
                           origin,
                           velocity,
-                          hostTimeMs: clock.current?.hostTimeNow() ?? Date.now(),
+                          hostTimeMs,
                         });
                       }
                     : undefined

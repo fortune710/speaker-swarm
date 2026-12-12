@@ -86,6 +86,9 @@ function saveResume(session: RoomSession | null): void {
   sessionStorage.setItem(RESUME_KEY, JSON.stringify(session));
 }
 
+/** Pending throw acknowledgements older than this are discarded. */
+const THROW_ACK_TIMEOUT_MS = 5000;
+
 const defaultSurround: SurroundUiState = {
   enabled: false,
   presetId: "gentle_drift",
@@ -103,7 +106,8 @@ export function useRoom() {
   const joinStarted = useRef<number | null>(null);
   const calibStarted = useRef<number | null>(null);
   const surroundStarted = useRef<number | null>(null);
-  const throwGestureAt = useRef<number | null>(null);
+  /** Gesture awaiting its own throw.state acknowledgement. */
+  const pendingThrowAck = useRef<{ throwId: string; at: number } | null>(null);
   const [state, setState] = useState<RoomState>({
     status: "idle",
     nodes: [],
@@ -120,6 +124,16 @@ export function useRoom() {
   });
 
   useNodeHealth(clientRef.current, state.status === "joined");
+
+  /**
+   * PlaybackEngine maps host time against performance.now(), while ClockService
+   * runs on performance.now() + timeOrigin. Convert the offset to that domain.
+   */
+  const syncHostOffset = useCallback(() => {
+    const clock = clockRef.current;
+    if (!clock) return;
+    audioRef.current?.setHostOffsetMs(clock.localToHost(performance.timeOrigin));
+  }, []);
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
@@ -273,13 +287,18 @@ export function useRoom() {
         break;
       case "throw.state":
         void audioRef.current?.onThrowState(msg);
-        if (throwGestureAt.current && msg.alive) {
-          const latency = performance.now() - throwGestureAt.current;
-          throwGestureAt.current = null;
-          setState((s) => ({
-            ...s,
-            metrics: { ...s.metrics, throwLatencyMs: latency },
-          }));
+        {
+          const pending = pendingThrowAck.current;
+          if (pending && performance.now() - pending.at > THROW_ACK_TIMEOUT_MS) {
+            pendingThrowAck.current = null;
+          } else if (pending && msg.alive && msg.throwId === pending.throwId) {
+            const latency = performance.now() - pending.at;
+            pendingThrowAck.current = null;
+            setState((s) => ({
+              ...s,
+              metrics: { ...s.metrics, throwLatencyMs: latency },
+            }));
+          }
         }
         setState((s) => {
           const throws = s.throws.filter((t) => t.throwId !== msg.throwId && t.alive);
@@ -312,7 +331,12 @@ export function useRoom() {
         });
         break;
       case "transport.play":
+        syncHostOffset();
         void audioRef.current?.onTransportPlay(msg);
+        break;
+      case "transport.state":
+        syncHostOffset();
+        void audioRef.current?.onTransportState(msg);
         break;
       case "transport.pause":
         audioRef.current?.onTransportPause(msg);
@@ -363,8 +387,10 @@ export function useRoom() {
       case "room.closed":
         saveResume(null);
         sessionRef.current = undefined;
+        pendingThrowAck.current = null;
         clockRef.current?.stop();
         calibRef.current?.onCancel();
+        audioRef.current?.stopAll();
         setState((s) => ({
           ...s,
           status: "error",
@@ -375,6 +401,8 @@ export function useRoom() {
         }));
         break;
       case "error":
+        // A rejected throw (e.g. FORBIDDEN) will never be acknowledged.
+        pendingThrowAck.current = null;
         setState((s) => ({
           ...s,
           status: "error",
@@ -386,7 +414,7 @@ export function useRoom() {
       default:
         break;
     }
-  }, []);
+  }, [syncHostOffset]);
 
   useEffect(() => {
     const client = clientRef.current;
@@ -464,14 +492,10 @@ export function useRoom() {
 
   // Keep playback host offset aligned with clock sync.
   useEffect(() => {
-    const id = setInterval(() => {
-      const clock = clockRef.current;
-      if (!clock) return;
-      // localToHost(0) equals the host−local offset.
-      audioRef.current?.setHostOffsetMs(clock.localToHost(0));
-    }, 1000);
+    syncHostOffset();
+    const id = setInterval(syncHostOffset, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [syncHostOffset]);
 
   const createRoom = useCallback(async (displayName?: string) => {
     joinStarted.current = performance.now();
@@ -536,7 +560,9 @@ export function useRoom() {
     }
     saveResume(null);
     sessionRef.current = undefined;
+    pendingThrowAck.current = null;
     clockRef.current?.stop();
+    audioRef.current?.stopAll();
     setState((s) => ({
       status: "idle",
       nodes: [],
@@ -568,11 +594,19 @@ export function useRoom() {
     }
   }, []);
 
-  const markThrowGesture = useCallback(() => {
-    throwGestureAt.current = performance.now();
+  /**
+   * Record a throw gesture. The server names the throw `${nodeId}-${hostTimeMs}`
+   * from the intent, so only that throw's acknowledgement is measured.
+   */
+  const markThrowGesture = useCallback((hostTimeMs: number) => {
+    const nodeId = sessionRef.current?.nodeId;
+    pendingThrowAck.current = nodeId
+      ? { throwId: `${nodeId}-${hostTimeMs}`, at: performance.now() }
+      : null;
   }, []);
 
-  const setLocalizationError = useCallback((meters: number) => {
+  /** Pass undefined to clear a previously entered measurement. */
+  const setLocalizationError = useCallback((meters: number | undefined) => {
     setState((s) => ({
       ...s,
       metrics: { ...s.metrics, localizationErrorM: meters },
