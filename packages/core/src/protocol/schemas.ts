@@ -33,8 +33,8 @@ export const presenceNodeSchema = z.object({
 });
 
 export const vec2Schema = z.object({
-  x: z.number(),
-  y: z.number(),
+  x: z.number().finite(),
+  y: z.number().finite(),
 });
 
 export const layoutNodeSchema = z.object({
@@ -289,7 +289,7 @@ export const layoutUpdateSchema = envelopeBase.extend({
   mode: z.enum(["mds", "line", "point", "empty", "manual"]).optional(),
   transform: z
     .object({
-      rotationRad: z.number().default(0),
+      rotationRad: z.number().finite().default(0),
       flipX: z.boolean().default(false),
       flipY: z.boolean().default(false),
     })
@@ -304,7 +304,7 @@ export const layoutOverrideSchema = envelopeBase.extend({
 
 export const layoutTransformSchema = envelopeBase.extend({
   type: z.literal("layout.transform"),
-  rotationRad: z.number(),
+  rotationRad: z.number().finite(),
   flipX: z.boolean(),
   flipY: z.boolean(),
 });

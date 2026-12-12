@@ -19,6 +19,13 @@ export class RoomAudioSession {
   >();
   /** Throw IDs whose source creation is awaiting preload. */
   private readonly pendingThrows = new Set<string>();
+  /** One-shot throws that finished playing; kept until their terminal update. */
+  private readonly completedThrows = new Set<string>();
+  /** Asset the transport currently refers to (drives buffer selection). */
+  private transportAssetId: string | null = null;
+  /** Latest play/seek target while the transport waits for its asset. */
+  private pendingStart: { assetId: string; hostTimeMs: number; positionMs: number } | null =
+    null;
   /** Throws get their own bus so surround's master-gain mix does not apply to them. */
   private throwBus: GainNode | null = null;
   private soundboard = new Map<string, AudioBuffer>();
@@ -64,7 +71,10 @@ export class RoomAudioSession {
     this.assetLoads.set(msg.assetId, load);
     try {
       const buffer = await load;
-      this.playback.setBuffer(buffer);
+      // Keep the playing asset's buffer; other loads just stay cached.
+      if (this.transportAssetId === null || this.transportAssetId === msg.assetId) {
+        this.playback.setBuffer(buffer);
+      }
     } finally {
       if (this.assetLoads.get(msg.assetId) === load) this.assetLoads.delete(msg.assetId);
     }
@@ -94,6 +104,10 @@ export class RoomAudioSession {
     if (!msg.assetId) return;
     if (!msg.playing) {
       this.transportGen++;
+      this.pendingStart = null;
+      this.transportAssetId = msg.assetId;
+      const cached = this.cache.get(msg.assetId);
+      if (cached) this.playback.setBuffer(cached);
       this.playback.pause(msg.hostTimeMs, msg.positionMs);
       return;
     }
@@ -112,24 +126,38 @@ export class RoomAudioSession {
     positionMs: number;
   }): Promise<void> {
     const gen = ++this.transportGen;
+    this.transportAssetId = msg.assetId;
+    const start = {
+      assetId: msg.assetId,
+      hostTimeMs: msg.hostTimeMs,
+      positionMs: msg.positionMs,
+    };
+    this.pendingStart = start;
     await this.ensureUnlocked();
     // asset.load may still be decoding (late joiners get it just before this).
     const buffer = await this.readyBuffer(msg.assetId);
     if (!buffer || gen !== this.transportGen) return;
+    // A seek received during the wait updated `start` in place.
+    this.pendingStart = null;
     this.playback.setBuffer(buffer);
-    await this.playback.play({
-      assetId: msg.assetId,
-      hostTimeMs: msg.hostTimeMs,
-      positionMs: msg.positionMs,
-    });
+    await this.playback.play(start);
   }
 
   onTransportPause(msg: { hostTimeMs: number; positionMs: number }): void {
     this.transportGen++;
+    this.pendingStart = null;
     this.playback.pause(msg.hostTimeMs, msg.positionMs);
   }
 
   onTransportSeek(msg: { hostTimeMs: number; positionMs: number }): void {
+    if (this.pendingStart) {
+      // Play still waiting for its asset: start from the seek target instead.
+      this.pendingStart.hostTimeMs = msg.hostTimeMs;
+      this.pendingStart.positionMs = msg.positionMs;
+      return;
+    }
+    const buffer = this.transportAssetId ? this.cache.get(this.transportAssetId) : undefined;
+    if (buffer) this.playback.setBuffer(buffer);
     this.playback.seek(msg.hostTimeMs, msg.positionMs);
   }
 
@@ -165,9 +193,12 @@ export class RoomAudioSession {
   }): Promise<void> {
     if (!msg.alive) {
       this.pendingThrows.delete(msg.throwId);
+      this.completedThrows.delete(msg.throwId);
       this.stopThrow(msg.throwId);
       return;
     }
+    // A one-shot sound already played for this throw; don't retrigger it.
+    if (this.completedThrows.has(msg.throwId)) return;
     // This device's share of the throw; nodes absent from the mix stay silent.
     const mine = msg.mixes?.find((m) => m.nodeId === this.localNodeId);
     const deviceGain = msg.mixes ? (mine?.gain ?? 0) : 0.6;
@@ -206,7 +237,9 @@ export class RoomAudioSession {
     this.throwSources.set(msg.throwId, { gain, source: src });
     src.onended = () => {
       if (this.throwSources.get(msg.throwId)?.source === src) {
+        // Release the nodes, but remember the throw until alive: false.
         this.stopThrow(msg.throwId);
+        this.completedThrows.add(msg.throwId);
       }
     };
   }
@@ -240,7 +273,10 @@ export class RoomAudioSession {
   stopAll(): void {
     this.pendingThrows.clear();
     for (const id of [...this.throwSources.keys()]) this.stopThrow(id);
+    this.completedThrows.clear();
     this.transportGen++;
+    this.pendingStart = null;
+    this.transportAssetId = null;
     this.playback.stop();
     const now = this.engine.ctx.currentTime;
     this.engine.gain.gain.cancelScheduledValues(now);

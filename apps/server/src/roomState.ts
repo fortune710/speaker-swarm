@@ -109,6 +109,7 @@ export class RoomSessionController {
 
     // Pass 1: refresh every node's output latency from high-confidence
     // self-loopback samples, so pair corrections below use a complete snapshot.
+    let latencyChanged = false;
     for (const [receiverId, measurements] of this.calibMeasurements) {
       for (const m of measurements) {
         if (m.emitterNodeId !== receiverId) continue;
@@ -120,8 +121,11 @@ export class RoomSessionController {
           calibratedAtHostMs: serverNowMs(),
           skewWarning: false,
         };
+        latencyChanged = true;
       }
     }
+    // Clients apply output compensation only from latency.state.
+    if (latencyChanged) this.broadcastLatency();
 
     // Pass 2: pairwise flight-time estimates from each receiver hearing each emitter.
     const rebuilt: PairMeasurement[] = [];

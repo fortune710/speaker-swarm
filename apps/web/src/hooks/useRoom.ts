@@ -165,6 +165,8 @@ export function useRoom() {
         break;
       }
       case "room.joined": {
+        // Set before any later latency.state is handled (the updater below may run late).
+        audioRef.current?.setLocalNodeId(msg.nodeId);
         setState((s) => {
           const session: RoomSession = {
             code: msg.code,
@@ -175,7 +177,6 @@ export function useRoom() {
           };
           sessionRef.current = session;
           saveResume(session);
-          audioRef.current?.setLocalNodeId(session.nodeId);
           void audioRef.current?.preloadSoundboard();
           return {
             ...s,
