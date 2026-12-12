@@ -1,42 +1,31 @@
 import { clsx } from "clsx";
 
 /**
- * Isolated brand mark for Swarm Speaker.
- *
- * Owner: swap the SVG paths in `LogoMark` (and `public/favicon.svg`) for
- * final custom artwork. Keep this component as the single import site so
- * the rest of the UI stays untouched.
+ * Isolated brand mark for Swarm. Renders `public/favicon.svg` so the sidebar
+ * logo and the browser tab icon always come from the same file.
  */
 export function LogoMark({ className }: { className?: string }) {
   return (
-    <svg
-      className={className}
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
+    <img
+      src="/favicon.svg"
+      alt=""
       aria-hidden
-    >
-      <rect width="64" height="64" rx="14" fill="#121212" />
-      <circle cx="32" cy="32" r="18" stroke="#1ED760" strokeWidth="3" />
-      <circle cx="32" cy="32" r="6" fill="#1ED760" />
-      <path
-        d="M20 22c6-4 18-4 24 0M18 32c7-5 21-5 28 0M20 42c6 4 18 4 24 0"
-        stroke="#1ED760"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        opacity="0.85"
-      />
-    </svg>
+      draggable={false}
+      className={className}
+    />
   );
 }
 
 export function BrandLogo({
   size = "md",
   showWordmark = true,
+  shortName = false,
   className,
 }: {
   size?: "sm" | "md" | "lg" | "hero";
   showWordmark?: boolean;
+  /** Wordmark reads "Swarm" instead of "Swarm Speaker". */
+  shortName?: boolean;
   className?: string;
 }) {
   const markClass = {
@@ -55,7 +44,7 @@ export function BrandLogo({
 
   return (
     <div className={clsx("flex items-center gap-3", className)}>
-      <LogoMark className={clsx(markClass, "shrink-0 rounded-lg")} />
+      <LogoMark className={clsx(markClass, "shrink-0")} />
       {showWordmark && (
         <span
           className={clsx(
@@ -63,7 +52,7 @@ export function BrandLogo({
             wordClass,
           )}
         >
-          Swarm <span className="text-accent">Speaker</span>
+          Swarm{!shortName && <span className="text-accent"> Speaker</span>}
         </span>
       )}
     </div>

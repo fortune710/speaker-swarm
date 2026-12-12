@@ -1,11 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { can, assertNoRawAudio, type SessionMetrics } from "@swarm/core";
 import { RoomMap } from "../components/RoomMap";
-import { MetricsOverlay } from "../components/MetricsOverlay";
-import { PillButton } from "../components/ui/PillButton";
+import { type ArtworkVariant } from "../components/ui/Artwork";
+import { RoomNotFound } from "../components/RoomNotFound";
+import { Button } from "../components/ui/Button";
 import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
+import { useShareRoom } from "../hooks/useShareRoom";
+import { useFavorites } from "../lib/hooks/useFavorites";
+import {
+  advanceTo,
+  backTo,
+  DEFAULT_REPEAT,
+  nextRepeat,
+  pickAfterEnd,
+  pickNext,
+  resolvePrev,
+  transportAvailability,
+  type PlaylistState,
+  type RepeatMode,
+  type TrackEntry,
+} from "../lib/playlist";
 import { buildCalibrationSchedule } from "../audio/calibration";
 import {
   SOUNDBOARD_IDS,
@@ -21,17 +37,42 @@ import { RoomHeader, type StageMode } from "../layout/RoomHeader";
 import { DemoPackStrip } from "../layout/DemoPackStrip";
 import { SurroundCard } from "../layout/SurroundCard";
 import { SpeakersCard, countBluetoothBridges } from "../layout/SpeakersCard";
+import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
 import { TransportBar } from "../layout/TransportBar";
+import { MapFrame } from "../layout/MapOverlays";
+import { SettingsView } from "../layout/settings/SettingsView";
 
-const DEMO_ART: Record<string, string> = {
-  flying_bee: "from-[#f6d365] via-[#fda085] to-[#fbc2eb]",
-  rolling_thunder: "from-[#667eea] via-[#764ba2] to-[#1e3a5f]",
-  ping_pong: "from-[#11998e] via-[#38ef7d] to-[#1ed760]",
-  local: "from-[#1ed760] via-[#11998e] to-[#1f1f1f]",
+const DEMO_ART: Record<string, ArtworkVariant> = {
+  flying_bee: "bee",
+  rolling_thunder: "thunder",
+  ping_pong: "ping",
+  local: "hall",
 };
+
+const DEMO_TRACKS: TrackEntry[] = [
+  { id: "flying_bee", kind: "demo", demoId: "flying_bee", title: "Flying Bee", subtitle: "60-second demo pack", artwork: "bee", durationMs: 2000 },
+  { id: "rolling_thunder", kind: "demo", demoId: "rolling_thunder", title: "Rolling Thunder", subtitle: "60-second demo pack", artwork: "thunder", durationMs: 3000 },
+  { id: "ping_pong", kind: "demo", demoId: "ping_pong", title: "Ping-Pong", subtitle: "60-second demo pack", artwork: "ping", durationMs: 250 },
+];
+
+const MODE_HINT: Record<StageMode, { name: string; text: string }> = {
+  surround: { name: "Surround", text: "drag the sound to hand it off" },
+  throw: { name: "Throw mode", text: "flick the sound toward any speaker" },
+  static: { name: "Static", text: "place the sound anywhere; speakers mix by distance" },
+};
+
+function MapHint({ mode }: { mode: StageMode }) {
+  const h = MODE_HINT[mode];
+  return (
+    <>
+      <b className="text-ink">{h.name}</b> · {h.text}
+    </>
+  );
+}
 
 export function HostLobby() {
   const { code: routeCode } = useParams();
+  const navigate = useNavigate();
   const {
     state,
     setRole,
@@ -43,19 +84,28 @@ export function HostLobby() {
     setLocalizationError,
   } = useRoomContext();
   const [copied, setCopied] = useState(false);
+  // True when this page has no session to resume for its room code.
+  const [noSavedSession, setNoSavedSession] = useState(false);
   const [micBanner, setMicBanner] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [metricsOpen, setMetricsOpen] = useState(false);
   const [selectedThrowSound, setSelectedThrowSound] = useState("click");
   const [skipCalib, setSkipCalib] = useState(false);
   const [currentAssetId, setCurrentAssetId] = useState<string | null>(null);
   const [trackTitle, setTrackTitle] = useState("No track loaded");
   const [trackSubtitle, setTrackSubtitle] = useState("Pick a demo or upload audio");
-  const [artworkClass, setArtworkClass] = useState(DEMO_ART.local);
+  const [artwork, setArtwork] = useState<ArtworkVariant>("hall");
   const [playing, setPlaying] = useState(false);
   const [positionMs, setPositionMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [uploads, setUploads] = useState<TrackEntry[]>([]);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>(DEFAULT_REPEAT);
+  const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
+  const [history, setHistory] = useState<string[]>([]);
+  const favorites = useFavorites();
+  const onTrackEndedRef = useRef<() => void>(() => undefined);
   const [mode, setMode] = useState<StageMode>("static");
   const [activeNav, setActiveNav] = useState<WorkspaceNavId>("room");
   const [showSoundboard, setShowSoundboard] = useState(false);
@@ -78,14 +128,20 @@ export function HostLobby() {
     if (session || !code) return;
     let cancelled = false;
     const resume = sessionStorage.getItem("swarm.resume");
-    if (!resume) return;
+    if (!resume) {
+      setNoSavedSession(true);
+      return;
+    }
     try {
       const parsed = JSON.parse(resume) as {
         code: string;
         resumeToken: string;
         joinToken?: string;
       };
-      if (parsed.code !== code) return;
+      if (parsed.code !== code) {
+        setNoSavedSession(true);
+        return;
+      }
       void client.connect().then(() => {
         if (cancelled) return;
         client.send({
@@ -96,12 +152,19 @@ export function HostLobby() {
         });
       });
     } catch {
-      // ignore
+      setNoSavedSession(true);
     }
     return () => {
       cancelled = true;
     };
   }, [session, code, client]);
+
+  // A new room created from the not-found page gets a new code: follow it.
+  useEffect(() => {
+    if (session?.role === "host" && routeCode && session.code !== routeCode) {
+      navigate(`/host/${session.code}`, { replace: true });
+    }
+  }, [session, routeCode, navigate]);
 
   const isHost = session?.role === "host";
 
@@ -114,6 +177,7 @@ export function HostLobby() {
       if (elapsed >= durationMs) {
         setPlaying(false);
         playStartedAt.current = null;
+        onTrackEndedRef.current();
       }
     }, 200);
     return () => window.clearInterval(id);
@@ -124,6 +188,12 @@ export function HostLobby() {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
+
+  const shareRoom = useShareRoom({
+    title: "Join Swarm",
+    url: joinUrl,
+    onCopy: () => void copyLink(),
+  });
 
   function startCalibration() {
     if (!isHost || !can("host", "calib.start")) return;
@@ -221,7 +291,18 @@ export function HostLobby() {
       setCurrentAssetId(json.assetId);
       setTrackTitle(file.name);
       setTrackSubtitle("Local upload");
-      setArtworkClass(DEMO_ART.local!);
+      setArtwork("hall");
+      const entry: TrackEntry = {
+        id: json.assetId,
+        kind: "upload",
+        assetId: json.assetId,
+        title: file.name,
+        subtitle: "Local upload",
+        artwork: "hall",
+        durationMs: decoded.duration * 1000,
+      };
+      setUploads((u) => [...u, entry]);
+      moveTo(entry.id);
       // Keep loaded-asset metadata separate from active transport: only refresh
       // duration/position UI when nothing is currently playing.
       if (!playing) {
@@ -235,13 +316,13 @@ export function HostLobby() {
     }
   }
 
-  function playCurrentAsset(fromMs = 0) {
-    if (!isHost || !currentAssetId) return;
+  function playCurrentAsset(fromMs = 0, assetId: string | null = currentAssetId) {
+    if (!isHost || !assetId) return;
     const startMs = Math.max(0, fromMs);
     const hostTimeMs = (clock.current?.hostTimeNow() ?? Date.now()) + 500;
     client.send({
       type: "transport.play",
-      assetId: currentAssetId,
+      assetId,
       hostTimeMs,
       positionMs: startMs,
     });
@@ -276,8 +357,79 @@ export function HostLobby() {
     }
   }
 
-  async function playDemo(demoId: DemoId) {
+  const queue = useMemo(() => [...DEMO_TRACKS, ...uploads], [uploads]);
+  const playlist: PlaylistState = {
+    ids: queue.map((t) => t.id),
+    currentId: currentTrackId,
+    history,
+    shuffle,
+    repeat,
+  };
+  const avail = transportAvailability(playlist, isHost);
+  const currentTrack = queue.find((t) => t.id === currentTrackId) ?? null;
+
+  /** Makes `id` the current track, remembering the one we leave. */
+  function moveTo(id: string) {
+    const next = advanceTo(playlist, id);
+    setCurrentTrackId(next.currentId);
+    setHistory(next.history);
+  }
+
+  function startTrack(entry: TrackEntry) {
+    if (entry.kind === "demo" && entry.demoId) void playDemo(entry.demoId, false);
+    else if (entry.assetId) {
+      setCurrentAssetId(entry.assetId);
+      setTrackTitle(entry.title);
+      setTrackSubtitle(entry.subtitle);
+      setArtwork(entry.artwork);
+      setDurationMs(entry.durationMs);
+      playCurrentAsset(0, entry.assetId);
+    }
+  }
+
+  function playTrackId(id: string | null, back = false) {
+    const entry = id === null ? undefined : queue.find((t) => t.id === id);
+    if (!entry) return false;
+    if (back) {
+      const s = backTo(playlist, entry.id);
+      setCurrentTrackId(s.currentId);
+      setHistory(s.history);
+    } else {
+      moveTo(entry.id);
+    }
+    startTrack(entry);
+    return true;
+  }
+
+  function nextTrack() {
+    if (!isHost) return;
+    playTrackId(pickNext(playlist));
+  }
+
+  function prevTrack() {
+    if (!isHost) return;
+    const action = resolvePrev(playlist, positionMs);
+    if (action.kind === "track" && playTrackId(action.id, true)) return;
+    // Nowhere to go back to: play this track again from the start.
+    if (playing) seekTransport(0);
+    else playCurrentAsset(0);
+  }
+
+  // The 200ms ticker calls this when a track finishes on its own.
+  onTrackEndedRef.current = () => {
+    if (!isHost) return;
+    playTrackId(pickAfterEnd(playlist));
+  };
+
+  function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    AudioEngine.get().setUserVolume(next ? 0 : volume);
+  }
+
+  async function playDemo(demoId: DemoId, track = true) {
     if (!isHost || !can("host", "demo.play")) return;
+    if (track) moveTo(demoId);
     const wav = buildDemoWav(demoId);
     const res = await fetch(`/rooms/${code}/assets?name=${wav.name}`, {
       method: "POST",
@@ -302,7 +454,7 @@ export function HostLobby() {
           : "Ping-Pong",
     );
     setTrackSubtitle("60-second demo pack");
-    setArtworkClass(DEMO_ART[demoId] ?? DEMO_ART.local!);
+    setArtwork(DEMO_ART[demoId] ?? "hall");
     setDurationMs(demoId === "rolling_thunder" ? 3000 : demoId === "ping_pong" ? 250 : 2000);
     client.send({ type: "demo.play", demoId });
     const hostTimeMs = (clock.current?.hostTimeNow() ?? Date.now()) + 500;
@@ -351,15 +503,21 @@ export function HostLobby() {
   }
 
   function scrollToPanel(id: WorkspaceNavId) {
+    const wasSettings = activeNav === "settings";
     setActiveNav(id);
-    const map: Record<WorkspaceNavId, string> = {
+    // Settings is its own view; there is nothing to scroll to.
+    if (id === "settings") return;
+    const map: Record<Exclude<WorkspaceNavId, "settings">, string> = {
       room: "panel-room",
       demo: "panel-demo",
       sources: "panel-sources",
       devices: "panel-devices",
-      settings: "panel-settings",
     };
-    document.getElementById(map[id])?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const scroll = () =>
+      document.getElementById(map[id])?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // Leaving Settings remounts the room view first, so wait for it.
+    if (wasSettings) setTimeout(scroll, 0);
+    else scroll();
   }
 
   useEffect(() => {
@@ -375,6 +533,7 @@ export function HostLobby() {
   const mapDevices = state.nodes.map((n) => {
     const layout = state.layout.find((l) => l.nodeId === n.nodeId);
     const lat = state.latencyByNode[n.nodeId];
+    const isBt = (lat?.measuredOutputLatencyMs ?? 0) >= BT_BRIDGE_MS;
     return {
       nodeId: n.nodeId,
       label: n.displayName ?? n.nodeId.slice(0, 8),
@@ -385,6 +544,8 @@ export function HostLobby() {
       calibrated: layout?.calibrated ?? n.calibrated,
       health: n.health,
       skewWarning: lat?.skewWarning ?? n.skewWarning,
+      kind: deviceKindFor(n, isBt),
+      bluetooth: isBt,
     };
   });
 
@@ -428,14 +589,33 @@ export function HostLobby() {
         ? "ok"
         : "neutral";
 
+  const roomGone =
+    !session &&
+    (noSavedSession ||
+      (state.status === "error" &&
+        (state.errorCode === "ROOM_NOT_FOUND" ||
+          state.errorCode === "ROOM_EXPIRED" ||
+          state.errorCode === "ROOM_CLOSED")));
+  if (roomGone) {
+    return (
+      <RoomNotFound
+        onCreateRoom={() => {
+          setNoSavedSession(false);
+          void createRoom();
+        }}
+        onJoinRoom={() => navigate("/join")}
+      />
+    );
+  }
+
   if (state.status === "error" && state.errorCode === "UNREACHABLE") {
     return (
       <section className="grid min-h-dvh place-items-center bg-canvas p-6 text-center">
         <div>
           <p className="text-danger">{state.error}</p>
-          <PillButton variant="primary" className="mt-4" onClick={() => void createRoom()}>
+          <Button variant="primary" className="mt-4" onClick={() => void createRoom()}>
             Retry
-          </PillButton>
+          </Button>
         </div>
       </section>
     );
@@ -446,11 +626,6 @@ export function HostLobby() {
       <WorkspaceShell
         banners={
           <>
-            {micBanner && (
-              <div className="bg-[#7a1f1f] px-4 py-2 text-center text-sm font-semibold text-ink">
-                Microphone is on for calibration
-              </div>
-            )}
             {state.notice && (
               <div className="bg-[#5a4a1f] px-4 py-2 text-center text-sm font-semibold text-ink">
                 {state.notice}
@@ -467,179 +642,193 @@ export function HostLobby() {
             onNav={scrollToPanel}
             copied={copied}
             onCopy={() => void copyLink()}
-            canShare={typeof navigator.share === "function"}
-            onShare={() =>
-              void navigator.share({ title: "Join Swarm Speaker", url: joinUrl })
-            }
+            onShare={() => void shareRoom()}
             isHost={isHost}
           />
         }
         main={
-          <>
-            <div id="panel-room">
-              <RoomHeader
-                roomTitle={`Room ${code}`}
-                liveCount={liveCount}
-                syncMs={skewReadout}
-                calibLabel={calibLabel}
-                calibTone={calibTone}
-                btBridgeCount={btBridges}
-                mode={mode}
-                onMode={applyMode}
-                onCalibrate={startCalibration}
-                onSkipCalib={placeManualGrid}
-                isHost={isHost}
-              />
-            </div>
-
-            <PanelCard>
-              <RoomMap
-                devices={mapDevices}
-                sounds={sounds}
-                height={340}
-                interactive={isHost}
-                onDragDevice={(nodeId, x, y) => {
-                  if (!isHost || !can("host", "layout.override")) return;
-                  client.send({ type: "layout.override", nodeId, position: { x, y } });
-                }}
-                onSwipe={
-                  state.throwAllowed
-                    ? (origin, velocity) => {
-                        const hostTimeMs = clock.current?.hostTimeNow() ?? Date.now();
-                        markThrowGesture(hostTimeMs);
-                        client.send({
-                          type: "throw.intent",
-                          soundId: selectedThrowSound,
-                          origin,
-                          velocity,
-                          hostTimeMs,
-                        });
-                      }
-                    : undefined
-                }
-              />
-              {isHost && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <PillButton
-                    size="sm"
-                    onClick={() =>
-                      client.send({
-                        type: "layout.transform",
-                        rotationRad: state.layoutTransform.rotationRad + Math.PI / 2,
-                        flipX: state.layoutTransform.flipX,
-                        flipY: state.layoutTransform.flipY,
-                      })
-                    }
-                  >
-                    Rotate
-                  </PillButton>
-                  <PillButton
-                    size="sm"
-                    onClick={() =>
-                      client.send({
-                        type: "layout.transform",
-                        rotationRad: state.layoutTransform.rotationRad,
-                        flipX: !state.layoutTransform.flipX,
-                        flipY: state.layoutTransform.flipY,
-                      })
-                    }
-                  >
-                    Flip
-                  </PillButton>
-                  <PillButton
-                    size="sm"
-                    variant="outline"
-                    onClick={() => client.send({ type: "layout.reset" })}
-                  >
-                    Reset to calibrated
-                  </PillButton>
-                </div>
-              )}
-              {skipCalib && (
-                <p className="mt-2 text-sm text-muted">
-                  Manual layout active — drag nodes on the map.
-                </p>
-              )}
-            </PanelCard>
-
-            {isHost && (
-              <>
-                <DemoPackStrip
-                  disabled={!isHost}
-                  fileError={fileError}
-                  onPlayDemo={(id) => void playDemo(id)}
-                  onOpenSoundboard={() => {
-                    setShowSoundboard(true);
-                    scrollToPanel("demo");
-                  }}
-                  onUploadClick={() => {
-                    scrollToPanel("sources");
-                    fileRef.current?.click();
-                  }}
+          activeNav === "settings" && isHost ? (
+            <SettingsView
+              roomTitle={`Room ${code}`}
+              metrics={sessionMetrics}
+              onLocalizationError={setLocalizationError}
+              onExportMetrics={exportMetrics}
+            />
+          ) : (
+            <>
+              <div id="panel-room">
+                <RoomHeader
+                  joinLink={`${window.location.host}/join?c=${code}`}
+                  roomTitle={`Room ${code}`}
+                  liveCount={liveCount}
+                  syncMs={skewReadout}
+                  calibLabel={calibLabel}
+                  calibTone={calibTone}
+                  btBridgeCount={btBridges}
+                  mode={mode}
+                  onMode={applyMode}
+                  onCalibrate={startCalibration}
+                  onSkipCalib={placeManualGrid}
+                  isHost={isHost}
                 />
+              </div>
 
-                <PanelCard id="panel-sources" title="Sources">
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".mp3,.wav,.flac,audio/*"
-                    hidden
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void uploadLocalFile(f);
+              <MapFrame
+                caption="Room map · drag speakers to fine-tune"
+                hint={<MapHint mode={mode} />}
+                micOn={micBanner}
+              >
+                <RoomMap
+                  devices={mapDevices}
+                  sounds={sounds}
+                  height={340}
+                  interactive={isHost}
+                  showHint={false}
+                  onDragDevice={(nodeId, x, y) => {
+                    if (!isHost || !can("host", "layout.override")) return;
+                    client.send({ type: "layout.override", nodeId, position: { x, y } });
+                  }}
+                  onSwipe={
+                    state.throwAllowed
+                      ? (origin, velocity) => {
+                          const hostTimeMs = clock.current?.hostTimeNow() ?? Date.now();
+                          markThrowGesture(hostTimeMs);
+                          client.send({
+                            type: "throw.intent",
+                            soundId: selectedThrowSound,
+                            origin,
+                            velocity,
+                            hostTimeMs,
+                          });
+                        }
+                      : undefined
+                  }
+                />
+              </MapFrame>
+              <div>
+                {isHost && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        client.send({
+                          type: "layout.transform",
+                          rotationRad: state.layoutTransform.rotationRad + Math.PI / 2,
+                          flipX: state.layoutTransform.flipX,
+                          flipY: state.layoutTransform.flipY,
+                        })
+                      }
+                    >
+                      Rotate
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        client.send({
+                          type: "layout.transform",
+                          rotationRad: state.layoutTransform.rotationRad,
+                          flipX: !state.layoutTransform.flipX,
+                          flipY: state.layoutTransform.flipY,
+                        })
+                      }
+                    >
+                      Flip
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => client.send({ type: "layout.reset" })}
+                    >
+                      Reset to calibrated
+                    </Button>
+                  </div>
+                )}
+                {skipCalib && (
+                  <p className="mt-2 text-sm text-muted">
+                    Manual layout active — drag nodes on the map.
+                  </p>
+                )}
+              </div>
+
+              {isHost && (
+                <>
+                  <DemoPackStrip
+                    disabled={!isHost}
+                    fileError={fileError}
+                    onPlayDemo={(id) => void playDemo(id)}
+                    onOpenSoundboard={() => {
+                      setShowSoundboard(true);
+                      scrollToPanel("demo");
+                    }}
+                    onUploadClick={() => {
+                      scrollToPanel("sources");
+                      fileRef.current?.click();
                     }}
                   />
-                  <div
-                    className="rounded-md border border-dashed border-border bg-elevated/50 p-4"
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const f = e.dataTransfer.files?.[0];
-                      if (f) void uploadLocalFile(f);
-                    }}
-                  >
-                    <PillButton variant="secondary" onClick={() => fileRef.current?.click()}>
-                      Local file (MP3 / WAV / FLAC)
-                    </PillButton>
-                    <p className="mt-2 text-sm text-muted">
-                      Drop up to 50 MB — UI stays interactive during upload.
-                    </p>
-                  </div>
-                  {fileError && <p className="mt-2 text-sm text-danger">{fileError}</p>}
-                  {currentAssetId && (
-                    <PillButton
-                      className="mt-3"
-                      variant="primary"
-                      onClick={() => playCurrentAsset(0)}
-                    >
-                      Play uploaded / current asset
-                    </PillButton>
-                  )}
 
-                  <div className={`mt-4 ${showSoundboard ? "ring-1 ring-accent/40 rounded-md p-3" : ""}`}>
-                    <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
-                      Soundboard one-shots
+                  <PanelCard id="panel-sources" title="Sources">
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept=".mp3,.wav,.flac,audio/*"
+                      hidden
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void uploadLocalFile(f);
+                      }}
+                    />
+                    <div
+                      className="rounded-md border border-dashed border-border bg-elevated/50 p-4"
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const f = e.dataTransfer.files?.[0];
+                        if (f) void uploadLocalFile(f);
+                      }}
+                    >
+                      <Button variant="secondary" onClick={() => fileRef.current?.click()}>
+                        Local file (MP3 / WAV / FLAC)
+                      </Button>
+                      <p className="mt-2 text-sm text-muted">
+                        Drop up to 50 MB — UI stays interactive during upload.
+                      </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {SOUNDBOARD_IDS.map((id) => (
-                        <PillButton
-                          key={id}
-                          size="sm"
-                          active={selectedThrowSound === id}
-                          onClick={() => {
-                            setSelectedThrowSound(id);
-                            void buildSoundboardWav(id);
-                          }}
-                        >
-                          {id}
-                        </PillButton>
-                      ))}
+                    {fileError && <p className="mt-2 text-sm text-danger">{fileError}</p>}
+                    {currentAssetId && (
+                      <Button
+                        className="mt-3"
+                        variant="primary"
+                        onClick={() => playCurrentAsset(0)}
+                      >
+                        Play uploaded / current asset
+                      </Button>
+                    )}
+
+                    <div className={`mt-4 ${showSoundboard ? "ring-1 ring-accent/40 rounded-md p-3" : ""}`}>
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
+                        Soundboard one-shots
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {SOUNDBOARD_IDS.map((id) => (
+                          <Button
+                            key={id}
+                            size="sm"
+                            active={selectedThrowSound === id}
+                            onClick={() => {
+                              setSelectedThrowSound(id);
+                              void buildSoundboardWav(id);
+                            }}
+                          >
+                            {id}
+                          </Button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                </PanelCard>
-              </>
-            )}
-          </>
+                  </PanelCard>
+                </>
+              )}
+            </>
+          )
         }
         inspector={
           <>
@@ -661,57 +850,38 @@ export function HostLobby() {
               nodes={state.nodes}
               latencyByNode={state.latencyByNode}
               isHost={isHost}
-              onTrim={(nodeId, delayTrimMs) =>
-                client.send({ type: "delay.trim", nodeId, delayTrimMs })
-              }
               onSetRole={(nodeId, role) => setRole(nodeId, role)}
               onAdd={() => void copyLink()}
             />
-            {isHost && (
-              <PanelCard id="panel-settings-extra" title="Settings">
-                <label className="block text-sm text-muted">
-                  Localization error vs tape (m)
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0.40"
-                    className="mt-1 w-full rounded-md bg-elevated px-3 py-2 text-ink inset-ring"
-                    onBlur={(e) => {
-                      const raw = e.target.value.trim();
-                      // Blank means "not measured"; an explicit 0 is still valid.
-                      if (raw === "") {
-                        setLocalizationError(undefined);
-                        return;
-                      }
-                      const v = Number(raw);
-                      if (Number.isFinite(v) && v >= 0) setLocalizationError(v);
-                    }}
-                  />
-                </label>
-                <PillButton
-                  className="mt-3"
-                  variant="outline"
-                  onClick={() => setMetricsOpen(true)}
-                >
-                  Metrics overlay
-                </PillButton>
-              </PanelCard>
-            )}
           </>
         }
         transport={
           <TransportBar
             title={trackTitle}
             subtitle={trackSubtitle}
-            artworkClass={artworkClass}
+            artwork={artwork}
             playing={playing}
             positionMs={positionMs}
             durationMs={durationMs}
             throwAllowed={state.throwAllowed}
             skewMs={skewReadout}
             volume={volume}
+            muted={muted}
             isHost={isHost}
+            hasTrack={currentTrack !== null}
+            shuffle={shuffle}
+            repeat={repeat}
+            canShuffle={avail.shuffle}
+            canNext={avail.next}
+            favorite={currentTrackId !== null && favorites.isFavorite(currentTrackId)}
+            onShuffle={() => setShuffle((v) => !v)}
+            onRepeat={() => setRepeat(nextRepeat)}
+            onPrev={prevTrack}
+            onNext={nextTrack}
+            onToggleFavorite={() => {
+              if (currentTrackId !== null) favorites.toggle(currentTrackId);
+            }}
+            onToggleMute={toggleMute}
             onPlayPause={() => {
               if (playing) pauseTransport();
               else playCurrentAsset(positionMs);
@@ -720,16 +890,11 @@ export function HostLobby() {
             onToggleThrow={setThrowAllowed}
             onVolume={(v) => {
               setVolume(v);
+              if (v > 0) setMuted(false);
               AudioEngine.get().setUserVolume(v);
             }}
           />
         }
-      />
-      <MetricsOverlay
-        open={metricsOpen}
-        metrics={sessionMetrics}
-        onClose={() => setMetricsOpen(false)}
-        onExport={exportMetrics}
       />
     </>
   );

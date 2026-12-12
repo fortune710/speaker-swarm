@@ -1,11 +1,13 @@
-import { PillButton } from "../components/ui/PillButton";
-import { SegmentedControl } from "../components/ui/SegmentedControl";
-import { StatusPill } from "../components/ui/StatusPill";
+import { MicIcon } from "@/components/icons";
+import { Button } from "@/components/ui/Button";
+import { ModeTabs, type StageMode } from "./header/ModeTabs";
+import { RoomTitleBlock, type Tone } from "./header/RoomTitleBlock";
 
-export type StageMode = "surround" | "throw" | "static";
+export type { StageMode };
 
 export function RoomHeader({
   roomTitle,
+  joinLink,
   liveCount,
   syncMs,
   calibLabel,
@@ -18,10 +20,12 @@ export function RoomHeader({
   isHost,
 }: {
   roomTitle: string;
+  /** Short join address shown beside the "Room" eyebrow. */
+  joinLink: string;
   liveCount: number;
   syncMs: number | null;
   calibLabel: string;
-  calibTone: "ok" | "warn" | "neutral" | "info";
+  calibTone: Tone;
   btBridgeCount: number;
   mode: StageMode;
   onMode: (mode: StageMode) => void;
@@ -30,49 +34,33 @@ export function RoomHeader({
   isHost: boolean;
 }) {
   return (
-    <header className="rounded-lg bg-panel p-4 shadow-card">
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-        <div className="min-w-0">
-          <h1 className="m-0 truncate text-xl font-bold text-ink sm:text-2xl">
-            {roomTitle}
-          </h1>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <StatusPill tone="ok">
-              {liveCount} speaker{liveCount === 1 ? "" : "s"} live
-            </StatusPill>
-            <StatusPill tone="neutral" mono>
-              Sync {syncMs === null ? "—" : `±${Math.abs(syncMs).toFixed(1)} ms`}
-            </StatusPill>
-            <StatusPill tone={calibTone}>{calibLabel}</StatusPill>
-            <StatusPill tone={btBridgeCount > 0 ? "info" : "neutral"}>
-              {btBridgeCount} BT bridge{btBridgeCount === 1 ? "" : "s"}
-            </StatusPill>
-          </div>
-        </div>
-
-        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
-          <SegmentedControl
-            value={mode}
-            onChange={onMode}
-            disabled={!isHost}
-            label="Room mode"
-            options={[
-              { value: "surround", label: "Surround" },
-              { value: "throw", label: "Throw" },
-              { value: "static", label: "Static" },
-            ]}
-          />
-          {isHost && (
-            <div className="flex flex-wrap gap-2">
-              <PillButton variant="primary" size="lg" onClick={onCalibrate}>
-                Calibrate
-              </PillButton>
-              <PillButton variant="ghost" size="sm" onClick={onSkipCalib}>
-                Skip / manual
-              </PillButton>
-            </div>
-          )}
-        </div>
+    <header className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+      <RoomTitleBlock
+        eyebrow={`Room · ${joinLink}`}
+        title={roomTitle}
+        liveCount={liveCount}
+        syncMs={syncMs}
+        calibLabel={calibLabel}
+        calibTone={calibTone}
+        btBridgeCount={btBridgeCount}
+      />
+      <div className="flex flex-wrap items-center gap-2.5">
+        <ModeTabs mode={mode} onMode={onMode} disabled={!isHost} />
+        {isHost && (
+          <>
+            <Button
+              variant="primary"
+              uppercase
+              icon={<MicIcon size={16} />}
+              onClick={onCalibrate}
+            >
+              Calibrate
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onSkipCalib}>
+              Skip / manual
+            </Button>
+          </>
+        )}
       </div>
     </header>
   );

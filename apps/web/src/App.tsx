@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { RoomProvider, useRoomContext } from "./hooks/RoomProvider";
+import { ToastProvider } from "./hooks/ToastProvider";
 import { HostLobby } from "./pages/HostLobby";
 import { JoinPage } from "./pages/JoinPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -16,6 +17,7 @@ function SmokeBadge() {
 export function App() {
   return (
     <RoomProvider>
+      <ToastProvider>
       <div className="min-h-dvh">
         <SmokeBadge />
         <Routes>
@@ -25,6 +27,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
+      </ToastProvider>
     </RoomProvider>
   );
 }
