@@ -73,9 +73,11 @@ impl F32Reader {
         self.rem.extend_from_slice(bytes);
         let whole = self.rem.len() - self.rem.len() % 4;
         let out = self.rem[..whole]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| {
-                let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                let v = f32::from_le_bytes(*c);
                 if v.is_finite() {
                     v
                 } else {
