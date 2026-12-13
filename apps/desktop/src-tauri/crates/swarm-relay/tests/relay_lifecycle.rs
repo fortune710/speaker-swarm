@@ -33,18 +33,30 @@ async fn node_leaving_is_removed_and_relay_keeps_running() {
     send(&mut node.ws, json!({"type": "room.leave"})).await;
     let delta = recv_until(&mut host.ws, |v| v["removed"].is_array()).await;
     assert_eq!(delta["removed"][0], node.id);
-    assert!(closed_within_2s(&mut node.ws).await, "leaver's socket is closed");
+    assert!(
+        closed_within_2s(&mut node.ws).await,
+        "leaver's socket is closed"
+    );
 
     assert!(h.is_running(), "host alone keeps the relay up");
     // Frames no longer reach the leaver, and it can rejoin.
     let mut again = join(&h, &host.code).await;
-    send(&mut host.ws, json!({"type": "relay", "to": "*", "payload": 7})).await;
+    send(
+        &mut host.ws,
+        json!({"type": "relay", "to": "*", "payload": 7}),
+    )
+    .await;
     assert_eq!(recv_type(&mut again.ws, "relay").await["payload"], 7);
 }
 
-async fn assert_relay_fully_stopped(h: &swarm_relay::RelayHandle, disc: &swarm_relay::InMemoryDiscovery) {
+async fn assert_relay_fully_stopped(
+    h: &swarm_relay::RelayHandle,
+    disc: &swarm_relay::InMemoryDiscovery,
+) {
     let addr = h.addr();
-    tokio::time::timeout(Duration::from_secs(2), h.stopped()).await.expect("relay did not stop");
+    tokio::time::timeout(Duration::from_secs(2), h.stopped())
+        .await
+        .expect("relay did not stop");
     assert!(!h.is_running());
     assert_eq!(h.active_streams(), 0);
     assert!(disc.rooms().is_empty(), "advert withdrawn");
@@ -82,10 +94,17 @@ async fn host_reconnecting_inside_grace_keeps_relay_up() {
     let (code, resume) = (host.code.clone(), host.resume.clone());
     drop(host.ws);
     let mut ws = connect(&h).await;
-    send(&mut ws, json!({"type": "room.join", "code": code, "resumeToken": resume})).await;
+    send(
+        &mut ws,
+        json!({"type": "room.join", "code": code, "resumeToken": resume}),
+    )
+    .await;
     assert_eq!(recv_type(&mut ws, "room.joined").await["role"], "host");
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    assert!(h.is_running(), "grace timer must be cancelled by the resume");
+    assert!(
+        h.is_running(),
+        "grace timer must be cancelled by the resume"
+    );
 }
 
 #[tokio::test]
@@ -103,8 +122,12 @@ async fn stop_during_a_live_stream_cancels_fanout() {
     let (h, d) = start_relay(fast_cfg()).await;
     let mut host = create_room(&h).await;
     let mut node = join(&h, &host.code).await;
-    send(&mut host.ws, json!({"type": "stream.start", "streamId": "s1"})).await;
-    recv_type(&mut node.ws, "stream.started").await;
+    send(
+        &mut host.ws,
+        json!({"type": "stream.start", "streamId": "s1", "sourceKind": "system-audio", "codec": "opus"}),
+    )
+    .await;
+    recv_type(&mut node.ws, "stream.start").await;
     assert_eq!(h.active_streams(), 1);
     h.stop().await;
     assert!(closed_within_2s(&mut node.ws).await);

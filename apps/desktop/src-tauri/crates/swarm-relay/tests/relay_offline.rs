@@ -12,7 +12,10 @@ async fn host_creates_room_and_one_node_joins_offline() {
     assert_eq!(host.code.len(), 4);
 
     let node = join(&h, &host.code).await;
-    let delta = recv_until(&mut host.ws, |v| v["type"] == "presence.delta" && v["added"].is_array()).await;
+    let delta = recv_until(&mut host.ws, |v| {
+        v["type"] == "presence.delta" && v["added"].is_array()
+    })
+    .await;
     assert_eq!(delta["added"][0]["nodeId"], node.id);
     assert_eq!(delta["added"][0]["role"], "node");
 }
@@ -22,7 +25,11 @@ async fn relay_message_reaches_the_one_joiner() {
     let (h, _d) = start_relay(fast_cfg()).await;
     let mut host = create_room(&h).await;
     let mut node = join(&h, &host.code).await;
-    send(&mut host.ws, json!({"type": "relay", "to": node.id, "payload": {"hello": 1}})).await;
+    send(
+        &mut host.ws,
+        json!({"type": "relay", "to": node.id, "payload": {"hello": 1}}),
+    )
+    .await;
     let got = recv_type(&mut node.ws, "relay").await;
     assert_eq!(got["payload"]["hello"], 1);
 }
@@ -54,12 +61,19 @@ async fn thirty_nodes_receive_every_frame_and_the_31st_is_rejected() {
         nodes.push(join(&h, &host.code).await);
     }
     for seq in 0..20 {
-        send(&mut host.ws, json!({"type": "relay", "to": "*", "payload": {"seq": seq}})).await;
+        send(
+            &mut host.ws,
+            json!({"type": "relay", "to": "*", "payload": {"seq": seq}}),
+        )
+        .await;
     }
     for n in nodes.iter_mut() {
         for seq in 0..20 {
             let got = recv_type(&mut n.ws, "relay").await;
-            assert_eq!(got["payload"]["seq"], seq, "frames arrive in order, none lost");
+            assert_eq!(
+                got["payload"]["seq"], seq,
+                "frames arrive in order, none lost"
+            );
         }
     }
     let mut extra = connect(&h).await;

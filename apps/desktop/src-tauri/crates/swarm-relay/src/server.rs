@@ -1,7 +1,34 @@
-use crate::discovery::Discovery;
+use crate::discovery::{Discovery, LanRoom};
+use crate::local_only::is_private_addr;
+use crate::rooms::{rand_hex, text, Client, Room, Tx};
+use crate::tls::generate_cert;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use futures_util::{SinkExt, StreamExt};
+use hyper::body::Incoming;
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto::Builder;
+use serde_json::{json, Value};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use tokio_rustls::rustls::{self, ServerConfig};
+use tokio_rustls::TlsAcceptor;
+use tower::Service;
+
+const PROTOCOL_VERSION: u64 = 1;
+const MAX_MESSAGE_BYTES: usize = 256 * 1024;
+const ADVERT_REFRESH: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
@@ -10,23 +37,25 @@ pub enum RelayError {
 }
 
 /// Serves the web client bundle (backed by Tauri's embedded assets in the app).
+/// Returns `(content-type, bytes)`.
 pub trait AssetProvider: Send + Sync + 'static {
     fn get(&self, path: &str) -> Option<(String, Vec<u8>)>;
 }
 
-/// In-memory assets for tests.
+/// Serves nothing; for tests that do not fetch the web bundle.
 #[derive(Default)]
 pub struct StaticAssets;
 
 impl AssetProvider for StaticAssets {
     fn get(&self, _path: &str) -> Option<(String, Vec<u8>)> {
-        unimplemented!("DEF-223: serve embedded web bundle")
+        None
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct RelayConfig {
     pub bind: SocketAddr,
+    /// Room capacity including the host.
     pub max_nodes: usize,
     pub resume_grace: Duration,
     pub idle_timeout: Duration,
@@ -34,7 +63,7 @@ pub struct RelayConfig {
     pub tls: bool,
     /// No outbound connections, private interfaces only.
     pub local_only: bool,
-    /// LAN addresses to put in the cert SANs and QR URL.
+    /// LAN addresses for the cert SANs and the advertised host.
     pub lan_ips: Vec<IpAddr>,
 }
 
@@ -52,40 +81,621 @@ impl Default for RelayConfig {
     }
 }
 
+struct Shared {
+    cfg: RelayConfig,
+    addr: SocketAddr,
+    discovery: Arc<dyn Discovery>,
+    assets: Arc<dyn AssetProvider>,
+    room: Mutex<Option<Room>>,
+    cert_der: Option<Vec<u8>>,
+    running: AtomicBool,
+    next_conn: AtomicU64,
+    started: Instant,
+    shutdown: watch::Sender<bool>,
+    stopped: watch::Sender<bool>,
+}
+
+#[derive(Clone)]
 pub struct RelayHandle {
-    _private: (),
+    shared: Arc<Shared>,
 }
 
 impl RelayHandle {
     pub fn addr(&self) -> SocketAddr {
-        unimplemented!()
+        self.shared.addr
     }
+
     pub fn is_running(&self) -> bool {
-        unimplemented!()
+        self.shared.running.load(Ordering::SeqCst)
     }
-    /// Live-stream fan-out tasks currently running.
+
+    /// The self-signed leaf certificate (DER) when serving HTTPS. Shown so the
+    /// UI can document it and tests can trust it.
+    pub fn cert_der(&self) -> Option<Vec<u8>> {
+        self.shared.cert_der.clone()
+    }
+
+    /// Live streams the relay is currently fanning out.
     pub fn active_streams(&self) -> usize {
-        unimplemented!()
+        self.shared
+            .room
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |r| r.streams.len())
     }
-    /// Idempotent. Frees the port and withdraws the room advert.
+
+    /// Idempotent. Closes the room, frees the port and withdraws the advert.
     pub async fn stop(&self) {
-        unimplemented!()
+        close_room(&self.shared, "explicit");
+        self.shared.shutdown.send_replace(true);
+        self.stopped().await;
     }
-    /// Resolves once the relay has fully stopped (room dropped or stop()).
+
+    /// Resolves once the relay has fully stopped (room dropped or `stop()`).
     pub async fn stopped(&self) {
-        unimplemented!()
+        let mut rx = self.shared.stopped.subscribe();
+        let _ = rx.wait_for(|stopped| *stopped).await;
     }
 }
 
 pub async fn start(
-    _cfg: RelayConfig,
-    _assets: Arc<dyn AssetProvider>,
-    _discovery: Arc<dyn Discovery>,
+    cfg: RelayConfig,
+    assets: Arc<dyn AssetProvider>,
+    discovery: Arc<dyn Discovery>,
 ) -> Result<RelayHandle, RelayError> {
-    unimplemented!("DEF-223: start relay")
+    let ip = cfg.bind.ip();
+    if cfg.local_only && (ip.is_unspecified() || !is_private_addr(ip)) {
+        return Err(RelayError::Bind(format!(
+            "local-only mode refuses to listen on {ip}; bind a private interface"
+        )));
+    }
+    let listener = TcpListener::bind(cfg.bind)
+        .await
+        .map_err(|e| RelayError::Bind(e.to_string()))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| RelayError::Bind(e.to_string()))?;
+    let tls = cfg.tls.then(|| tls_acceptor(&cfg.lan_ips));
+    let (acceptor, cert_der) = match tls {
+        Some((a, der)) => (Some(a), Some(der)),
+        None => (None, None),
+    };
+
+    let (shutdown, _) = watch::channel(false);
+    let (stopped, _) = watch::channel(false);
+    let shared = Arc::new(Shared {
+        cfg,
+        addr,
+        discovery,
+        assets,
+        room: Mutex::new(None),
+        cert_der,
+        running: AtomicBool::new(true),
+        next_conn: AtomicU64::new(1),
+        started: Instant::now(),
+        shutdown,
+        stopped,
+    });
+
+    let app = Router::new()
+        .route("/ws", get(ws_handler))
+        .route("/healthz", get(healthz))
+        .fallback(static_handler)
+        .with_state(shared.clone());
+
+    tokio::spawn(accept_loop(listener, acceptor, app, shared.clone()));
+    tokio::spawn(supervisor(shared.clone()));
+    Ok(RelayHandle { shared })
 }
 
-/// QR/share URL: `https://<lan-ip>:<port>/join?c=XXXX`.
-pub fn share_url(_lan_ip: IpAddr, _port: u16, _code: &str) -> String {
-    unimplemented!()
+/// QR/share URL: `https://<lan-ip>:<port>/join?c=XXXX`. Always HTTPS: the page
+/// must be a secure context for the phone's mic (calibration).
+pub fn share_url(lan_ip: IpAddr, port: u16, code: &str) -> String {
+    assert!(
+        is_private_addr(lan_ip),
+        "share_url requires a private LAN IP, got {lan_ip}"
+    );
+    let host = match lan_ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+    };
+    format!("https://{host}:{port}/join?c={code}")
+}
+
+#[allow(deprecated)] // ring's default_provider; the replacement needs a newer rustls
+fn tls_acceptor(ips: &[IpAddr]) -> (TlsAcceptor, Vec<u8>) {
+    let bundle = generate_cert(ips);
+    let cert_der = bundle.cert_der.clone();
+    let cert = CertificateDer::from(bundle.cert_der);
+    let key = PrivatePkcs8KeyDer::from(bundle.key_der).into();
+    let cfg =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("tls versions")
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .expect("tls config");
+    (TlsAcceptor::from(Arc::new(cfg)), cert_der)
+}
+
+// ───────────────────────── accept loop ─────────────────────────
+
+/// Resolves once shutdown was requested, even if that happened before the
+/// receiver was created (`changed()` would miss it).
+async fn wait_stop(rx: &mut watch::Receiver<bool>) {
+    let _ = rx.wait_for(|stop| *stop).await;
+}
+
+async fn accept_loop(
+    listener: TcpListener,
+    acceptor: Option<TlsAcceptor>,
+    app: Router,
+    sh: Arc<Shared>,
+) {
+    let mut shutdown = sh.shutdown.subscribe();
+    loop {
+        tokio::select! {
+            _ = wait_stop(&mut shutdown) => break,
+            res = listener.accept() => {
+                let Ok((stream, _)) = res else { continue };
+                tokio::spawn(serve_conn(stream, acceptor.clone(), app.clone(), sh.shutdown.subscribe()));
+            }
+        }
+    }
+    // Dropping the listener frees the port before `stopped` is signalled.
+    drop(listener);
+    sh.running.store(false, Ordering::SeqCst);
+    sh.stopped.send_replace(true);
+}
+
+async fn serve_conn(
+    stream: TcpStream,
+    acceptor: Option<TlsAcceptor>,
+    app: Router,
+    shutdown: watch::Receiver<bool>,
+) {
+    let _ = stream.set_nodelay(true);
+    match acceptor {
+        Some(a) => {
+            let Ok(tls) = a.accept(stream).await else {
+                return;
+            };
+            serve_io(TokioIo::new(tls), app, shutdown).await;
+        }
+        None => serve_io(TokioIo::new(stream), app, shutdown).await,
+    }
+}
+
+async fn serve_io<I>(io: TokioIo<I>, app: Router, mut shutdown: watch::Receiver<bool>)
+where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let svc =
+        hyper::service::service_fn(move |req: axum::http::Request<Incoming>| app.clone().call(req));
+    let builder = Builder::new(TokioExecutor::new());
+    let conn = builder.serve_connection_with_upgrades(io, svc);
+    tokio::pin!(conn);
+    tokio::select! {
+        _ = conn.as_mut() => {}
+        _ = wait_stop(&mut shutdown) => {
+            conn.as_mut().graceful_shutdown();
+            let _ = conn.await;
+        }
+    }
+}
+
+/// Idle-timeout watchdog and advert refresh.
+async fn supervisor(sh: Arc<Shared>) {
+    let mut shutdown = sh.shutdown.subscribe();
+    let tick = (sh.cfg.idle_timeout / 4).clamp(Duration::from_millis(50), Duration::from_secs(1));
+    let mut last_refresh = Instant::now();
+    loop {
+        tokio::select! {
+            _ = wait_stop(&mut shutdown) => return,
+            _ = tokio::time::sleep(tick) => {}
+        }
+        let (idle, refresh) = {
+            let guard = sh.room.lock().unwrap();
+            match guard.as_ref() {
+                Some(r) => (
+                    r.last_activity.elapsed() > sh.cfg.idle_timeout,
+                    Some(advert_for(&sh, r)),
+                ),
+                None => (false, None),
+            }
+        };
+        if idle {
+            close_room(&sh, "idle");
+            sh.shutdown.send_replace(true);
+            return;
+        }
+        if let (Some(advert), true) = (refresh, last_refresh.elapsed() >= ADVERT_REFRESH) {
+            sh.discovery.advertise(advert);
+            last_refresh = Instant::now();
+        }
+    }
+}
+
+fn advert_for(sh: &Shared, room: &Room) -> LanRoom {
+    LanRoom {
+        name: room.name.clone(),
+        code: room.code.clone(),
+        host: sh
+            .cfg
+            .lan_ips
+            .first()
+            .copied()
+            .unwrap_or_else(|| sh.addr.ip())
+            .to_string(),
+        port: sh.addr.port(),
+    }
+}
+
+/// Tell everyone the room is gone, close their sockets and withdraw the advert.
+fn close_room(sh: &Arc<Shared>, reason: &str) {
+    let Some(room) = sh.room.lock().unwrap().take() else {
+        return;
+    };
+    let msg = text(
+        &json!({"v": PROTOCOL_VERSION, "type": "room.closed", "code": room.code, "reason": reason}),
+    );
+    for c in room.clients.values() {
+        let _ = c.tx.send(msg.clone());
+        let _ = c.tx.send(Message::Close(None));
+    }
+    sh.discovery.withdraw(&room.code);
+}
+
+// ───────────────────────── HTTP handlers ─────────────────────────
+
+async fn healthz() -> Json<Value> {
+    Json(json!({"ok": true, "v": PROTOCOL_VERSION}))
+}
+
+async fn static_handler(State(sh): State<Arc<Shared>>, uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let wanted = if path.is_empty() { "index.html" } else { path };
+    let hit = sh.assets.get(wanted).or_else(|| {
+        // SPA routes (/join, /host/XXXX) fall back to index.html.
+        (!wanted.contains('.'))
+            .then(|| sh.assets.get("index.html"))
+            .flatten()
+    });
+    match hit {
+        Some((mime, body)) => ([(header::CONTENT_TYPE, mime)], body).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, State(sh): State<Arc<Shared>>) -> Response {
+    ws.max_message_size(MAX_MESSAGE_BYTES)
+        .on_upgrade(move |sock| handle_socket(sh, sock))
+}
+
+// ───────────────────────── WebSocket protocol ─────────────────────────
+
+fn err(code: &str, message: &str, id: Option<&Value>) -> Message {
+    text(
+        &json!({"v": PROTOCOL_VERSION, "type": "error", "code": code, "message": message, "refId": id}),
+    )
+}
+
+async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
+    let conn_id = sh.next_conn.fetch_add(1, Ordering::SeqCst);
+    let (mut sink, mut stream) = sock.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+    // Writer outlives this function so queued `room.closed` + Close still flush.
+    tokio::spawn(async move {
+        while let Some(m) = rx.recv().await {
+            let close = matches!(m, Message::Close(_));
+            if sink.send(m).await.is_err() || close {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+
+    let mut me: Option<String> = None;
+    let mut shutdown = sh.shutdown.subscribe();
+    loop {
+        tokio::select! {
+            _ = wait_stop(&mut shutdown) => break,
+            msg = stream.next() => match msg {
+                Some(Ok(Message::Text(t))) => on_text(&sh, conn_id, &tx, &mut me, &t),
+                Some(Ok(Message::Binary(b))) => on_binary(&sh, me.as_deref(), &b),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => break,
+            }
+        }
+    }
+    on_disconnect(&sh, conn_id, me.as_deref());
+}
+
+fn on_binary(sh: &Shared, me: Option<&str>, data: &[u8]) {
+    let mut guard = sh.room.lock().unwrap();
+    let Some(room) = guard.as_mut() else { return };
+    // Live audio frames come from the host and fan out to everyone else.
+    if me == Some(room.host_id.as_str()) {
+        room.touch();
+        room.broadcast_binary(data, me);
+    }
+}
+
+fn on_text(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, raw: &str) {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        let _ = tx.send(err("BAD_MESSAGE", "Invalid JSON", None));
+        return;
+    };
+    let id = v.get("id");
+    if v.get("v").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
+        let _ = tx.send(err("UNSUPPORTED_VERSION", "Expected protocol v1", id));
+        return;
+    }
+    let Some(kind) = v.get("type").and_then(Value::as_str) else {
+        let _ = tx.send(err("BAD_MESSAGE", "Missing type", id));
+        return;
+    };
+
+    match kind {
+        "ping" => {
+            let _ = tx.send(text(&json!({"v": PROTOCOL_VERSION, "type": "pong"})));
+        }
+        "clock.ping" => {
+            let now = sh.started.elapsed().as_secs_f64() * 1000.0;
+            let _ = tx.send(text(&json!({
+                "v": PROTOCOL_VERSION, "type": "clock.pong", "t0": v["t0"], "t1": now, "t2": now
+            })));
+        }
+        "room.create" => on_create(sh, conn_id, tx, me, &v),
+        "room.join" => on_join(sh, conn_id, tx, me, &v),
+        "room.leave" => on_leave(sh, tx, me),
+        _ => on_in_room(sh, tx, me.as_deref(), kind, &v),
+    }
+}
+
+fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: &Value) {
+    let id = v.get("id");
+    if me.is_some() {
+        let _ = tx.send(err("FORBIDDEN", "Already in a room", id));
+        return;
+    }
+    let display = v
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let mut guard = sh.room.lock().unwrap();
+    if guard.is_some() {
+        let _ = tx.send(err("FORBIDDEN", "This relay already hosts a room", id));
+        return;
+    }
+    let mut room = Room::new(
+        display
+            .clone()
+            .unwrap_or_else(|| "Swarm Speaker room".into()),
+    );
+    let host = Client {
+        node_id: rand_hex(8),
+        role: "host".into(),
+        display_name: display,
+        resume_token: rand_hex(12),
+        conn_id,
+        tx: tx.clone(),
+    };
+    room.host_id = host.node_id.clone();
+    let _ = tx.send(text(&json!({
+        "v": PROTOCOL_VERSION, "type": "room.created", "code": room.code,
+        "joinToken": room.join_token, "nodeId": host.node_id,
+        "resumeToken": host.resume_token, "role": "host", "id": id,
+    })));
+    *me = Some(host.node_id.clone());
+    room.clients.insert(host.node_id.clone(), host);
+    let _ = tx.send(text(
+        &json!({"v": PROTOCOL_VERSION, "type": "presence.update", "nodes": room.presence()}),
+    ));
+    sh.discovery.advertise(advert_for(sh, &room));
+    *guard = Some(room);
+}
+
+fn on_join(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: &Value) {
+    let id = v.get("id");
+    if me.is_some() {
+        let _ = tx.send(err("FORBIDDEN", "Already in a room", id));
+        return;
+    }
+    let code = v
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_uppercase();
+    let mut guard = sh.room.lock().unwrap();
+    let Some(room) = guard.as_mut().filter(|r| r.code == code) else {
+        let _ = tx.send(err("ROOM_NOT_FOUND", "No such room on this network", id));
+        return;
+    };
+    if let Some(t) = v.get("joinToken").and_then(Value::as_str) {
+        if t != room.join_token {
+            let _ = tx.send(err("FORBIDDEN", "Invalid join token", id));
+            return;
+        }
+    }
+    let resumed = v
+        .get("resumeToken")
+        .and_then(Value::as_str)
+        .and_then(|t| room.take_resume(t));
+    let display = v
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let (node_id, role, display_name) = match resumed {
+        Some(r) => (r.node_id, r.role, display.or(r.display_name)),
+        None => {
+            if room.clients.len() >= sh.cfg.max_nodes {
+                let _ = tx.send(err("ROOM_FULL", "Room is full", id));
+                return;
+            }
+            (rand_hex(8), "node".to_string(), display)
+        }
+    };
+    if role == "host" {
+        room.host_gen += 1; // cancels the pending grace timer
+    }
+    let client = Client {
+        node_id: node_id.clone(),
+        role: role.clone(),
+        display_name,
+        resume_token: rand_hex(12),
+        conn_id,
+        tx: tx.clone(),
+    };
+    let presence = Room::presence_of(&client);
+    let resume_token = client.resume_token.clone();
+    room.clients.insert(node_id.clone(), client);
+    room.touch();
+    *me = Some(node_id.clone());
+    let _ = tx.send(text(&json!({
+        "v": PROTOCOL_VERSION, "type": "room.joined", "code": room.code, "nodeId": node_id,
+        "resumeToken": resume_token, "role": role, "nodes": room.presence(),
+        "throwAllowed": false, "serverTimeMs": sh.started.elapsed().as_secs_f64() * 1000.0, "id": id,
+    })));
+    room.broadcast(
+        &json!({"v": PROTOCOL_VERSION, "type": "presence.delta", "added": [presence]}),
+        Some(&node_id),
+    );
+}
+
+fn on_leave(sh: &Arc<Shared>, tx: &Tx, me: &mut Option<String>) {
+    let Some(node_id) = me.take() else { return };
+    let host_left = {
+        let mut guard = sh.room.lock().unwrap();
+        let Some(room) = guard.as_mut() else { return };
+        if room.host_id == node_id {
+            true
+        } else {
+            room.clients.remove(&node_id);
+            room.touch();
+            room.broadcast(
+                &json!({"v": PROTOCOL_VERSION, "type": "presence.delta", "removed": [node_id]}),
+                None,
+            );
+            false
+        }
+    };
+    if host_left {
+        // An explicit host leave ends the room; there is nothing to resume.
+        close_room(sh, "host_left");
+        sh.shutdown.send_replace(true);
+    } else {
+        let _ = tx.send(Message::Close(None));
+    }
+}
+
+fn on_in_room(sh: &Arc<Shared>, tx: &Tx, me: Option<&str>, kind: &str, v: &Value) {
+    let id = v.get("id");
+    let mut guard = sh.room.lock().unwrap();
+    let (Some(me), Some(room)) = (me, guard.as_mut()) else {
+        let _ = tx.send(err("FORBIDDEN", "Not in a room", id));
+        return;
+    };
+    let Some(role) = room.clients.get(me).map(|c| c.role.clone()) else {
+        let _ = tx.send(err("FORBIDDEN", "Unknown node", id));
+        return;
+    };
+    room.touch();
+    let is_host = role == "host";
+    let forbid = |what: &str| {
+        let _ = tx.send(err(
+            "FORBIDDEN",
+            &format!("Role {role} cannot send {what}"),
+            id,
+        ));
+    };
+    let mut out = v.clone();
+    out["v"] = json!(PROTOCOL_VERSION);
+    out["from"] = json!(me);
+
+    match kind {
+        "relay" => match v.get("to").and_then(Value::as_str) {
+            Some("*") => room.broadcast(&out, Some(me)),
+            Some(to) => room.send_to(to, &out),
+            None => {
+                let _ = tx.send(err("BAD_MESSAGE", "Missing to", id));
+            }
+        },
+        "rtc.offer" | "rtc.answer" | "rtc.ice" => {
+            if let Some(to) = v.get("to").and_then(Value::as_str) {
+                room.send_to(to, &out);
+            }
+        }
+        "transport.play" | "transport.pause" | "transport.seek" | "calib.prepare"
+        | "calib.start" | "calib.cancel" | "demo.play" => {
+            if role == "node" {
+                forbid(kind);
+            } else {
+                room.broadcast(&out, None);
+            }
+        }
+        "calib.ready" | "calib.report" => room.broadcast(&out, Some(me)),
+        "stream.start" | "stream.stop" | "stream.config" => {
+            if !is_host {
+                forbid(kind);
+                return;
+            }
+            if let Some(sid) = v.get("streamId").and_then(Value::as_str) {
+                match kind {
+                    "stream.start" => room.streams.insert(sid.to_owned()),
+                    "stream.stop" => room.streams.remove(sid),
+                    _ => false,
+                };
+            }
+            room.broadcast(&out, Some(me));
+        }
+        "stream.stats" => {
+            let host = room.host_id.clone();
+            room.send_to(&host, &out);
+        }
+        // Everything else (node.health, latency.*, layout.*, ...) is not served
+        // by the LAN relay yet. Ignored rather than errored: the web client
+        // turns any `error` frame into a visible failure.
+        _ => {}
+    }
+}
+
+fn on_disconnect(sh: &Arc<Shared>, conn_id: u64, me: Option<&str>) {
+    let Some(node_id) = me else { return };
+    let (host_gen, grace) = {
+        let mut guard = sh.room.lock().unwrap();
+        let Some(room) = guard.as_mut() else { return };
+        // A resumed or replaced connection owns this node now.
+        if room.clients.get(node_id).map(|c| c.conn_id) != Some(conn_id) {
+            return;
+        }
+        let Some(client) = room.clients.remove(node_id) else {
+            return;
+        };
+        room.park(&client, sh.cfg.resume_grace);
+        room.broadcast(
+            &json!({"v": PROTOCOL_VERSION, "type": "presence.delta", "removed": [node_id]}),
+            None,
+        );
+        if client.role != "host" {
+            return;
+        }
+        room.host_gen += 1;
+        (room.host_gen, sh.cfg.resume_grace)
+    };
+    let sh = sh.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(grace).await;
+        let gone = sh
+            .room
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|r| r.host_gen == host_gen && !r.clients.contains_key(&r.host_id));
+        if gone {
+            close_room(&sh, "host_left");
+            sh.shutdown.send_replace(true);
+        }
+    });
 }

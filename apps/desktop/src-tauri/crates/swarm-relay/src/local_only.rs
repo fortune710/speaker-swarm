@@ -1,20 +1,38 @@
 use std::net::IpAddr;
 
-pub fn is_private_addr(_ip: IpAddr) -> bool {
-    unimplemented!()
+/// Loopback, link-local and private (RFC 1918 / ULA) addresses.
+pub fn is_private_addr(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
 }
 
-/// Gate for every outbound connection in local-only mode.
+/// Gate for every outbound connection in local-only mode (DEF-224).
 pub struct NetworkGuard {
-    _private: (),
+    local_only: bool,
 }
 
 impl NetworkGuard {
     pub fn local_only() -> Self {
-        unimplemented!()
+        Self { local_only: true }
     }
-    /// Err when `ip` is not loopback / link-local / RFC1918.
-    pub fn check_dial(&self, _ip: IpAddr) -> Result<(), String> {
-        unimplemented!()
+
+    pub fn unrestricted() -> Self {
+        Self { local_only: false }
+    }
+
+    /// Err when `ip` is not loopback / link-local / private.
+    pub fn check_dial(&self, ip: IpAddr) -> Result<(), String> {
+        if !self.local_only || is_private_addr(ip) {
+            Ok(())
+        } else {
+            Err(format!(
+                "local-only mode blocks outbound connection to {ip}"
+            ))
+        }
     }
 }

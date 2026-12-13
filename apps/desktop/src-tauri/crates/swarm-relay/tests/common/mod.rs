@@ -19,12 +19,16 @@ pub fn fast_cfg() -> RelayConfig {
 
 pub async fn start_relay(cfg: RelayConfig) -> (RelayHandle, Arc<InMemoryDiscovery>) {
     let disc = Arc::new(InMemoryDiscovery::new(Duration::from_secs(10)));
-    let h = start(cfg, Arc::new(StaticAssets), disc.clone()).await.expect("start");
+    let h = start(cfg, Arc::new(StaticAssets), disc.clone())
+        .await
+        .expect("start");
     (h, disc)
 }
 
 pub async fn connect(h: &RelayHandle) -> Ws {
-    let (ws, _) = connect_async(format!("ws://{}/ws", h.addr())).await.expect("ws connect");
+    let (ws, _) = connect_async(format!("ws://{}/ws", h.addr()))
+        .await
+        .expect("ws connect");
     ws
 }
 
@@ -47,7 +51,9 @@ pub async fn recv_until(ws: &mut Ws, pred: impl Fn(&Value) -> bool) -> Value {
         }
         panic!("socket closed before expected message");
     };
-    tokio::time::timeout(Duration::from_secs(2), fut).await.expect("timed out")
+    tokio::time::timeout(Duration::from_secs(2), fut)
+        .await
+        .expect("timed out")
 }
 
 pub async fn recv_type(ws: &mut Ws, t: &str) -> Value {
@@ -64,7 +70,9 @@ pub async fn closed_within_2s(ws: &mut Ws) -> bool {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(2), fut).await.unwrap_or(false)
+    tokio::time::timeout(Duration::from_secs(2), fut)
+        .await
+        .unwrap_or(false)
 }
 
 pub struct Host {
@@ -93,7 +101,10 @@ pub async fn join(h: &RelayHandle, code: &str) -> Node {
     let mut ws = connect(h).await;
     send(&mut ws, json!({"type": "room.join", "code": code})).await;
     let joined = recv_type(&mut ws, "room.joined").await;
-    Node { ws, id: joined["nodeId"].as_str().unwrap().to_string() }
+    Node {
+        ws,
+        id: joined["nodeId"].as_str().unwrap().to_string(),
+    }
 }
 
 /// Port is free: nothing accepts connections there any more.
