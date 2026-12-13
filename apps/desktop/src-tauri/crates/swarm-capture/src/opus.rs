@@ -14,29 +14,53 @@ pub enum OpusError {
     Codec(String),
 }
 
-pub struct OpusFrameEncoder;
+pub struct OpusFrameEncoder {
+    enc: opus_pure::OpusEncoder,
+    buf: Vec<u8>,
+}
+
+fn codec<E: std::fmt::Display>(e: E) -> OpusError {
+    OpusError::Codec(e.to_string())
+}
 
 impl OpusFrameEncoder {
-    pub fn new(_bitrate_bps: i32) -> Result<Self, OpusError> {
-        todo!()
+    pub fn new(bitrate_bps: i32) -> Result<Self, OpusError> {
+        if !(6_000..=510_000).contains(&bitrate_bps) {
+            return Err(OpusError::Codec(format!("bitrate {bitrate_bps} out of range 6000..=510000")));
+        }
+        let mut enc = opus_pure::OpusEncoder::new(48_000, CHANNELS, opus_pure::Application::Audio).map_err(codec)?;
+        enc.bitrate_bps = bitrate_bps;
+        Ok(Self { enc, buf: vec![0u8; opus_pure::MAX_PACKET_BYTES] })
     }
-    pub fn encode(&mut self, _interleaved: &[f32]) -> Result<Vec<u8>, OpusError> {
-        todo!()
+
+    pub fn encode(&mut self, interleaved: &[f32]) -> Result<Vec<u8>, OpusError> {
+        if interleaved.len() != FRAME_VALUES {
+            return Err(OpusError::BadFrameSize(interleaved.len()));
+        }
+        let n = self.enc.encode(interleaved, FRAME_SAMPLES, &mut self.buf).map_err(codec)?;
+        Ok(self.buf[..n].to_vec())
     }
 }
 
-pub struct OpusFrameDecoder;
+pub struct OpusFrameDecoder {
+    dec: opus_pure::OpusDecoder,
+}
 
 impl OpusFrameDecoder {
     pub fn new() -> Result<Self, OpusError> {
-        todo!()
+        Ok(Self { dec: opus_pure::OpusDecoder::new(48_000, CHANNELS).map_err(codec)? })
     }
-    pub fn decode(&mut self, _packet: &[u8]) -> Result<Vec<f32>, OpusError> {
-        todo!()
+
+    pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<f32>, OpusError> {
+        let mut out = vec![0.0f32; FRAME_VALUES];
+        let n = self.dec.decode(packet, FRAME_SAMPLES, &mut out).map_err(codec)?;
+        out.truncate(n * CHANNELS);
+        Ok(out)
     }
+
     /// Packet loss concealment for one missing frame.
     pub fn conceal(&mut self) -> Result<Vec<f32>, OpusError> {
-        todo!()
+        self.decode(&[])
     }
 }
 
@@ -90,12 +114,14 @@ mod tests {
     #[test]
     fn packets_fit_the_wire_and_the_bitrate_budget() {
         let mut e = OpusFrameEncoder::new(128_000).unwrap();
-        for f in 0..20 {
-            let p = e.encode(&tone(f)).unwrap();
-            assert!(p.len() <= MAX_PACKET);
-            // 128 kbps = 320 bytes per 20 ms; allow VBR slack.
-            assert!(p.len() < 480, "{} bytes", p.len());
-        }
+        let sizes: Vec<usize> = (0..50).map(|f| e.encode(&tone(f)).unwrap().len()).collect();
+        assert!(sizes.iter().all(|&n| n <= MAX_PACKET), "{sizes:?}");
+        // 128 kbps = 320 bytes per 20 ms. The encoder may burst while it settles,
+        // but the steady state must honour the budget (±15%).
+        let steady = &sizes[10..];
+        let avg = steady.iter().sum::<usize>() as f32 / steady.len() as f32;
+        assert!((272.0..=368.0).contains(&avg), "steady avg {avg:.0} bytes, sizes {sizes:?}");
+        assert!(sizes.iter().all(|&n| n < 700), "{sizes:?}");
     }
 
     #[test]
