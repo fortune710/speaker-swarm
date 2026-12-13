@@ -5,10 +5,16 @@
  * cases to apps/desktop/src-tauri/crates/swarm-core/tests/fixtures/*.json.
  * `tests/parity.rs` replays the same inputs through Rust and compares.
  *
- * Usage: bun run scripts/gen-parity-fixtures.ts
- * CI regenerates and fails on `git diff`, so TS changes force Rust updates.
+ * Usage:
+ *   bun run scripts/gen-parity-fixtures.ts           write fixtures
+ *   bun run scripts/gen-parity-fixtures.ts --check   fail if committed fixtures drifted
+ *
+ * `--check` is what CI runs. It compares numbers with a relative tolerance
+ * (1e-9) because libm differs by a few ULPs across platforms (e.g. Linux x64
+ * vs macOS arm64), so a byte-exact diff would be flaky. TS changes that move
+ * results beyond that tolerance still fail, forcing a Rust update.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   ClockEstimator,
@@ -75,9 +81,54 @@ function clean(v: unknown): unknown {
   return v;
 }
 
+const CHECK = process.argv.includes("--check");
+const drift: string[] = [];
+
+const CHECK_TOL = 1e-9;
+
+/** Deep compare; numbers match within a relative tolerance. Records the first mismatch path. */
+function approxEqual(a: unknown, b: unknown, path: string): boolean {
+  if (typeof a === "number" && typeof b === "number") {
+    if (Math.abs(a - b) <= CHECK_TOL * Math.max(1, Math.abs(b))) return true;
+    drift.push(`${path}: generated ${a} vs committed ${b}`);
+    return false;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) {
+      drift.push(`${path}: length ${a.length} vs ${b.length}`);
+      return false;
+    }
+    return a.every((x, i) => approxEqual(x, b[i], `${path}[${i}]`));
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ka = Object.keys(a as object).sort();
+    const kb = Object.keys(b as object).sort();
+    if (ka.join() !== kb.join()) {
+      drift.push(`${path}: keys ${ka.join()} vs ${kb.join()}`);
+      return false;
+    }
+    return ka.every((k) => approxEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${path}.${k}`));
+  }
+  if (a === b) return true;
+  drift.push(`${path}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+  return false;
+}
+
 function write(name: string, cases: { name: string; input: unknown; expected: unknown }[]): void {
+  const cleaned = clean(cases);
+  const file = `${OUT}/${name}.json`;
+  if (CHECK) {
+    if (!existsSync(file)) {
+      drift.push(`${name}.json: missing (run without --check and commit)`);
+      return;
+    }
+    // Round-trip through JSON so -0, undefined etc. normalise like the written file.
+    const generated = JSON.parse(JSON.stringify(cleaned));
+    approxEqual(generated, JSON.parse(readFileSync(file, "utf8")), name);
+    return;
+  }
   mkdirSync(OUT, { recursive: true });
-  writeFileSync(`${OUT}/${name}.json`, JSON.stringify(clean(cases), null, 1) + "\n");
+  writeFileSync(file, JSON.stringify(cleaned, null, 1) + "\n");
 }
 
 // ---------------------------------------------------------------- clock
@@ -347,4 +398,14 @@ write("spatial", spatialCases());
 write("trajectory", trajectoryCases());
 write("slew", slewCases());
 write("surround", surroundCases());
-console.log(`parity fixtures written to ${OUT}`);
+if (CHECK) {
+  if (drift.length > 0) {
+    console.error(`Parity fixtures are out of date with the TS core (${drift.length} mismatches):`);
+    for (const d of drift.slice(0, 20)) console.error(`  ${d}`);
+    console.error("Run `bun run scripts/gen-parity-fixtures.ts`, update the Rust port, and commit.");
+    process.exit(1);
+  }
+  console.log("parity fixtures match the TS core");
+} else {
+  console.log(`parity fixtures written to ${OUT}`);
+}
