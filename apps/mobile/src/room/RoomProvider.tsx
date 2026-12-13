@@ -114,6 +114,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           clockRef.current?.start();
           clockRef.current?.burst();
           startPlayback();
+          keepAliveRef.current?.start();
           break;
         }
         case "presence.update":
@@ -133,6 +134,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
         case "room.closed":
           sessionRef.current = undefined;
           stopPlayback();
+          keepAliveRef.current?.stop();
           clockRef.current?.stop();
           dispatch({ type: "closed", reason: msg.reason });
           break;
