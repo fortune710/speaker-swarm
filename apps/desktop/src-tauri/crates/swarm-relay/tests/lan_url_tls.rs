@@ -5,7 +5,7 @@ use swarm_relay::{share_url, tls::generate_cert};
 #[test]
 fn share_url_is_https_on_a_private_lan_ip() {
     let ip: IpAddr = "192.168.1.20".parse().unwrap();
-    assert_eq!(share_url(ip, 8443, "ABCD"), "https://192.168.1.20:8443/join?code=ABCD");
+    assert_eq!(share_url(ip, 8443, "ABCD"), "https://192.168.1.20:8443/join?c=ABCD");
 }
 
 #[test]

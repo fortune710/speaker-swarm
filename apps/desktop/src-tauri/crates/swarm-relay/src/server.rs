@@ -85,7 +85,7 @@ pub async fn start(
     unimplemented!("DEF-223: start relay")
 }
 
-/// QR/share URL: `https://<lan-ip>:<port>/join?code=XXXX`.
+/// QR/share URL: `https://<lan-ip>:<port>/join?c=XXXX`.
 pub fn share_url(_lan_ip: IpAddr, _port: u16, _code: &str) -> String {
     unimplemented!()
 }
