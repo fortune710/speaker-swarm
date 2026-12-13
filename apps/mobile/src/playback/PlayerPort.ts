@@ -50,6 +50,11 @@ export class PlayerPort {
     return this.intended;
   }
 
+  /** The most recent (de-duplicated) status the backend reported. */
+  getStatus(): PlayerStatus | null {
+    return this.lastStatus;
+  }
+
   get isDisposed(): boolean {
     return this.disposed;
   }

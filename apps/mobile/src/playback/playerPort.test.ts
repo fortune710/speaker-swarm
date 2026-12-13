@@ -183,3 +183,14 @@ describe("PlayerPort errors", () => {
     expect(errors).toEqual(["decoder failed"]);
   });
 });
+
+describe("PlayerPort getStatus", () => {
+  test("is null until the backend reports, then the latest status", async () => {
+    const { backend, port } = setup();
+    expect(port.getStatus()).toBeNull();
+    await port.load("u");
+    expect(port.getStatus()?.isLoaded).toBe(true);
+    backend.emit({ isBuffering: true });
+    expect(port.getStatus()?.isBuffering).toBe(true);
+  });
+});
