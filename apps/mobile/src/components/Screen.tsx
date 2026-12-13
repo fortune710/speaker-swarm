@@ -11,7 +11,7 @@ export function Screen({ title, subtitle, children }: ScreenProps) {
   const insets = useSafeAreaInsets();
   return (
     <ScrollView
-      className="flex-1 bg-surface"
+      className="flex-1 bg-background"
       contentContainerStyle={{
         paddingTop: insets.top + 16,
         paddingHorizontal: 20,
@@ -26,8 +26,4 @@ export function Screen({ title, subtitle, children }: ScreenProps) {
       {children}
     </ScrollView>
   );
-}
-
-export function Body({ children }: PropsWithChildren) {
-  return <Text className="text-base text-ink">{children}</Text>;
 }

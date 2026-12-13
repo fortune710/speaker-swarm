@@ -1,0 +1,49 @@
+/* Matches the default beUI palette in ui-components/lib/themes.ts.
+   Native surface maps to card; muted maps to muted-foreground. */
+@layer theme {
+  :root {
+    @variant light {
+      --color-background: oklch(99% 0 0);
+      --color-surface: oklch(97% 0 0);
+      --color-foreground: oklch(15% 0 0);
+      --color-muted: oklch(50% 0 0);
+      --color-border: oklch(15% 0 0 / 0.06);
+      --color-border-strong: oklch(15% 0 0 / 0.16);
+      --color-primary: #0285f7;
+      --color-on-primary: #ffffff;
+      --color-destructive: #dc2626;
+      --color-success: #059669;
+      --color-warning: #d97706;
+    }
+  }
+
+  :root {
+    @variant dark {
+      /* Swarm Speaker palette (DESIGN.md), mapped onto the beUI token names. */
+      --color-background: #121212;
+      --color-surface: #1f1f1f;
+      --color-foreground: #ffffff;
+      --color-muted: #b3b3b3;
+      --color-border: rgb(255 255 255 / 0.08);
+      --color-border-strong: rgb(255 255 255 / 0.18);
+      --color-primary: #1ed760;
+      --color-on-primary: #000000;
+      --color-destructive: #f3727f;
+      --color-success: #1ed760;
+      --color-warning: #ffa42b;
+    }
+  }
+
+  /* Tailwind's default monospace stack isn't a font React Native can load. */
+  :root {
+    @variant ios {
+      --font-mono: Menlo;
+    }
+  }
+
+  :root {
+    @variant android {
+      --font-mono: monospace;
+    }
+  }
+}

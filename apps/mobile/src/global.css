@@ -1,17 +1,17 @@
 @import "tailwindcss";
 @import "uniwind";
+@import "./styles/theme.css";
 
-/* Tokens mirror apps/web/src/styles.css so web and mobile share one palette. */
+/* beUI tokens (background, surface, foreground, muted, primary, ...) live in styles/theme.css.
+   Extra tokens below mirror apps/web/src/styles.css. */
 @theme {
   --color-canvas: #000000;
-  --color-surface: #121212;
   --color-panel: #181818;
   --color-elevated: #1f1f1f;
   --color-hover: #282828;
   --color-card: #252525;
 
   --color-ink: #ffffff;
-  --color-muted: #b3b3b3;
   --color-faint: #6a6a6a;
 
   --color-accent: #1ed760;

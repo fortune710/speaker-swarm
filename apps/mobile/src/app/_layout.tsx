@@ -5,6 +5,7 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Uniwind } from "uniwind";
 
 import { configureAudioSession } from "@/audio/session";
 
@@ -21,6 +22,8 @@ const theme = {
   },
 };
 
+// Dark-only app: pin the Uniwind theme so beUI tokens ignore the system setting.
+Uniwind.setTheme("dark");
 void configureAudioSession();
 
 export default function RootLayout() {
