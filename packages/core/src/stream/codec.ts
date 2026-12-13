@@ -48,19 +48,44 @@ export class PcmDecoder implements FrameDecoder {
 }
 
 /** 16-bit PCM: half the bandwidth of f32, used when WebCodecs Opus is unavailable. */
-export function encodePcm16Payload(_samples: Float32Array): Uint8Array {
-  throw new Error("not implemented");
+export function encodePcm16Payload(samples: Float32Array): Uint8Array {
+  const out = new Uint8Array(samples.length * 2);
+  const v = new DataView(out.buffer);
+  for (let i = 0; i < samples.length; i++) {
+    const x = Number.isFinite(samples[i]!) ? samples[i]! : 0;
+    v.setInt16(i * 2, Math.max(-32768, Math.min(32767, Math.round(x * 32768))), true);
+  }
+  return out;
 }
 
 export class Pcm16Decoder implements FrameDecoder {
+  private last: Float32Array | null = null;
+  private gain = 1;
+
   constructor(readonly frameSamples: number) {}
-  decode(_payload: Uint8Array): Float32Array {
-    throw new Error("not implemented");
+
+  decode(payload: Uint8Array): Float32Array {
+    if (payload.length !== this.frameSamples * 2) {
+      throw new Error(`pcm16 payload is ${payload.length} bytes, expected ${this.frameSamples * 2}`);
+    }
+    const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+    const out = new Float32Array(this.frameSamples);
+    for (let i = 0; i < out.length; i++) out[i] = v.getInt16(i * 2, true) / 32768;
+    this.last = out;
+    this.gain = 1;
+    return out;
   }
+
   conceal(): Float32Array {
-    throw new Error("not implemented");
+    const out = new Float32Array(this.frameSamples);
+    if (!this.last) return out;
+    this.gain *= 0.5;
+    for (let i = 0; i < out.length; i++) out[i] = this.last[i]! * this.gain;
+    return out;
   }
+
   reset(): void {
-    throw new Error("not implemented");
+    this.last = null;
+    this.gain = 1;
   }
 }

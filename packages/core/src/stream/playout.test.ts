@@ -51,11 +51,11 @@ describe("LivePlayoutCore (128-sample render quanta)", () => {
 
   test("no clicks: sample-to-sample steps stay tone-sized through frame seams", () => {
     const { out } = run({ frames: 300, seconds: 5 });
-    let prev = 0;
+    let prev: number | null = null;
     let max = 0;
     for (const q of out.filter((x) => x.hostMs > T0 + 800 && x.hostMs < T0 + 5500)) {
       for (const v of q.l) {
-        max = Math.max(max, Math.abs(v - prev));
+        if (prev !== null) max = Math.max(max, Math.abs(v - prev));
         prev = v;
       }
     }
@@ -65,7 +65,7 @@ describe("LivePlayoutCore (128-sample render quanta)", () => {
   test("an outage mid-stream fades to silence and rejoins on the timeline", () => {
     const { out, buf } = run({
       frames: 400,
-      seconds: 9,
+      seconds: 8, // stop before the finite stream runs dry (end of stream is not an outage)
       net: { baseMs: 40, dropRanges: [[100, 160]] },
     });
     expect(buf.stats().rebuffers).toBe(1);
