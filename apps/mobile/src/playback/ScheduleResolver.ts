@@ -21,6 +21,8 @@ export type TransportMessage =
 export type SchedulePlan =
   | { kind: "idle" }
   | { kind: "wait-asset"; assetId: string }
+  /** The clock has too few samples to map host time: do not guess a position. */
+  | { kind: "wait-clock"; assetId: string }
   | { kind: "failed"; assetId: string }
   | { kind: "ended"; assetId: string; positionMs: number }
   | {
@@ -30,8 +32,6 @@ export type SchedulePlan =
       startAtLocalMs: number;
       delayMs: number;
       positionMs: number;
-      /** The clock had no usable estimate: started immediately, re-resolve once it syncs. */
-      lowConfidence: boolean;
     }
   | {
       /** Pause at `atLocalMs` and park at `positionMs`. */
@@ -48,7 +48,7 @@ export interface ResolveInput {
   outputLatencyMs?: number | null;
   /** Track duration, used to detect the end of the media. */
   durationMs?: number | null;
-  /** False while the clock has too few samples to schedule against. */
+  /** False while the clock has too few samples to map host time; playing then waits. */
   clockConfident?: boolean;
 }
 
@@ -149,8 +149,11 @@ export class ScheduleResolver {
     const durationMs = input.durationMs && input.durationMs > 0 ? input.durationMs : null;
     const anchorLocal = this.clock.hostToLocal(state.anchorHostMs);
 
+    const confident = input.clockConfident !== false;
+
     if (!state.playing) {
-      const atLocalMs = anchorLocal;
+      // A paused position does not depend on the clock, so park at once when it is untrusted.
+      const atLocalMs = confident ? anchorLocal : nowLocalMs;
       return this.capEnd(assetId, durationMs, state.positionMs, (positionMs) => ({
         kind: "hold",
         assetId,
@@ -160,8 +163,9 @@ export class ScheduleResolver {
       }));
     }
 
-    const confident = input.clockConfident !== false;
-    const scheduledAhead = confident && anchorLocal - latency > nowLocalMs;
+    if (!confident) return { kind: "wait-clock", assetId };
+
+    const scheduledAhead = anchorLocal - latency > nowLocalMs;
     if (scheduledAhead) {
       const startAtLocalMs = anchorLocal - latency;
       return this.capEnd(assetId, durationMs, state.positionMs, (positionMs) => ({
@@ -170,11 +174,10 @@ export class ScheduleResolver {
         startAtLocalMs,
         delayMs: startAtLocalMs - nowLocalMs,
         positionMs,
-        lowConfidence: false,
       }));
     }
 
-    // Late (or no trustworthy clock): start now where the timeline will be when the sound is heard.
+    // Late: start now where the timeline will be when the sound is heard.
     const position = this.transport.positionAt(this.clock.localToHost(nowLocalMs + latency));
     return this.capEnd(assetId, durationMs, position, (positionMs) => ({
       kind: "start",
@@ -182,7 +185,6 @@ export class ScheduleResolver {
       startAtLocalMs: nowLocalMs,
       delayMs: 0,
       positionMs,
-      lowConfidence: !confident,
     }));
   }
 

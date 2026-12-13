@@ -48,6 +48,10 @@ export class SignalingClient {
   }
 
   /** Point at a different server (cloud vs. LAN relay). Drops the current socket. */
+  getUrl(): string | undefined {
+    return this.url;
+  }
+
   setUrl(url: string): void {
     if (url === this.url) return;
     this.close();

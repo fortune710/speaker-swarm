@@ -150,19 +150,22 @@ describe("PlaybackSession: scheduled start", () => {
     expect(b.callsOf("play")).toHaveLength(1);
   });
 
-  test("with an untrusted clock it starts at once; resync re-aligns when the clock is good", async () => {
+  test("with an untrusted clock it waits; once the clock is good, resync starts it", async () => {
     let confident = false;
     const t = setup({ confident: () => confident });
     await t.load();
     await t.play(400, 2000);
     const b = t.backends[0]!;
-    expect(b.callsOf("play")).toHaveLength(1);
-    const seeks = b.callsOf("seekToMs").length;
+    t.timers.advance(1000);
+    expect(b.callsOf("play")).toHaveLength(0);
+    expect(last(t)?.status).toBe("loading");
     confident = true;
     t.session.resync();
-    t.timers.advance(400); // now scheduled against the trusted clock
     await flush();
-    expect(b.callsOf("seekToMs").length).toBeGreaterThan(seeks);
+    t.timers.advance(400);
+    await flush();
+    expect(b.callsOf("play")).toHaveLength(1);
+    expect(last(t)?.status).toBe("playing");
   });
 
   test("a late joiner snapshot starts at the live position", async () => {

@@ -147,6 +147,14 @@ describe("SignalingClient", () => {
     expect(client.connected).toBe(true);
   });
 
+  test("getUrl() reports the configured URL and follows setUrl()", () => {
+    const client = new SignalingClient({ url: "ws://old/ws" });
+    expect(client.getUrl()).toBe("ws://old/ws");
+    client.setUrl("ws://new/ws");
+    expect(client.getUrl()).toBe("ws://new/ws");
+    expect(new SignalingClient({}).getUrl()).toBeUndefined();
+  });
+
   test("setUrl() with the same URL keeps the connection", async () => {
     const client = new SignalingClient({ url: "ws://x/ws" });
     const p = client.connect();

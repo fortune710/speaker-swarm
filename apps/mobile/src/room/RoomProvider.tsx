@@ -14,12 +14,19 @@ import {
 } from "react";
 import { AppState } from "react-native";
 
+import { configureAudioSession } from "@/audio/session";
 import { defaultSignalingUrl } from "@/config/server";
-import { type JoinTarget, signalingUrlForOrigin } from "@/lib/joinLink";
+import {
+  type JoinTarget,
+  originForSignalingUrl,
+  signalingUrlForOrigin,
+} from "@/lib/joinLink";
+import { createPlayerPort } from "@/playback/createPlayerPort";
 import { SignalingClient } from "@/signaling/SignalingClient";
 
 import { nowMs } from "./clock";
 import { describeJoinError } from "./errors";
+import { createRoomPlayback, type RoomPlayback } from "./roomPlayback";
 import {
   computeNodeHealth,
   initialRoomState,
@@ -38,61 +45,103 @@ const RoomContext = createContext<RoomApi | null>(null);
 
 export function useRoomContext(): RoomApi {
   const ctx = useContext(RoomContext);
-  if (!ctx) throw new Error("useRoomContext must be used inside <RoomProvider>");
+  if (!ctx)
+    throw new Error("useRoomContext must be used inside <RoomProvider>");
   return ctx;
 }
 
 /**
- * Owns the signaling connection for this device and joins rooms as a speaker node.
- * Audio playback of room assets arrives with P3-03 / P3-05; this shell covers
- * connection, presence, clock sync and node health.
+ * Owns the signaling connection for this device and joins rooms as a speaker node:
+ * connection, presence, clock sync, node health and synchronized playback of the
+ * room's audio (see `roomPlayback`).
  */
 export function RoomProvider({ children }: PropsWithChildren) {
   const clientRef = useRef(new SignalingClient({ url: defaultSignalingUrl() }));
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
+  const playbackRef = useRef<RoomPlayback | null>(null);
   const [state, dispatch] = useReducer(roomReducer, initialRoomState);
 
-  const handleMessage = useCallback((msg: ServerMessage) => {
-    switch (msg.type) {
-      case "room.joined": {
-        const session: RoomSession = {
-          code: msg.code,
-          nodeId: msg.nodeId,
-          role: msg.role,
-          resumeToken: msg.resumeToken,
-          joinToken: sessionRef.current?.joinToken,
-        };
-        sessionRef.current = session;
-        dispatch({ type: "joined", session, nodes: msg.nodes, throwAllowed: msg.throwAllowed });
-        clockRef.current?.start();
-        clockRef.current?.burst();
-        break;
-      }
-      case "presence.update":
-        dispatch({ type: "presence", nodes: msg.nodes });
-        break;
-      case "presence.delta":
-        dispatch({
-          type: "presenceDelta",
-          added: msg.added,
-          updated: msg.updated,
-          removed: msg.removed,
-        });
-        break;
-      case "room.permissions":
-        dispatch({ type: "permissions", throwAllowed: msg.throwAllowed });
-        break;
-      case "room.closed":
-        sessionRef.current = undefined;
-        clockRef.current?.stop();
-        dispatch({ type: "closed", reason: msg.reason });
-        break;
-      case "error":
-        dispatch({ type: "failed", error: describeJoinError(msg.code, msg.message) });
-        break;
-    }
+  const stopPlayback = useCallback(() => {
+    playbackRef.current?.dispose();
+    playbackRef.current = null;
   }, []);
+
+  const startPlayback = useCallback(() => {
+    if (playbackRef.current) return; // resumed after a reconnect: keep the running session
+    const client = clientRef.current;
+    const clock = clockRef.current;
+    if (!clock) return;
+    void configureAudioSession();
+    playbackRef.current = createRoomPlayback({
+      clock,
+      origin: () => originForSignalingUrl(client.getUrl()),
+      send: (m) => {
+        try {
+          client.send(m);
+        } catch {
+          // not connected; the host re-sends asset state when we rejoin
+        }
+      },
+      onChange: (playback) => dispatch({ type: "playback", playback }),
+      createPlayer: () => createPlayerPort().port,
+    });
+  }, []);
+
+  const handleMessage = useCallback(
+    (msg: ServerMessage) => {
+      playbackRef.current?.handleMessage(msg);
+      switch (msg.type) {
+        case "room.joined": {
+          const session: RoomSession = {
+            code: msg.code,
+            nodeId: msg.nodeId,
+            role: msg.role,
+            resumeToken: msg.resumeToken,
+            joinToken: sessionRef.current?.joinToken,
+          };
+          sessionRef.current = session;
+          dispatch({
+            type: "joined",
+            session,
+            nodes: msg.nodes,
+            throwAllowed: msg.throwAllowed,
+          });
+          clockRef.current?.start();
+          clockRef.current?.burst();
+          startPlayback();
+          break;
+        }
+        case "presence.update":
+          dispatch({ type: "presence", nodes: msg.nodes });
+          break;
+        case "presence.delta":
+          dispatch({
+            type: "presenceDelta",
+            added: msg.added,
+            updated: msg.updated,
+            removed: msg.removed,
+          });
+          break;
+        case "room.permissions":
+          dispatch({ type: "permissions", throwAllowed: msg.throwAllowed });
+          break;
+        case "room.closed":
+          sessionRef.current = undefined;
+          stopPlayback();
+          clockRef.current?.stop();
+          dispatch({ type: "closed", reason: msg.reason });
+          break;
+        case "error":
+          dispatch({
+            type: "failed",
+            error: describeJoinError(msg.code, msg.message),
+          });
+          break;
+      }
+    },
+    [startPlayback, stopPlayback],
+  );
 
   useEffect(() => {
     const client = clientRef.current;
@@ -109,7 +158,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
         },
         onPong: (handler) => {
           offPong.current = client.onMessage((m) => {
-            if (m.type === "clock.pong") handler({ t0: m.t0, t1: m.t1, t2: m.t2 });
+            if (m.type === "clock.pong")
+              handler({ t0: m.t0, t1: m.t1, t2: m.t2 });
           });
         },
         offPong: () => offPong.current?.(),
@@ -117,7 +167,9 @@ export function RoomProvider({ children }: PropsWithChildren) {
       clock: { now: nowMs },
     });
 
-    const unsubMessage = client.onMessage((m) => handleMessage(m as ServerMessage));
+    const unsubMessage = client.onMessage((m) =>
+      handleMessage(m as ServerMessage),
+    );
 
     let seenDisconnect = false;
     const unsubConnection = client.onConnection((connected) => {
@@ -145,11 +197,16 @@ export function RoomProvider({ children }: PropsWithChildren) {
 
     // Refresh the clock readout while joined.
     const clockTimer = setInterval(() => {
+      playbackRef.current?.notifyClock();
       const q = clockRef.current?.quality();
       if (!q || q.samples === 0) return;
       dispatch({
         type: "clock",
-        clock: { offsetMs: q.offsetMs, medianRttMs: q.medianRttMs, samples: q.samples },
+        clock: {
+          offsetMs: q.offsetMs,
+          medianRttMs: q.medianRttMs,
+          samples: q.samples,
+        },
       });
     }, 1000);
 
@@ -157,10 +214,11 @@ export function RoomProvider({ children }: PropsWithChildren) {
       clearInterval(clockTimer);
       unsubMessage();
       unsubConnection();
+      stopPlayback();
       clockRef.current?.stop();
       client.close();
     };
-  }, [handleMessage]);
+  }, [handleMessage, stopPlayback]);
 
   // Node health (DEF-206): degraded while backgrounded, low_battery near empty.
   useEffect(() => {
@@ -230,9 +288,10 @@ export function RoomProvider({ children }: PropsWithChildren) {
       // already disconnected
     }
     sessionRef.current = undefined;
+    stopPlayback();
     clockRef.current?.stop();
     dispatch({ type: "left" });
-  }, []);
+  }, [stopPlayback]);
 
   const api = useMemo(() => ({ state, join, leave }), [state, join, leave]);
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;

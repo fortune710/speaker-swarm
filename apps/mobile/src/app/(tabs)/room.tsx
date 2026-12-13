@@ -2,6 +2,7 @@ import { Text, View } from "react-native";
 
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { describePlayback } from "@/room/playbackLabel";
 import { useRoomContext } from "@/room/RoomProvider";
 
 export default function RoomScreen() {
@@ -37,6 +38,13 @@ export default function RoomScreen() {
               ? ` · clock offset ${clock.offsetMs.toFixed(1)} ms · round trip ${clock.medianRttMs.toFixed(0)} ms`
               : " · syncing clock…"}
           </CardDescription>
+        </CardHeader>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Audio</CardTitle>
+          <CardDescription>{describePlayback(state.playback)}</CardDescription>
         </CardHeader>
       </Card>
 

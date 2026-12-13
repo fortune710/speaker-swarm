@@ -148,3 +148,35 @@ describe("computeNodeHealth", () => {
     expect(computeNodeHealth({ visible: true }).batteryLevel).toBeUndefined();
   });
 });
+
+describe("roomReducer playback", () => {
+  test("starts with idle playback", () => {
+    expect(initialRoomState.playback).toEqual({ status: "idle", assetId: null, skewMs: null });
+  });
+
+  test("playback updates are stored while joined", () => {
+    const s = roomReducer(joined(), {
+      type: "playback",
+      playback: { status: "playing", assetId: "a1", skewMs: 2.5 },
+    });
+    expect(s.playback.status).toBe("playing");
+    expect(s.playback.skewMs).toBe(2.5);
+  });
+
+  test("playback updates are ignored when not in a room", () => {
+    const s = roomReducer(initialRoomState, {
+      type: "playback",
+      playback: { status: "playing", assetId: "a1", skewMs: null },
+    });
+    expect(s.playback.status).toBe("idle");
+  });
+
+  test("leaving or a closed room resets playback", () => {
+    const playing = roomReducer(joined(), {
+      type: "playback",
+      playback: { status: "playing", assetId: "a1", skewMs: 1 },
+    });
+    expect(roomReducer(playing, { type: "left" }).playback.status).toBe("idle");
+    expect(roomReducer(playing, { type: "closed", reason: "idle" }).playback.status).toBe("idle");
+  });
+});

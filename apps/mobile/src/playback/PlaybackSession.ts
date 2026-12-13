@@ -159,6 +159,7 @@ export class PlaybackSession {
         this.setState({ status: "idle", assetId: null, skewMs: null });
         return;
       case "wait-asset":
+      case "wait-clock":
         this.stopPlayback();
         this.setState({ status: "loading", assetId: plan.assetId, skewMs: null });
         return;

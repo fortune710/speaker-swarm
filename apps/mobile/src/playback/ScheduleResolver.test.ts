@@ -60,7 +60,6 @@ describe("ScheduleResolver: scheduled play", () => {
       startAtLocalMs: 10_400,
       delayMs: 400,
       positionMs: 2000,
-      lowConfidence: false,
     });
   });
 
@@ -277,14 +276,39 @@ describe("ScheduleResolver: edge cases", () => {
     });
   });
 
-  test("without a confident clock, start immediately and flag low confidence", () => {
+  test("without a confident clock, playing waits for the clock instead of guessing", () => {
     const { resolver } = setup();
     resolver.markAssetReady("a1");
     resolver.apply(play(15_400, 2000), NOW);
-    expect(resolver.resolve({ nowLocalMs: NOW, clockConfident: false })).toMatchObject({
+    expect(resolver.resolve({ nowLocalMs: NOW, clockConfident: false })).toEqual({
+      kind: "wait-clock",
+      assetId: "a1",
+    });
+    expect(resolver.resolve({ nowLocalMs: NOW, clockConfident: true })).toMatchObject({
       kind: "start",
+    });
+  });
+
+  test("a snapshot that arrives before the clock syncs does not resolve to a bogus position", () => {
+    // Unsynced clock: host time maps to nonsense, so the "elapsed" time is enormous.
+    const { resolver, clock } = setup(0);
+    clock.offset = 1.7e12;
+    resolver.markAssetReady("a1");
+    resolver.apply(state(true, "a1", 1000, -1921), NOW);
+    expect(resolver.resolve({ nowLocalMs: NOW, durationMs: 60_000, clockConfident: false })).toEqual({
+      kind: "wait-clock",
+      assetId: "a1",
+    });
+  });
+
+  test("a hold does not depend on the clock: it parks at once", () => {
+    const { resolver } = setup();
+    resolver.markAssetReady("a1");
+    resolver.apply(state(false, "a1", 5000, 99_999_999), NOW);
+    expect(resolver.resolve({ nowLocalMs: NOW, clockConfident: false })).toMatchObject({
+      kind: "hold",
       delayMs: 0,
-      lowConfidence: true,
+      positionMs: 5000,
     });
   });
 
