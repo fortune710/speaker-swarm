@@ -40,3 +40,12 @@ pub enum CaptureError {
     #[error("backend error: {0}")]
     Backend(String),
 }
+
+/// Monotonic milliseconds since the first call. Capture backends stamp buffers
+/// with this; the shell maps it to the room clock at start.
+pub fn now_ms() -> f64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+}

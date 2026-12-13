@@ -26,18 +26,27 @@ fn codec<E: std::fmt::Display>(e: E) -> OpusError {
 impl OpusFrameEncoder {
     pub fn new(bitrate_bps: i32) -> Result<Self, OpusError> {
         if !(6_000..=510_000).contains(&bitrate_bps) {
-            return Err(OpusError::Codec(format!("bitrate {bitrate_bps} out of range 6000..=510000")));
+            return Err(OpusError::Codec(format!(
+                "bitrate {bitrate_bps} out of range 6000..=510000"
+            )));
         }
-        let mut enc = opus_pure::OpusEncoder::new(48_000, CHANNELS, opus_pure::Application::Audio).map_err(codec)?;
+        let mut enc = opus_pure::OpusEncoder::new(48_000, CHANNELS, opus_pure::Application::Audio)
+            .map_err(codec)?;
         enc.bitrate_bps = bitrate_bps;
-        Ok(Self { enc, buf: vec![0u8; opus_pure::MAX_PACKET_BYTES] })
+        Ok(Self {
+            enc,
+            buf: vec![0u8; opus_pure::MAX_PACKET_BYTES],
+        })
     }
 
     pub fn encode(&mut self, interleaved: &[f32]) -> Result<Vec<u8>, OpusError> {
         if interleaved.len() != FRAME_VALUES {
             return Err(OpusError::BadFrameSize(interleaved.len()));
         }
-        let n = self.enc.encode(interleaved, FRAME_SAMPLES, &mut self.buf).map_err(codec)?;
+        let n = self
+            .enc
+            .encode(interleaved, FRAME_SAMPLES, &mut self.buf)
+            .map_err(codec)?;
         Ok(self.buf[..n].to_vec())
     }
 }
@@ -48,12 +57,17 @@ pub struct OpusFrameDecoder {
 
 impl OpusFrameDecoder {
     pub fn new() -> Result<Self, OpusError> {
-        Ok(Self { dec: opus_pure::OpusDecoder::new(48_000, CHANNELS).map_err(codec)? })
+        Ok(Self {
+            dec: opus_pure::OpusDecoder::new(48_000, CHANNELS).map_err(codec)?,
+        })
     }
 
     pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<f32>, OpusError> {
         let mut out = vec![0.0f32; FRAME_VALUES];
-        let n = self.dec.decode(packet, FRAME_SAMPLES, &mut out).map_err(codec)?;
+        let n = self
+            .dec
+            .decode(packet, FRAME_SAMPLES, &mut out)
+            .map_err(codec)?;
         out.truncate(n * CHANNELS);
         Ok(out)
     }
@@ -100,7 +114,8 @@ mod tests {
         for lag in 0..1200usize {
             let a = &sig[20_000..40_000];
             let b = &out[20_000 + lag * 2..40_000 + lag * 2];
-            let err: f32 = a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.len() as f32;
+            let err: f32 =
+                a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>() / a.len() as f32;
             if err < best {
                 best = err;
                 best_lag = lag;
@@ -108,7 +123,10 @@ mod tests {
         }
         let snr = 10.0 * (rms(&sig[20_000..40_000]).powi(2) / best.max(1e-12)).log10();
         assert!(snr > 20.0, "snr {snr:.1} dB at lag {best_lag}");
-        assert!(best_lag <= 480, "codec delay must be ≤10 ms, was {best_lag} samples");
+        assert!(
+            best_lag <= 480,
+            "codec delay must be ≤10 ms, was {best_lag} samples"
+        );
     }
 
     #[test]
@@ -120,7 +138,10 @@ mod tests {
         // but the steady state must honour the budget (±15%).
         let steady = &sizes[10..];
         let avg = steady.iter().sum::<usize>() as f32 / steady.len() as f32;
-        assert!((272.0..=368.0).contains(&avg), "steady avg {avg:.0} bytes, sizes {sizes:?}");
+        assert!(
+            (272.0..=368.0).contains(&avg),
+            "steady avg {avg:.0} bytes, sizes {sizes:?}"
+        );
         assert!(sizes.iter().all(|&n| n < 700), "{sizes:?}");
     }
 
@@ -167,12 +188,20 @@ mod tests {
         let c1 = d.conceal().unwrap();
         assert_eq!(c1.len(), FRAME_VALUES);
         assert!(c1.iter().all(|v| v.is_finite()));
-        assert!(rms(&c1) > 0.05, "first concealed frame should carry the tone, rms {}", rms(&c1));
+        assert!(
+            rms(&c1) > 0.05,
+            "first concealed frame should carry the tone, rms {}",
+            rms(&c1)
+        );
         let mut last = rms(&c1);
         for _ in 0..8 {
             last = rms(&d.conceal().unwrap());
         }
-        assert!(last < rms(&c1), "long loss must fade out ({last} vs {})", rms(&c1));
+        assert!(
+            last < rms(&c1),
+            "long loss must fade out ({last} vs {})",
+            rms(&c1)
+        );
         // And real audio resumes cleanly afterwards.
         let after = d.decode(&e.encode(&tone(11)).unwrap()).unwrap();
         assert!(after.iter().all(|v| v.is_finite() && v.abs() <= 1.5));
@@ -182,7 +211,14 @@ mod tests {
     fn opus_packets_travel_in_the_wire_format() {
         let mut e = OpusFrameEncoder::new(128_000).unwrap();
         let payload = e.encode(&tone(0)).unwrap();
-        let bytes = encode_wire(&WirePacket { seq: 7, capture_host_ms: 1.5, sample_index: 0.0, silence: false, payload: payload.clone() }).unwrap();
+        let bytes = encode_wire(&WirePacket {
+            seq: 7,
+            capture_host_ms: 1.5,
+            sample_index: 0.0,
+            silence: false,
+            payload: payload.clone(),
+        })
+        .unwrap();
         let back = decode_wire(&bytes).unwrap();
         assert_eq!(back.payload, payload);
         let mut d = OpusFrameDecoder::new().unwrap();
