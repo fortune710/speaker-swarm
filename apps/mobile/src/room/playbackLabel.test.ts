@@ -43,6 +43,12 @@ describe("describePlayback", () => {
     );
   });
 
+  test("interrupted explains why", () => {
+    expect(describePlayback({ status: "interrupted", assetId: "a", skewMs: null })).toBe(
+      "Paused by the system (a call or another app) · will resume",
+    );
+  });
+
   test("error shows the reason", () => {
     expect(
       describePlayback({ status: "error", assetId: "a", skewMs: null, error: "404 Not Found" }),

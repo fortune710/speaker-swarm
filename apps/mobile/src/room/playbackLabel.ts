@@ -21,6 +21,8 @@ export function describePlayback(state: PlaybackState): string {
       return Math.abs(state.skewMs) > CATCHING_UP_MS
         ? `Playing · catching up (${signed(state.skewMs)})`
         : `Playing · in sync (${signed(state.skewMs)})`;
+    case "interrupted":
+      return "Paused by the system (a call or another app) · will resume";
     case "error":
       return state.error ? `Audio problem: ${state.error}` : "Audio problem";
   }

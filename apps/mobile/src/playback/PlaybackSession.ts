@@ -1,10 +1,11 @@
 import { AssetStore } from "./AssetStore";
 import { DriftLoop, type DriftSample } from "./DriftLoop";
 import type { Timers } from "./timers";
+import { InterruptionDetector } from "./InterruptionDetector";
 import type { PlayerPort } from "./PlayerPort";
 import type { ScheduleResolver, SchedulePlan, TransportMessage } from "./ScheduleResolver";
 
-export type PlaybackStatus = "idle" | "loading" | "ready" | "playing" | "error";
+export type PlaybackStatus = "idle" | "loading" | "ready" | "playing" | "interrupted" | "error";
 
 export interface PlaybackState {
   status: PlaybackStatus;
@@ -54,7 +55,12 @@ const PRESEEK_TOLERANCE_MS = 5;
  */
 export class PlaybackSession {
   private state: PlaybackState = { status: "idle", assetId: null, skewMs: null };
-  private active: { player: PlayerPort; assetId: string; offError: () => void } | null = null;
+  private active: {
+    player: PlayerPort;
+    assetId: string;
+    offError: () => void;
+    detector: InterruptionDetector;
+  } | null = null;
   private drift: DriftLoop | null = null;
   private cancelPending: (() => void) | null = null;
   private gen = 0;
@@ -89,8 +95,7 @@ export class PlaybackSession {
     this.cancelPendingTimer();
     this.drift?.stop();
     this.drift = null;
-    this.active?.offError();
-    this.active = null;
+    this.releaseActive(false);
     this.opts.assets.disposeAll();
     this.state = { status: "idle", assetId: null, skewMs: null };
     this.opts.onChange?.(this.state);
@@ -300,10 +305,7 @@ export class PlaybackSession {
   private activate(player: PlayerPort, assetId: string): void {
     if (this.active?.player === player) return;
     this.drift?.stop();
-    if (this.active) {
-      this.active.offError();
-      this.active.player.pause();
-    }
+    this.releaseActive(true);
     this.preSeek = null;
     this.opts.assets.setActive(assetId);
     this.active = {
@@ -312,6 +314,14 @@ export class PlaybackSession {
       offError: player.onError((e) =>
         this.setState({ status: "error", error: e.message, skewMs: null }),
       ),
+      detector: new InterruptionDetector({
+        player,
+        timers: this.opts.timers,
+        onInterrupted: () => this.setState({ status: "interrupted", skewMs: null }),
+        // The OS restarts audio where it paused, so re-align with the timeline either way.
+        onResumed: () => this.reconcile(),
+        onReset: () => this.reconcile(),
+      }),
     };
   }
 
@@ -321,10 +331,17 @@ export class PlaybackSession {
     this.preSeek = null;
     this.active?.player.pause();
     if (deactivate && this.active) {
-      this.active.offError();
-      this.active = null;
+      this.releaseActive(false);
       this.opts.assets.setActive(null);
     }
+  }
+
+  private releaseActive(pause: boolean): void {
+    if (!this.active) return;
+    this.active.offError();
+    this.active.detector.dispose();
+    if (pause) this.active.player.pause();
+    this.active = null;
   }
 
   private cancelPendingTimer(): void {

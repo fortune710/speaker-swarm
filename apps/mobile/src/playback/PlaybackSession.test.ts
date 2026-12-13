@@ -325,3 +325,69 @@ describe("PlaybackSession: skew readout", () => {
     expect(last(t)?.skewMs).toBeCloseTo(6, 0);
   });
 });
+
+describe("PlaybackSession: interruptions", () => {
+  test("a system pause shows interrupted; the OS resume re-seeks to the live position", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    const b = t.backends[0]!;
+    b.emit({ playing: false }); // phone call
+    expect(last(t)?.status).toBe("interrupted");
+
+    t.timers.advance(3000);
+    b.playing = true;
+    b.emit({ playing: true }); // OS resumes from where it paused
+    const seeksBefore = b.callsOf("seekToMs").length;
+    t.timers.advance(100);
+    await flush();
+    const seeks = b.callsOf("seekToMs");
+    expect(seeks.length).toBeGreaterThan(seeksBefore);
+    expect(Number(seeks.at(-1)?.args[0])).toBeGreaterThanOrEqual(3000);
+    expect(last(t)?.status).toBe("playing");
+  });
+
+  test("if the host paused during the interruption, resuming does not restart playback", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    const b = t.backends[0]!;
+    b.emit({ playing: false });
+    t.session.handleMessage({
+      type: "transport.pause",
+      hostTimeMs: t.hostIn(0),
+      positionMs: 1000,
+    });
+    await flush();
+    const plays = b.callsOf("play").length;
+    b.emit({ playing: true }); // late OS resume
+    t.timers.advance(500);
+    await flush();
+    expect(b.callsOf("play")).toHaveLength(plays);
+    expect(last(t)?.status).toBe("ready");
+  });
+
+  test("an audio service reset resyncs to the timeline", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    const b = t.backends[0]!;
+    const seeks = b.callsOf("seekToMs").length;
+    b.emit({ mediaServicesDidReset: true });
+    expect(b.callsOf("seekToMs").length).toBeGreaterThan(seeks); // immediately, not via the drift loop
+  });
+
+  test("leaving during an interruption: a later resume does nothing", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    const b = t.backends[0]!;
+    b.emit({ playing: false });
+    t.session.dispose();
+    const plays = b.callsOf("play").length;
+    b.emit({ playing: true });
+    t.timers.advance(1000);
+    await flush();
+    expect(b.callsOf("play")).toHaveLength(plays);
+  });
+});
