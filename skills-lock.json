@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "tauri-v2": {
+      "commit": "35e7f7deae689e12b94f9c242b8f59efe0f66476",
+      "computedHash": "785f2858f21d8d6757c136dded755da9ebb16d292391defcb7171e445c03e77d",
+      "skillPath": ".claude/skills/tauri-v2/SKILL.md",
+      "source": "nodnarbnitram/claude-code-extensions",
+      "sourceType": "github"
+    },
+    "vercel-react-best-practices": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    },
+    "vercel-react-native-skills": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "90da57bae48f3e5c53c0aa83348a246c535f1fe7a27e2df12082542edd4fe642",
+      "skillPath": "skills/react-native-skills/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
