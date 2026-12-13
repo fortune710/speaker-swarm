@@ -9,6 +9,9 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/*.worklet.js",
       "apps/web/public/worklets/**",
+      // Rust / Tauri build output (generated JS assets live here)
+      "**/target/**",
+      "**/gen/**",
     ],
   },
   js.configs.recommended,

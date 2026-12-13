@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Swarm Speaker",
+  "version": "0.1.0",
+  "identifier": "app.swarmspeaker.desktop",
+  "build": {
+    "frontendDist": "../../web/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "bun run --filter @swarm/web dev",
+    "beforeBuildCommand": "bun run --filter @swarm/core build && bun run --filter @swarm/web build"
+  },
+  "app": {
+    "windows": [
+      { "title": "Swarm Speaker", "width": 1200, "height": 800, "minWidth": 800, "minHeight": 600 }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis"],
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"]
+  }
+}

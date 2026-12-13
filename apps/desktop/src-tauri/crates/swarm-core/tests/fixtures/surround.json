@@ -1,0 +1,4468 @@
+[
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "noop",
+   "intensity": "subtle",
+   "speed": "medium",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4902371515147024,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5129491774113947,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.49333184512517525,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.500522863621992,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.453063228436069,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5622556606317053,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4679415631018041,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5025137674134235,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.5,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4391699440531454,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.58068333617869,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.45845226577993814,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5032578425677968,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0,
+     "floor": 0.3
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "noop",
+   "intensity": "balanced",
+   "speed": "slow",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4902371515147024,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5129491774113947,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.49333184512517525,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.500522863621992,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.453063228436069,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5622556606317053,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4679415631018041,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5025137674134235,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.5,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4391699440531454,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.58068333617869,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.45845226577993814,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5032578425677968,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0,
+     "floor": 0.25
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "noop",
+   "intensity": "dramatic",
+   "speed": "dynamic",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4902371515147024,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5129491774113947,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.49333184512517525,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.500522863621992,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.453063228436069,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5622556606317053,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4679415631018041,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5025137674134235,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.5,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.406126456872138,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6245113212634105,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.43588312620360825,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5050275348268469,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4391699440531454,
+       "pan": -0.5677417889698609,
+       "delayMs": 8.061435369634022,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.58068333617869,
+       "pan": 0.6050418134313232,
+       "delayMs": 6.266950172774336,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.45845226577993814,
+       "pan": 0.6344825835910114,
+       "delayMs": 7.738657788492648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5032578425677968,
+       "pan": -0.5547443635782879,
+       "delayMs": 7.102955725775665,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.675
+     },
+     "enableMix": 0,
+     "floor": 0.2
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "gentle_drift",
+   "intensity": "subtle",
+   "speed": "medium",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 1.8553809524265534
+     },
+     "enableMix": 0,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4870975247756265,
+       "pan": -0.5437280513465318,
+       "delayMs": 8.45153030149517,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5088093239097196,
+       "pan": 0.5661760652282171,
+       "delayMs": 6.535546704108271,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4969120526925815,
+       "pan": 0.667277015449826,
+       "delayMs": 7.4257755366552916,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5045439721231204,
+       "pan": -0.5896540855544794,
+       "delayMs": 6.821874769120814,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.220607282770659,
+      "y": 1.863432033470831
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.43396096810254914,
+       "pan": -0.5456094900142411,
+       "delayMs": 8.542006427071062,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5453119459560964,
+       "pan": 0.5598053183209775,
+       "delayMs": 6.485301673540229,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4897154945833442,
+       "pan": 0.6665265074082709,
+       "delayMs": 7.3304198007926695,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5173680954172715,
+       "pan": -0.5955899009764353,
+       "delayMs": 6.876756406353903,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2513946881866453,
+      "y": 1.8749890785590368
+     },
+     "enableMix": 0.5,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3550053403931248,
+       "pan": -0.5487684145225606,
+       "delayMs": 8.688525366027534,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5998847892893775,
+       "pan": 0.5493901022811384,
+       "delayMs": 6.40293628795244,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4943102699226388,
+       "pan": 0.6650161627485496,
+       "delayMs": 7.175537567079182,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5193908017289186,
+       "pan": -0.6049641634741274,
+       "delayMs": 6.970604958541475,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.301909999009118,
+      "y": 1.8927728386381792
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3314298219393506,
+       "pan": -0.5549461883598341,
+       "delayMs": 8.957605697311323,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6156622896590107,
+       "pan": 0.5298951838385908,
+       "delayMs": 6.248029263919689,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5217728941437924,
+       "pan": 0.6611751138780416,
+       "delayMs": 6.889792686874431,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.4887404885600186,
+       "pan": -0.6213626607396321,
+       "delayMs": 7.158942093242837,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.396875,
+      "y": 1.9222364658123354
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4204766475627241,
+       "pan": -0.559371655129944,
+       "delayMs": 7.936343510115641,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.602182711057855,
+       "pan": 0.6111488486763136,
+       "delayMs": 6.432845603555611,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.42557094844798593,
+       "pan": 0.6422382183955981,
+       "delayMs": 7.881310294482534,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5286442463457881,
+       "pan": -0.548132298385951,
+       "delayMs": 6.946232596126336,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.1384039293904094,
+      "y": 1.684462943479643
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3568031273556684,
+       "pan": -0.5950510598554669,
+       "delayMs": 8.452611770022923,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6940747514371579,
+       "pan": 0.5863091546779773,
+       "delayMs": 5.720148375314423,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.45803840894489867,
+       "pan": 0.6057411541041358,
+       "delayMs": 7.315933313930144,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.4256202340794995,
+       "pan": -0.572020139321464,
+       "delayMs": 7.635037761452448,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.396875000000003,
+      "y": 1.6311396808428893
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.356359929922613,
+       "pan": -0.6322791332034927,
+       "delayMs": 8.22826795671087,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.7553155058651615,
+       "pan": 0.6293612232905986,
+       "delayMs": 5.279203335858139,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.41151230036761716,
+       "pan": 0.5657955495717465,
+       "delayMs": 7.571636204173909,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.36491603635817066,
+       "pan": -0.5457274483084509,
+       "delayMs": 8.116644015197005,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.4396998126721647,
+      "y": 1.4188794955395438
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.34385285569443597,
+       "pan": -0.6375074242878357,
+       "delayMs": 8.312145466866742,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.7682145838526753,
+       "pan": 0.6259492067599369,
+       "delayMs": 5.167787241908402,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4108297908776426,
+       "pan": 0.5596332022179672,
+       "delayMs": 7.499711771095274,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.3504717530904236,
+       "pan": -0.5488358318751465,
+       "delayMs": 8.22152368162697,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.478423295092195,
+      "y": 1.409253245072706
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3930165112843112,
+       "pan": -0.6410363768169268,
+       "delayMs": 8.373630970114235,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6794681774100253,
+       "pan": 0.6232021537421177,
+       "delayMs": 5.0899254584279685,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.44180756711329405,
+       "pan": 0.5553222733929863,
+       "delayMs": 7.447539126898221,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.39662177007431837,
+       "pan": -0.5511271910848516,
+       "delayMs": 8.294751710408839,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.506001222323679,
+      "y": 1.4032942122519305
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.5508338188991626,
+      "y": 1.3961618757633478
+     },
+     "enableMix": 0,
+     "floor": 0.3
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "gentle_drift",
+   "intensity": "balanced",
+   "speed": "slow",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 2.035761904853107
+     },
+     "enableMix": 0,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4844646106224806,
+       "pan": -0.5207214432742066,
+       "delayMs": 8.798955008257247,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5039342292024614,
+       "pan": 0.5354326507541206,
+       "delayMs": 6.868213007182385,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4995282165182401,
+       "pan": 0.7044911768836336,
+       "delayMs": 7.206395433699572,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5088484763829528,
+       "pan": -0.6242378170593018,
+       "delayMs": 6.53566817156159,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.22061434679245,
+      "y": 2.043880336023319
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.42192339160157377,
+       "pan": -0.5227171292584688,
+       "delayMs": 8.888833100846945,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5214560380429845,
+       "pan": 0.5291573854190026,
+       "delayMs": 6.823504485258705,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5030791656245235,
+       "pan": 0.7042631633420037,
+       "delayMs": 7.1098990064614185,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5375846010429151,
+       "pan": -0.6303918485319828,
+       "delayMs": 6.595339215568792,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.251504964268738,
+      "y": 2.0558045068129025
+     },
+     "enableMix": 0.5,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.33264699979060275,
+       "pan": -0.5260189886139929,
+       "delayMs": 9.037135895611515,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5506839793604951,
+       "pan": 0.5186773192722358,
+       "delayMs": 6.750439166446947,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.524000440302801,
+       "pan": 0.7037304055560228,
+       "delayMs": 6.950403035695011,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.558136781594325,
+       "pan": -0.6403163732285014,
+       "delayMs": 6.697193077448152,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.302789376373291,
+      "y": 2.074978157118074
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.31071869932165086,
+       "pan": -0.5324822219633653,
+       "delayMs": 9.326144477183014,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5632826455730091,
+       "pan": 0.49775991583761714,
+       "delayMs": 6.610846141228066,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5592809775980038,
+       "pan": 0.7020884247437672,
+       "delayMs": 6.638721212824142,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5228492509176564,
+       "pan": -0.6588282520936733,
+       "delayMs": 6.907202899121075,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.403819998018235,
+      "y": 2.1105456772763582
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.25,
+       "pan": -0.5752368999838458,
+       "delayMs": 10.818345184417154,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5677459854066379,
+       "pan": 0.37325213506930655,
+       "delayMs": 5.782922115712467,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.7241978061640643,
+       "pan": 0.655611382978836,
+       "delayMs": 4.988979034926967,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.30365303694594975,
+       "pan": -0.7294698500760053,
+       "delayMs": 8.349191428568341,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.9850724003148383,
+      "y": 2.2042188728315244
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.7317856433008817,
+       "pan": -0.5525276572994737,
+       "delayMs": 5.399848340583257,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.40076433636217934,
+       "pan": 0.7936775525758688,
+       "delayMs": 7.713627514300677,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.6252633407013841,
+       "delayMs": 10.40308662470509,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.497631607188713,
+       "pan": -0.358995452069883,
+       "delayMs": 6.797822014355273,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.4393334117973597,
+      "y": 1.1656635331602287
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.31118208153771754,
+       "pan": -0.5495264357628614,
+       "delayMs": 9.247909112130113,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6022307721085288,
+       "pan": 0.5058723930939703,
+       "delayMs": 6.3042369146232815,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5534246007719816,
+       "pan": 0.6742172055861735,
+       "delayMs": 6.627687321811615,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.4839473323780091,
+       "pan": -0.6442297866797703,
+       "delayMs": 7.170956444479783,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.453133578926217,
+      "y": 2.0109519859371052
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.30313839483630134,
+       "pan": -0.5570298949091105,
+       "delayMs": 9.317423565869962,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6181227717466694,
+       "pan": 0.5015836463214475,
+       "delayMs": 6.159506802928829,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5602142672373066,
+       "pan": 0.664116917102401,
+       "delayMs": 6.529780003346262,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.46064229876125495,
+       "pan": -0.645146408013158,
+       "delayMs": 7.324751959076371,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.501363202987498,
+      "y": 1.9891725273537713
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3681870008996291,
+       "pan": -0.5629449619254666,
+       "delayMs": 9.371447759273563,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.584565272520726,
+       "pan": 0.49825066118370803,
+       "delayMs": 6.044878170480036,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5417542155569466,
+       "pan": 0.6558999899762019,
+       "delayMs": 6.456116778371555,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.46282124847645706,
+       "pan": -0.6456625782204329,
+       "delayMs": 7.44617997783857,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.5390274887365276,
+      "y": 1.9712303473176667
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.611467619713796,
+      "y": 1.9340748854821745
+     },
+     "enableMix": 0,
+     "floor": 0.25
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "gentle_drift",
+   "intensity": "dramatic",
+   "speed": "dynamic",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.2,
+      "y": 2.288295238250282
+     },
+     "enableMix": 0,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4786314745540689,
+       "pan": -0.49976822004028776,
+       "delayMs": 9.652203144328567,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.4986617965056195,
+       "pan": 0.47400963577793886,
+       "delayMs": 7.229594950476111,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5074227160368818,
+       "pan": 0.7665350474231014,
+       "delayMs": 6.583173939645964,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5094819970419532,
+       "pan": -0.7039530821029256,
+       "delayMs": 6.451866398604214,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.339937480199571,
+      "y": 2.3421068887735537
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.37851235082939316,
+       "pan": -0.5132071129035031,
+       "delayMs": 10.232747080701989,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.49849546079064105,
+       "pan": 0.43144381008532484,
+       "delayMs": 7.010157121094217,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5782537493604389,
+       "pan": 0.7696788525663175,
+       "delayMs": 5.944884895312432,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5029507020776265,
+       "pan": -0.7411560815839994,
+       "delayMs": 6.937482452425017,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.546493996631,
+      "y": 2.415427651369809
+     },
+     "enableMix": 0.5,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.2,
+       "pan": -0.532847848766832,
+       "delayMs": 11.12525758216164,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.4680042313190371,
+       "pan": 0.35935866285531815,
+       "delayMs": 6.737767848170492,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.7794276052573861,
+       "pan": 0.7709730619733001,
+       "delayMs": 4.959334835180163,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.3680915608130388,
+       "pan": -0.7896604270912179,
+       "delayMs": 7.752079573701605,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.869375,
+      "y": 2.51560398376194
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.2,
+       "pan": -0.5616765778542877,
+       "delayMs": 12.423511110702904,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.3342506234626426,
+       "pan": 0.23191765377366358,
+       "delayMs": 6.461280125646383,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.9004459117150202,
+       "pan": 0.7508967735066047,
+       "delayMs": 3.503596166523204,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2,
+       "pan": -0.8410055374159174,
+       "delayMs": 9.077504818324664,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.359391509316417,
+      "y": 2.62161442914261
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.2989095764762471,
+       "pan": -0.720499912298649,
+       "delayMs": 8.173379142458868,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.8697758551948744,
+       "pan": 0.7295480665064414,
+       "delayMs": 4.310482453064502,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.3112008557510911,
+       "pan": 0.4871165103124537,
+       "delayMs": 7.985711418866505,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.23936803084498146,
+       "pan": -0.5141799490558009,
+       "delayMs": 9.280184684469933,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.6136965012194597,
+      "y": 1.0139177928349774
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.7607562989823996,
+       "pan": -0.44136411255623903,
+       "delayMs": 4.893809187506184,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2737333000879233,
+       "pan": 0.7836348846714146,
+       "delayMs": 8.950793912382007,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.2,
+       "pan": 0.672733359057143,
+       "delayMs": 11.2157934603308,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5591690286567655,
+       "pan": -0.2822968923132503,
+       "delayMs": 5.898883759122669,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.040608490683572,
+      "y": 1.3171003028397439
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.2,
+       "pan": -0.5708277567885583,
+       "delayMs": 12.741339351122653,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2928049791867999,
+       "pan": 0.19249440546130905,
+       "delayMs": 6.372775988397228,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.9154275894639801,
+       "pan": 0.7293045735131504,
+       "delayMs": 3.1311534493698754,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2,
+       "pan": -0.8476929511203568,
+       "delayMs": 9.45849648647681,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.493133199944447,
+      "y": 2.6262830119945773
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.2,
+       "pan": -0.5762778133302763,
+       "delayMs": 12.805737949149039,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2871129514188735,
+       "pan": 0.17995074137621606,
+       "delayMs": 6.273946282820453,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.9173801490514193,
+       "pan": 0.7071651631345239,
+       "delayMs": 3.0332541589919106,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2,
+       "pan": -0.8441277965981127,
+       "delayMs": 9.602050812550988,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.5387500000000003,
+      "y": 2.601950443197626
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.30560000000000004,
+       "pan": -0.5783993514758479,
+       "delayMs": 12.661403218255918,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.37805609511390936,
+       "pan": 0.19245989221574927,
+       "delayMs": 6.168355585676267,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.765115760995386,
+       "pan": 0.6914985720965497,
+       "delayMs": 3.162120883542377,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.30560000000000004,
+       "pan": -0.833333447718434,
+       "delayMs": 9.542435362785287,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.5094951004823907,
+      "y": 2.5581025085539744
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.2830715012195264,
+      "y": 2.410113586972193
+     },
+     "enableMix": 0,
+     "floor": 0.2
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "room_orbit",
+   "intensity": "subtle",
+   "speed": "medium",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.0725000000000002,
+      "y": 0.8165625000000001
+     },
+     "enableMix": 0,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5361870111261875,
+       "pan": -0.5787010409876993,
+       "delayMs": 4.081605613157312,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.4792,
+       "pan": 0.8985075114216226,
+       "delayMs": 8.415195896130719,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4792,
+       "pan": 0.6075133454581403,
+       "delayMs": 11.690800551053648,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.4814625267495294,
+       "pan": -0.2593099763091374,
+       "delayMs": 7.339423876597154,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.1318275306687677,
+      "y": 0.823978441333596
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.6696438041237366,
+       "pan": -0.5938059516768334,
+       "delayMs": 4.312301801327477,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.4,
+       "pan": 0.8923979647764688,
+       "delayMs": 8.16125630286797,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4,
+       "pan": 0.6023389226008152,
+       "delayMs": 11.455838162293388,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.4213871181983305,
+       "pan": -0.28024893623506447,
+       "delayMs": 7.398959814423542,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.2208188266719184,
+      "y": 0.83510235333399
+     },
+     "enableMix": 0.5,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.8088719197992597,
+       "pan": -0.6159571003938549,
+       "delayMs": 4.703955762236539,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.3515886656229317,
+       "pan": 0.8815069362916439,
+       "delayMs": 7.7391380316265215,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.3,
+       "pan": 0.5932785956101079,
+       "delayMs": 11.066876751863978,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.3696546688475302,
+       "pan": -0.3130255498829109,
+       "delayMs": 7.517372839451682,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.3691376533438395,
+      "y": 0.85364220666798
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.7171806327254424,
+       "pan": -0.6515847707776911,
+       "delayMs": 5.507189774556074,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.49118778015989484,
+       "pan": 0.8566126877512505,
+       "delayMs": 6.899999779761194,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.3,
+       "pan": 0.5733230557630675,
+       "delayMs": 10.30020682058044,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.3960888911986811,
+       "pan": -0.37163403871202677,
+       "delayMs": 7.821950138953395,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.665775306687676,
+      "y": 0.8907219133359596
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3,
+       "pan": -0.5571348012371362,
+       "delayMs": 11.117303621700138,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.49315466266458374,
+       "pan": 0.35146563747847615,
+       "delayMs": 6.210348510766418,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.7597366230584973,
+       "pan": 0.7072127677237191,
+       "delayMs": 4.780305494840742,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.30721292231440683,
+       "pan": -0.7644835500683967,
+       "delayMs": 8.19119904612535,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.985051895239544,
+      "y": 2.372810028798117
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.3,
+       "pan": -0.6254474290385362,
+       "delayMs": 11.22652826365764,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6215849199664486,
+       "pan": 0.3202105515616025,
+       "delayMs": 4.764404325951632,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.6609712531115628,
+       "pan": 0.5393982846549129,
+       "delayMs": 4.586656804397967,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.3,
+       "pan": -0.7108761784008525,
+       "delayMs": 9.453458447826838,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.303614814999672,
+      "y": 1.9783865749983587
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.6600069820124099,
+       "pan": -0.6661242723419434,
+       "delayMs": 5.916065045748318,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5658639473468113,
+       "pan": 0.8422981992704279,
+       "delayMs": 6.4836396736227995,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.3,
+       "pan": 0.562299649738898,
+       "delayMs": 9.92336772533534,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.39442490117068657,
+       "pan": -0.39793966974088685,
+       "delayMs": 8.005537175814535,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.8140941333595788,
+      "y": 0.9092617666699475
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5973667270024796,
+       "pan": -0.6789849773100461,
+       "delayMs": 6.328532466521052,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6407281855377188,
+       "pan": 0.8264766714367072,
+       "delayMs": 6.070006673454339,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.3,
+       "pan": 0.5504782236718033,
+       "delayMs": 9.551544619560518,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.3827455091641179,
+       "pan": -0.4225099746471755,
+       "delayMs": 8.208176296362039,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.9624129600315152,
+      "y": 0.9278016200039394
+     },
+     "enableMix": 1,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5263699542591108,
+       "pan": -0.6882515739638297,
+       "delayMs": 6.660644506749333,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.6256206797291971,
+       "pan": 0.8125674182049316,
+       "delayMs": 5.741460016106718,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.3742860251541002,
+       "pan": 0.5403865383944759,
+       "delayMs": 9.258104056840468,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.41194234834151944,
+       "pan": -0.4410292087425312,
+       "delayMs": 8.383081071137171,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.0810680213690937,
+      "y": 0.9426335026711369
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.3
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.3183781440441518,
+      "y": 0.9722972680055191
+     },
+     "enableMix": 0,
+     "floor": 0.3
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "room_orbit",
+   "intensity": "balanced",
+   "speed": "slow",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.7149999999999999,
+      "y": 0.5443749999999998
+     },
+     "enableMix": 0,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.541979812907746,
+       "pan": -0.5785717489328767,
+       "delayMs": 2.7198301651965617,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.47400000000000003,
+       "pan": 0.9850510398759652,
+       "delayMs": 9.464444291098761,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.47400000000000003,
+       "pan": 0.6045067508815987,
+       "delayMs": 13.050719924497656,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.47400000000000003,
+       "pan": -0.14624698569495115,
+       "delayMs": 7.840673349312656,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.7540693494647983,
+      "y": 0.5492586686830998
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.7017533482956062,
+       "pan": -0.5935134576374305,
+       "delayMs": 2.871718566329474,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.375,
+       "pan": 0.9825565011533796,
+       "delayMs": 9.293961668464977,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.375,
+       "pan": 0.6014485280008159,
+       "delayMs": 12.89627285594732,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.375,
+       "pan": -0.16243939205050262,
+       "delayMs": 7.850354997455443,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.812673373661996,
+      "y": 0.5565841717077493
+     },
+     "enableMix": 0.5,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.9032077964321136,
+       "pan": -0.6154563300441251,
+       "delayMs": 3.1295404575701573,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.25,
+       "pan": 0.9782189378412894,
+       "delayMs": 9.009968000928582,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.5962026538687962,
+       "delayMs": 12.639879835038112,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.25,
+       "pan": -0.18828829360015265,
+       "delayMs": 7.874835589948112,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.9103467473239899,
+      "y": 0.5687933434154988
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.904598995378132,
+       "pan": -0.6508266946709341,
+       "delayMs": 3.6582337222527777,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.25,
+       "pan": 0.9687993010806782,
+       "delayMs": 8.442586199252153,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.5851147113473106,
+       "delayMs": 12.131204316589777,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.25158107992503165,
+       "pan": -0.23610184725396374,
+       "delayMs": 7.954690322213546,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.1056934946479835,
+      "y": 0.5932116868309978
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.25,
+       "pan": -0.7884907872666828,
+       "delayMs": 9.587938067461018,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.9035891282357644,
+       "pan": 0.7005582362932602,
+       "delayMs": 2.6114125484701325,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.3812756009389388,
+       "delayMs": 7.355786715701012,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.25,
+       "pan": -0.5505724907681532,
+       "delayMs": 10.825079602669929,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.176369016282287,
+      "y": 0.8520461270352858
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.25,
+       "pan": -0.3596918241438251,
+       "delayMs": 8.950015364435233,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.25,
+       "pan": 0.5342423229046007,
+       "delayMs": 9.656055567806984,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.9025517830633817,
+       "delayMs": 8.786917771435666,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.9057911747076568,
+       "pan": -0.6968611295500078,
+       "delayMs": 3.8263583918366098,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.5035022504067224,
+      "y": 2.6764701309330134
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.891526330936149,
+       "pan": -0.665288792686409,
+       "delayMs": 3.9273487884728335,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2651466599500744,
+       "pan": 0.9636733766611241,
+       "delayMs": 8.15924017314045,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.5792496210328542,
+       "delayMs": 11.879097837307821,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2737905769135558,
+       "pan": -0.2582563045656458,
+       "delayMs": 8.009756469037145,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.2033668683099665,
+      "y": 0.6054208585387457
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.8716850617866565,
+       "pan": -0.6780943983528983,
+       "delayMs": 4.19883030245164,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.30635038994819186,
+       "pan": 0.9582363789812155,
+       "delayMs": 7.876157155424772,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.25,
+       "pan": 0.5731535925841024,
+       "delayMs": 11.62860806582584,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2934224644397427,
+       "pan": -0.2793539961856497,
+       "delayMs": 8.074652446206095,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.3010402419719733,
+      "y": 0.6176300302464965
+     },
+     "enableMix": 1,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.7288883610359017,
+       "pan": -0.6873290827367945,
+       "delayMs": 4.417426297286496,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.39758559944720245,
+       "pan": 0.9536433057802949,
+       "delayMs": 7.6498997291019375,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.338,
+       "pan": 0.5681011817519559,
+       "delayMs": 11.429451732519517,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.37528913570177075,
+       "pan": -0.29552113775756894,
+       "delayMs": 8.13348978822818,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.3791789409015984,
+      "y": 0.6273973676126996
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.25
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.535456338760783,
+      "y": 0.6469320423450979
+     },
+     "enableMix": 0,
+     "floor": 0.25
+    }
+   ]
+  }
+ },
+ {
+  "name": "engine",
+  "input": {
+   "presetId": "room_orbit",
+   "intensity": "dramatic",
+   "speed": "dynamic",
+   "devices": [
+    {
+     "nodeId": "a",
+     "position": {
+      "x": 0,
+      "y": 0
+     },
+     "active": true
+    },
+    {
+     "nodeId": "b",
+     "position": {
+      "x": 4,
+      "y": 0.5
+     },
+     "active": true
+    },
+    {
+     "nodeId": "c",
+     "position": {
+      "x": 4.5,
+      "y": 3
+     },
+     "active": true
+    },
+    {
+     "nodeId": "d",
+     "position": {
+      "x": 0.3,
+      "y": 3.2
+     },
+     "active": true
+    },
+    {
+     "nodeId": "e",
+     "position": {
+      "x": 2,
+      "y": 1.4
+     },
+     "active": false
+    }
+   ],
+   "enableAtMs": 1000,
+   "times": [
+    1000,
+    1100,
+    1250,
+    1500,
+    2000,
+    7300,
+    90000,
+    602250
+   ],
+   "disableAtMs": 602500,
+   "reverseTimes": [
+    602500,
+    602700,
+    603100
+   ]
+  },
+  "expected": {
+   "frames": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.21450000000000014,
+      "y": 0.16331249999999997
+     },
+     "enableMix": 0,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5456417134540883,
+       "pan": -0.6909152672587802,
+       "delayMs": 1.3524457699822388,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.4688,
+       "pan": 0.9201028481977251,
+       "delayMs": 10.466501731839394,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.4688,
+       "pan": 0.5919093311385023,
+       "delayMs": 14.435923689404639,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.4688,
+       "pan": -0.03938989690933936,
+       "delayMs": 8.784544797786898,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.4234486689895134,
+      "y": 0.18943108362368943
+     },
+     "enableMix": 0.10400000000000002,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.7193725390238705,
+       "pan": -0.763216666591334,
+       "delayMs": 2.2493271928464145,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.35,
+       "pan": 0.9232167274060762,
+       "delayMs": 9.546339755823377,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.35,
+       "pan": 0.5758843978336317,
+       "delayMs": 13.62540836788341,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.35,
+       "pan": -0.12818012607249404,
+       "delayMs": 8.756078937640345,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.7368716724737854,
+      "y": 0.22860895905922307
+     },
+     "enableMix": 0.5,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.9182085832936959,
+       "pan": -0.8107674964079081,
+       "delayMs": 3.7699331779904544,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2642639472762731,
+       "pan": 0.930062464857083,
+       "delayMs": 8.013103499796546,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.2,
+       "pan": 0.544953283844037,
+       "delayMs": 12.309095762085267,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.21911069743694994,
+       "pan": -0.24816539069562737,
+       "delayMs": 8.92220384051896,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 1.2592433449475657,
+      "y": 0.2939054181184457
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.4729910579165408,
+       "pan": -0.8444194574678935,
+       "delayMs": 6.83022218034432,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.8087907693830545,
+       "pan": 0.9573796314135099,
+       "delayMs": 4.949542383131098,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.24960022669612392,
+       "pan": 0.460233879993635,
+       "delayMs": 9.867710029772152,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.24461536608521178,
+       "pan": -0.4192888699210669,
+       "delayMs": 9.980632222721196,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.303986689895135,
+      "y": 0.4244983362368919
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.9429879607373759,
+       "pan": -0.7768551743646273,
+       "delayMs": 2.5520891504225283,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2,
+       "pan": 0.9243974973793426,
+       "delayMs": 9.239650927854397,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.2,
+       "pan": 0.5701514028373555,
+       "delayMs": 13.358415766524338,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2,
+       "pan": -0.1546844852617847,
+       "delayMs": 8.768088760164579,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.8413460069685406,
+      "y": 0.2416682508710677
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.227395443577076,
+       "pan": -0.15389903128235188,
+       "delayMs": 6.696636083048895,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.2,
+       "pan": 0.6709799206979318,
+       "delayMs": 11.653670334417187,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.2,
+       "pan": 0.8467339854199234,
+       "delayMs": 12.114849156026695,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.9344453238428946,
+       "pan": -0.1056444347880611,
+       "delayMs": 2.759969086086002,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 0.41105196696056456,
+      "y": 2.2598668142460197
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.21510812043040226,
+       "pan": -0.8523000524073971,
+       "delayMs": 8.362927152210753,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.9356239064020236,
+       "pan": 0.9913787867503633,
+       "delayMs": 3.4218250892665742,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.2,
+       "pan": 0.40002449914552124,
+       "delayMs": 8.795878506127199,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2,
+       "pan": -0.4824457580938597,
+       "delayMs": 10.802014383858468,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 2.826358362368858,
+      "y": 0.48979479529610725
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    }
+   ],
+   "afterReverse": [
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.2,
+       "pan": -0.8578080114222182,
+       "delayMs": 9.896281968409529,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.9387770650792379,
+       "pan": 0.9220056610709594,
+       "delayMs": 1.9055274349681743,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.2,
+       "pan": 0.320136939124369,
+       "delayMs": 7.8787363759801154,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.2,
+       "pan": -0.5354624023267128,
+       "delayMs": 11.767125420327423,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.348730034842702,
+      "y": 0.5550912543553379
+     },
+     "enableMix": 1,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.30560000000000004,
+       "pan": -0.8611487378254662,
+       "delayMs": 11.123253117508854,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.7843965829826238,
+       "pan": 0.6849757082858882,
+       "delayMs": 0.7488919937820042,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.30560000000000004,
+       "pan": 0.23460077476491037,
+       "delayMs": 7.296038620657993,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.30560000000000004,
+       "pan": -0.572116812293537,
+       "delayMs": 12.620725316179527,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.7666273728218815,
+      "y": 0.6073284216027353
+     },
+     "enableMix": 0.6479999999999999,
+     "floor": 0.2
+    },
+    {
+     "mixes": [
+      {
+       "nodeId": "a",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "b",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "c",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      },
+      {
+       "nodeId": "d",
+       "gain": 0.5,
+       "pan": 0,
+       "delayMs": 0,
+       "playbackRate": 1
+      }
+     ],
+     "soundPosition": {
+      "x": 3.978250344763066,
+      "y": 1.3833142238153329
+     },
+     "enableMix": 0,
+     "floor": 0.2
+    }
+   ]
+  }
+ },
+ {
+  "name": "hull",
+  "input": {
+   "points": [
+    {
+     "x": 0,
+     "y": 0
+    },
+    {
+     "x": 4,
+     "y": 0.5
+    },
+    {
+     "x": 4.5,
+     "y": 3
+    },
+    {
+     "x": 0.3,
+     "y": 3.2
+    },
+    {
+     "x": 2,
+     "y": 1.4
+    }
+   ]
+  },
+  "expected": {
+   "hull": [
+    {
+     "x": 0,
+     "y": 0
+    },
+    {
+     "x": 4,
+     "y": 0.5
+    },
+    {
+     "x": 4.5,
+     "y": 3
+    },
+    {
+     "x": 0.3,
+     "y": 3.2
+    }
+   ]
+  }
+ }
+]
