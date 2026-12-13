@@ -4,8 +4,12 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "paths": {
-      "@/*": ["./src/*"],
-      "@/assets/*": ["./assets/*"]
+      "@/*": [
+        "./src/*"
+      ],
+      "@/assets/*": [
+        "./assets/*"
+      ]
     }
   },
   "include": [
@@ -15,5 +19,9 @@
     "expo-env.d.ts",
     "uniwind-types.d.ts",
     "global.d.ts"
+  ],
+  "exclude": [
+    "**/*.integration.test.ts",
+    "node_modules"
   ]
 }

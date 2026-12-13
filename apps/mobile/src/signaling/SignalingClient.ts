@@ -1,0 +1,168 @@
+import {
+  PROTOCOL_VERSION,
+  safeParseMessage,
+  type AnyMessage,
+  type ClientMessage,
+  type ServerMessage,
+} from "@swarm/core/protocol";
+
+type Handler = (msg: ServerMessage | AnyMessage) => void;
+type ConnectionHandler = (connected: boolean) => void;
+
+/** Distributive omit so discriminated unions stay narrowable for send(). */
+type OutboundMessage = ClientMessage extends infer M
+  ? M extends ClientMessage
+    ? Omit<M, "v"> & { v?: typeof PROTOCOL_VERSION }
+    : never
+  : never;
+
+export interface SignalingClientOptions {
+  url?: string;
+  maxBackoffMs?: number;
+  /** After this many failed attempts the pending connect() rejects. */
+  maxConnectAttempts?: number;
+}
+
+/**
+ * Typed WebSocket wrapper with exponential-backoff reconnect.
+ * Mirrors apps/web/src/signaling/SignalingClient.ts, minus browser-only bits
+ * (location-derived URL, binary live-stream frames, which arrive with P3-05).
+ */
+export class SignalingClient {
+  private ws: WebSocket | null = null;
+  private url: string | undefined;
+  private readonly maxBackoffMs: number;
+  private readonly maxConnectAttempts: number;
+  private handlers = new Set<Handler>();
+  private connectionHandlers = new Set<ConnectionHandler>();
+  private intentionalClose = false;
+  private attempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private waiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+  connected = false;
+
+  constructor(opts: SignalingClientOptions = {}) {
+    this.url = opts.url;
+    this.maxBackoffMs = opts.maxBackoffMs ?? 8000;
+    this.maxConnectAttempts = opts.maxConnectAttempts ?? 4;
+  }
+
+  /** Point at a different server (cloud vs. LAN relay). Drops the current socket. */
+  setUrl(url: string): void {
+    if (url === this.url) return;
+    this.close();
+    this.url = url;
+  }
+
+  connect(): Promise<void> {
+    if (!this.url) return Promise.reject(new Error("No signaling server configured"));
+    if (this.connected) return Promise.resolve();
+
+    const pending = new Promise<void>((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+    });
+    if (!this.ws) {
+      this.intentionalClose = false;
+      this.attempt = 0;
+      this.openSocket();
+    }
+    return pending;
+  }
+
+  private settle(ok: boolean, err?: Error): void {
+    const waiters = this.waiters.splice(0, this.waiters.length);
+    for (const w of waiters) {
+      if (ok) w.resolve();
+      else w.reject(err ?? new Error("WebSocket connection failed"));
+    }
+  }
+
+  private openSocket(): void {
+    if (!this.url) return;
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      this.connected = true;
+      this.attempt = 0;
+      this.settle(true);
+      for (const h of this.connectionHandlers) h(true);
+    };
+
+    ws.onmessage = (ev) => {
+      // Binary live-stream frames are not handled yet.
+      if (typeof ev.data !== "string") return;
+      try {
+        const parsed = safeParseMessage(JSON.parse(ev.data));
+        if (!parsed.success) return;
+        for (const h of this.handlers) h(parsed.data);
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    ws.onclose = () => {
+      if (this.ws !== ws) return; // a newer socket replaced this one
+      this.ws = null;
+      const wasConnected = this.connected;
+      this.connected = false;
+      if (wasConnected) for (const h of this.connectionHandlers) h(false);
+
+      if (this.intentionalClose) {
+        this.settle(false, new Error("WebSocket closed"));
+        return;
+      }
+      if (!wasConnected && this.attempt >= this.maxConnectAttempts) {
+        this.settle(false, new Error("Signaling server unreachable"));
+        return;
+      }
+      this.scheduleReconnect();
+    };
+
+    // onclose drives reconnect and failure.
+    ws.onerror = () => {};
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer) return;
+    const delay = Math.min(this.maxBackoffMs, 250 * 2 ** this.attempt);
+    this.attempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.intentionalClose) this.openSocket();
+    }, delay);
+  }
+
+  onMessage(handler: Handler): () => void {
+    this.handlers.add(handler);
+    return () => this.handlers.delete(handler);
+  }
+
+  onConnection(handler: ConnectionHandler): () => void {
+    this.connectionHandlers.add(handler);
+    return () => this.connectionHandlers.delete(handler);
+  }
+
+  send(msg: OutboundMessage): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error("WebSocket not connected");
+    }
+    this.ws.send(JSON.stringify({ v: PROTOCOL_VERSION, ...msg }));
+  }
+
+  close(): void {
+    this.intentionalClose = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const ws = this.ws;
+    this.ws = null;
+    if (this.connected) {
+      this.connected = false;
+      for (const h of this.connectionHandlers) h(false);
+    }
+    ws?.close();
+    this.settle(false, new Error("WebSocket closed"));
+  }
+}

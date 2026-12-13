@@ -1,0 +1,239 @@
+import { ClockService } from "@swarm/core/clock";
+import type { ServerMessage } from "@swarm/core/protocol";
+import * as Battery from "expo-battery";
+import * as Device from "expo-device";
+import {
+  createContext,
+  type PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from "react";
+import { AppState } from "react-native";
+
+import { defaultSignalingUrl } from "@/config/server";
+import { type JoinTarget, signalingUrlForOrigin } from "@/lib/joinLink";
+import { SignalingClient } from "@/signaling/SignalingClient";
+
+import { nowMs } from "./clock";
+import { describeJoinError } from "./errors";
+import {
+  computeNodeHealth,
+  initialRoomState,
+  type RoomSession,
+  type RoomState,
+  roomReducer,
+} from "./roomReducer";
+
+interface RoomApi {
+  state: RoomState;
+  join: (target: JoinTarget) => Promise<void>;
+  leave: () => void;
+}
+
+const RoomContext = createContext<RoomApi | null>(null);
+
+export function useRoomContext(): RoomApi {
+  const ctx = useContext(RoomContext);
+  if (!ctx) throw new Error("useRoomContext must be used inside <RoomProvider>");
+  return ctx;
+}
+
+/**
+ * Owns the signaling connection for this device and joins rooms as a speaker node.
+ * Audio playback of room assets arrives with P3-03 / P3-05; this shell covers
+ * connection, presence, clock sync and node health.
+ */
+export function RoomProvider({ children }: PropsWithChildren) {
+  const clientRef = useRef(new SignalingClient({ url: defaultSignalingUrl() }));
+  const clockRef = useRef<ClockService | null>(null);
+  const sessionRef = useRef<RoomSession | undefined>(undefined);
+  const [state, dispatch] = useReducer(roomReducer, initialRoomState);
+
+  const handleMessage = useCallback((msg: ServerMessage) => {
+    switch (msg.type) {
+      case "room.joined": {
+        const session: RoomSession = {
+          code: msg.code,
+          nodeId: msg.nodeId,
+          role: msg.role,
+          resumeToken: msg.resumeToken,
+          joinToken: sessionRef.current?.joinToken,
+        };
+        sessionRef.current = session;
+        dispatch({ type: "joined", session, nodes: msg.nodes, throwAllowed: msg.throwAllowed });
+        clockRef.current?.start();
+        clockRef.current?.burst();
+        break;
+      }
+      case "presence.update":
+        dispatch({ type: "presence", nodes: msg.nodes });
+        break;
+      case "presence.delta":
+        dispatch({
+          type: "presenceDelta",
+          added: msg.added,
+          updated: msg.updated,
+          removed: msg.removed,
+        });
+        break;
+      case "room.permissions":
+        dispatch({ type: "permissions", throwAllowed: msg.throwAllowed });
+        break;
+      case "room.closed":
+        sessionRef.current = undefined;
+        clockRef.current?.stop();
+        dispatch({ type: "closed", reason: msg.reason });
+        break;
+      case "error":
+        dispatch({ type: "failed", error: describeJoinError(msg.code, msg.message) });
+        break;
+    }
+  }, []);
+
+  useEffect(() => {
+    const client = clientRef.current;
+    const offPong = { current: undefined as (() => void) | undefined };
+
+    clockRef.current = new ClockService({
+      transport: {
+        sendPing: (t0) => {
+          try {
+            client.send({ type: "clock.ping", t0 });
+          } catch {
+            // not connected; the next tick retries
+          }
+        },
+        onPong: (handler) => {
+          offPong.current = client.onMessage((m) => {
+            if (m.type === "clock.pong") handler({ t0: m.t0, t1: m.t1, t2: m.t2 });
+          });
+        },
+        offPong: () => offPong.current?.(),
+      },
+      clock: { now: nowMs },
+    });
+
+    const unsubMessage = client.onMessage((m) => handleMessage(m as ServerMessage));
+
+    let seenDisconnect = false;
+    const unsubConnection = client.onConnection((connected) => {
+      dispatch({ type: "reachable", reachable: connected });
+      if (!connected) {
+        seenDisconnect = true;
+        return;
+      }
+      // Reconnected mid-session: rejoin with the resume token so the host keeps our slot.
+      const resume = sessionRef.current;
+      if (seenDisconnect && resume?.resumeToken) {
+        try {
+          client.send({
+            type: "room.join",
+            code: resume.code,
+            joinToken: resume.joinToken,
+            resumeToken: resume.resumeToken,
+            displayName: Device.deviceName ?? Device.modelName ?? undefined,
+          });
+        } catch {
+          // the next reconnect tries again
+        }
+      }
+    });
+
+    // Refresh the clock readout while joined.
+    const clockTimer = setInterval(() => {
+      const q = clockRef.current?.quality();
+      if (!q || q.samples === 0) return;
+      dispatch({
+        type: "clock",
+        clock: { offsetMs: q.offsetMs, medianRttMs: q.medianRttMs, samples: q.samples },
+      });
+    }, 1000);
+
+    return () => {
+      clearInterval(clockTimer);
+      unsubMessage();
+      unsubConnection();
+      clockRef.current?.stop();
+      client.close();
+    };
+  }, [handleMessage]);
+
+  // Node health (DEF-206): degraded while backgrounded, low_battery near empty.
+  useEffect(() => {
+    if (state.status !== "joined") return;
+    const client = clientRef.current;
+    let level: number | undefined;
+
+    const report = () => {
+      const health = computeNodeHealth({
+        visible: AppState.currentState === "active",
+        batteryLevel: level,
+      });
+      try {
+        client.send({ type: "node.health", ...health });
+      } catch {
+        // not connected
+      }
+    };
+
+    const appState = AppState.addEventListener("change", report);
+    const battery = Battery.addBatteryLevelListener(({ batteryLevel }) => {
+      level = batteryLevel >= 0 ? batteryLevel : undefined;
+      report();
+    });
+    void Battery.getBatteryLevelAsync().then((l) => {
+      level = l >= 0 ? l : undefined;
+      report();
+    });
+
+    return () => {
+      appState.remove();
+      battery.remove();
+    };
+  }, [state.status]);
+
+  const join = useCallback(async (target: JoinTarget) => {
+    const client = clientRef.current;
+    dispatch({ type: "connecting" });
+    sessionRef.current = undefined;
+
+    if (target.origin) client.setUrl(signalingUrlForOrigin(target.origin));
+    try {
+      await client.connect();
+      client.send({
+        type: "room.join",
+        code: target.code,
+        joinToken: target.joinToken,
+        displayName: Device.deviceName ?? Device.modelName ?? undefined,
+      });
+      // Remember the token for resume; the session itself is created on room.joined.
+      sessionRef.current = {
+        code: target.code,
+        nodeId: "",
+        role: "node",
+        resumeToken: "",
+        joinToken: target.joinToken,
+      };
+    } catch {
+      dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+    }
+  }, []);
+
+  const leave = useCallback(() => {
+    try {
+      clientRef.current.send({ type: "room.leave" });
+    } catch {
+      // already disconnected
+    }
+    sessionRef.current = undefined;
+    clockRef.current?.stop();
+    dispatch({ type: "left" });
+  }, []);
+
+  const api = useMemo(() => ({ state, join, leave }), [state, join, leave]);
+  return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
+}

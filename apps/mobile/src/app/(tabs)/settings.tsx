@@ -1,9 +1,11 @@
 import { computeNtp } from "@swarm/core/clock";
 import * as Device from "expo-device";
-import { Platform, Text } from "react-native";
+import { Platform, Text, View } from "react-native";
 
 import { useTestTone } from "@/audio/useTestTone";
 import { Screen } from "@/components/Screen";
+import { PERMISSION_COPY, type PermissionKind, permissionActionLabel } from "@/permissions/permissionState";
+import { usePermissions } from "@/permissions/usePermissions";
 import {
   Button,
   Card,
@@ -19,6 +21,7 @@ const ntp = computeNtp({ t0: 0, t1: 10, t2: 12, t3: 4 });
 
 export default function SettingsScreen() {
   const tone = useTestTone();
+  const permissions = usePermissions();
 
   return (
     <Screen title="Settings" subtitle="Audio route, permissions and diagnostics.">
@@ -40,6 +43,29 @@ export default function SettingsScreen() {
             {tone.playing ? "Stop tone" : "Play test tone"}
           </Button>
           <Text className="text-sm text-muted">Position: {tone.currentTime.toFixed(1)} s</Text>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Permissions</CardTitle>
+          <CardDescription>What Swarm Speaker can use, and why.</CardDescription>
+        </CardHeader>
+        <CardContent className="gap-5">
+          {(["microphone", "camera", "notifications"] as PermissionKind[]).map((kind) => (
+            <View key={kind} className="gap-2">
+              <Text className="text-base font-semibold text-foreground">{PERMISSION_COPY[kind].title}</Text>
+              <Text className="text-sm text-muted">{PERMISSION_COPY[kind].reason}</Text>
+              <Button
+                size="sm"
+                variant={permissions.states[kind] === "granted" ? "outline" : "secondary"}
+                disabled={permissions.states[kind] === "granted"}
+                onPress={() => void permissions.request(kind)}
+              >
+                {permissionActionLabel(permissions.states[kind])}
+              </Button>
+            </View>
+          ))}
         </CardContent>
       </Card>
 

@@ -1,17 +1,68 @@
+import { Text, View } from "react-native";
+
 import { Screen } from "@/components/Screen";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { useRoomContext } from "@/room/RoomProvider";
 
 export default function RoomScreen() {
+  const { state, leave } = useRoomContext();
+  const { session } = state;
+
+  if (state.status !== "joined" || !session) {
+    return (
+      <Screen title="Room" subtitle="Live map of every speaker in the swarm.">
+        <Card>
+          <CardHeader>
+            <CardTitle>Not in a room</CardTitle>
+            <CardDescription>
+              {state.status === "connecting"
+                ? "Joining…"
+                : (state.notice ?? "Join a room from the Join tab to see its speakers here.")}
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </Screen>
+    );
+  }
+
+  const { clock } = state;
   return (
-    <Screen title="Room" subtitle="Live map of every speaker in the swarm.">
+    <Screen title={`Room ${session.code}`} subtitle={`You're a ${session.role === "node" ? "speaker node" : session.role}.`}>
       <Card>
         <CardHeader>
-          <CardTitle>Coming soon</CardTitle>
+          <CardTitle>Connection</CardTitle>
           <CardDescription>
-            The 2D room map, per-node health and calibration status will render here.
+            {state.serverReachable ? "Connected" : "Reconnecting…"}
+            {clock.samples > 0
+              ? ` · clock offset ${clock.offsetMs.toFixed(1)} ms · round trip ${clock.medianRttMs.toFixed(0)} ms`
+              : " · syncing clock…"}
           </CardDescription>
         </CardHeader>
       </Card>
+
+      <Card variant="muted">
+        <CardHeader>
+          <CardTitle>{`Devices (${state.nodes.length})`}</CardTitle>
+        </CardHeader>
+        <CardContent className="gap-3">
+          {state.nodes.map((n) => (
+            <View key={n.nodeId} className="flex-row items-center justify-between">
+              <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
+                {n.displayName ?? n.nodeId.slice(0, 8)}
+                {n.nodeId === session.nodeId ? " (you)" : ""}
+              </Text>
+              <Text className="text-sm text-muted">
+                {n.role}
+                {n.connected ? "" : " · offline"}
+              </Text>
+            </View>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Button variant="outline" onPress={leave} className="self-stretch">
+        Leave room
+      </Button>
     </Screen>
   );
 }

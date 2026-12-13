@@ -8,6 +8,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Uniwind } from "uniwind";
 
 import { configureAudioSession } from "@/audio/session";
+import { RoomProvider } from "@/room/RoomProvider";
 
 // Swarm Speaker is dark-only (see DESIGN.md).
 const theme = {
@@ -31,8 +32,13 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: "#121212" }}>
       <SafeAreaProvider>
         <ThemeProvider value={theme}>
-          <StatusBar style="light" />
-          <Stack screenOptions={{ headerShown: false }} />
+          <RoomProvider>
+            <StatusBar style="light" />
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="scan" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
+            </Stack>
+          </RoomProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
