@@ -1,7 +1,7 @@
 import { GlassContainer, GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import type { Tabs } from "expo-router";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { type ComponentProps, useCallback, useEffect, useRef } from "react";
+import { type ComponentProps, useCallback, useEffect, useRef, useState } from "react";
 import { type LayoutRectangle, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 
@@ -31,48 +31,49 @@ export function GlassTabBar({ state, descriptors, emitter, navigateToTab, insets
   const glass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
 
   // Active-tab highlight, measured from each item's layout so it slides between tabs.
+  // Only transform and opacity animate (GPU-friendly); the pill's size follows the active tab.
   const layouts = useRef<Record<number, LayoutRectangle>>({});
   const placed = useRef(false);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
-  const width = useSharedValue(0);
-  const height = useSharedValue(0);
   const opacity = useSharedValue(0);
+  const [pillSize, setPillSize] = useState({ width: 0, height: 0 });
 
   const moveTo = useCallback(
     (index: number) => {
       const rect = layouts.current[index];
       if (!rect) return;
+      setPillSize((prev) =>
+        prev.width === rect.width && prev.height === rect.height
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
       if (!placed.current) {
         // First placement: snap, don't animate in from the origin.
-        x.value = rect.x;
-        y.value = rect.y;
-        width.value = rect.width;
-        height.value = rect.height;
-        opacity.value = 1;
+        x.set(rect.x);
+        y.set(rect.y);
+        opacity.set(1);
         placed.current = true;
         return;
       }
-      x.value = withSpring(rect.x, SPRING);
-      y.value = withSpring(rect.y, SPRING);
-      width.value = withSpring(rect.width, SPRING);
-      height.value = withSpring(rect.height, SPRING);
+      x.set(withSpring(rect.x, SPRING));
+      y.set(withSpring(rect.y, SPRING));
     },
-    [x, y, width, height, opacity],
+    [x, y, opacity],
   );
 
   useEffect(() => {
     moveTo(state.index);
   }, [state.index, moveTo]);
 
-  const pillStyle = useAnimatedStyle(() => ({
-    position: "absolute",
-    left: x.value,
-    top: y.value,
-    width: width.value,
-    height: height.value,
-    opacity: opacity.value,
+  const pillMotion = useAnimatedStyle(() => ({
+    transform: [{ translateX: x.get() }, { translateY: y.get() }],
+    opacity: opacity.get(),
   }));
+  const pillStyle = [
+    { position: "absolute", left: 0, top: 0, width: pillSize.width, height: pillSize.height },
+    pillMotion,
+  ] as const;
 
   const items = state.routes.map((route, index) => {
     const { options } = descriptors[route.key]!;
