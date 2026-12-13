@@ -93,3 +93,16 @@ describe("LiveStreamHost", () => {
     expect(json.length).toBe(0);
   });
 });
+
+describe("LiveStreamHost with an external (native) frame source", () => {
+  test("begin can announce opus, and relayFrame forwards bytes untouched while live", () => {
+    const { host, json, bin } = setup();
+    host.begin("system-audio", 250, "opus");
+    expect(json[0]).toMatchObject({ type: "stream.start", codec: "opus", sourceKind: "system-audio" });
+    host.relayFrame(new Uint8Array([9, 9, 9]));
+    expect(bin).toEqual([new Uint8Array([9, 9, 9])]);
+    host.end("host-stopped");
+    host.relayFrame(new Uint8Array([1]));
+    expect(bin.length).toBe(1);
+  });
+});
