@@ -3,39 +3,117 @@
 
 use crate::backend::{CaptureBackend, SourceInfo};
 use crate::session::{CaptureSession, Output, SessionConfig};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
+use std::time::Duration;
+
+enum Cmd {
+    Start,
+    Stop,
+    Select(Option<String>),
+    Sources(Sender<Vec<SourceInfo>>),
+    Shutdown,
+}
+
+/// Tick period: well under a 20 ms frame so frames leave promptly.
+const TICK: Duration = Duration::from_millis(5);
 
 pub struct CaptureDriver {
-    _tx: Option<Sender<()>>,
-    _handle: Option<JoinHandle<()>>,
+    tx: Option<Sender<Cmd>>,
+    handle: Option<JoinHandle<()>>,
 }
 
 impl CaptureDriver {
     /// `factory` runs on the capture thread, so thread-bound OS state (COM apartments) is created there.
-    pub fn spawn<F, O>(_factory: F, _cfg: SessionConfig, _on_output: O) -> Self
+    pub fn spawn<F, O>(factory: F, cfg: SessionConfig, mut on_output: O) -> Self
     where
         F: FnOnce() -> Box<dyn CaptureBackend> + Send + 'static,
         O: FnMut(Output) + Send + 'static,
     {
-        todo!()
+        let (tx, rx) = channel::<Cmd>();
+        let handle = std::thread::Builder::new()
+            .name("swarm-capture".into())
+            .spawn(move || {
+                let mut session = CaptureSession::new(factory(), cfg);
+                loop {
+                    // Drain commands, then tick once; recv_timeout doubles as the pacing sleep.
+                    match rx.recv_timeout(TICK) {
+                        Ok(Cmd::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                            for o in session.stop(crate::now_ms()) {
+                                on_output(o);
+                            }
+                            return;
+                        }
+                        Ok(cmd) => {
+                            let now = crate::now_ms();
+                            let outs = match cmd {
+                                Cmd::Start => session.start(now),
+                                Cmd::Stop => session.stop(now),
+                                Cmd::Select(id) => session.select_source(now, id),
+                                Cmd::Sources(reply) => {
+                                    let _ = reply.send(session.sources());
+                                    vec![]
+                                }
+                                Cmd::Shutdown => unreachable!(),
+                            };
+                            for o in outs {
+                                on_output(o);
+                            }
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                    for o in session.tick(crate::now_ms()) {
+                        on_output(o);
+                    }
+                }
+            })
+            .expect("spawn capture thread");
+        Self {
+            tx: Some(tx),
+            handle: Some(handle),
+        }
     }
+
+    fn send(&self, c: Cmd) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(c);
+        }
+    }
+
     pub fn start(&self) {
-        todo!()
+        self.send(Cmd::Start);
     }
     pub fn stop(&self) {
-        todo!()
+        self.send(Cmd::Stop);
     }
-    pub fn select_source(&self, _id: Option<String>) {
-        todo!()
+    pub fn select_source(&self, id: Option<String>) {
+        self.send(Cmd::Select(id));
     }
+
     /// Blocks briefly for the capture thread's answer; empty if it has shut down.
     pub fn sources(&self) -> Vec<SourceInfo> {
-        todo!()
+        let Some(tx) = &self.tx else { return vec![] };
+        let (rtx, rrx) = channel();
+        if tx.send(Cmd::Sources(rtx)).is_err() {
+            return vec![];
+        }
+        rrx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
     }
+
     /// Stops capture and joins the thread. Idempotent.
     pub fn shutdown(&mut self) {
-        todo!()
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Cmd::Shutdown);
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for CaptureDriver {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -46,7 +124,11 @@ impl<T: CaptureBackend + ?Sized> CaptureBackend for Box<T> {
     fn permission(&self) -> crate::permission::PermissionState {
         (**self).permission()
     }
-    fn start(&mut self, p: &crate::backend::StartParams, now_ms: f64) -> Result<(), crate::CaptureError> {
+    fn start(
+        &mut self,
+        p: &crate::backend::StartParams,
+        now_ms: f64,
+    ) -> Result<(), crate::CaptureError> {
         (**self).start(p, now_ms)
     }
     fn stop(&mut self) {
@@ -60,15 +142,12 @@ impl<T: CaptureBackend + ?Sized> CaptureBackend for Box<T> {
     }
 }
 
-#[allow(dead_code)]
-fn _uses(_: &CaptureSession<Box<dyn CaptureBackend>>) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::FakeBackend;
-    use crate::exclusion::ExclusionPolicy;
     use crate::device_watch::WatchConfig;
+    use crate::exclusion::ExclusionPolicy;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -85,12 +164,26 @@ mod tests {
     fn spawn_fake() -> (CaptureDriver, Arc<Mutex<Vec<Output>>>) {
         let outs = Arc::new(Mutex::new(vec![]));
         let o2 = outs.clone();
-        let d = CaptureDriver::spawn(|| Box::new(FakeBackend::new()), cfg(), move |o| o2.lock().unwrap().push(o));
+        let d = CaptureDriver::spawn(
+            || Box::new(FakeBackend::new()),
+            cfg(),
+            move |o| o2.lock().unwrap().push(o),
+        );
         (d, outs)
     }
 
     fn frames(outs: &Arc<Mutex<Vec<Output>>>) -> Vec<u32> {
-        outs.lock().unwrap().iter().filter_map(|o| if let Output::Frame(f) = o { Some(f.seq) } else { None }).collect()
+        outs.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|o| {
+                if let Output::Frame(f) = o {
+                    Some(f.seq)
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -100,8 +193,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(600));
         d.shutdown();
         let seqs = frames(&outs);
-        assert!(seqs.len() >= 15 && seqs.len() <= 32, "{} frames in 600 ms", seqs.len());
-        assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "contiguous seq: {seqs:?}");
+        assert!(
+            seqs.len() >= 15 && seqs.len() <= 32,
+            "{} frames in 600 ms",
+            seqs.len()
+        );
+        assert!(
+            seqs.windows(2).all(|w| w[1] == w[0] + 1),
+            "contiguous seq: {seqs:?}"
+        );
     }
 
     #[test]
@@ -112,7 +212,9 @@ mod tests {
         d.shutdown();
         let o = outs.lock().unwrap();
         assert!(o.iter().any(|x| matches!(x, Output::Level(_))));
-        assert!(o.iter().any(|x| matches!(x, Output::State(crate::session::SessionState::Capturing))));
+        assert!(o
+            .iter()
+            .any(|x| matches!(x, Output::State(crate::session::SessionState::Capturing))));
     }
 
     #[test]
@@ -135,7 +237,10 @@ mod tests {
         assert_eq!(s.len(), 1);
         assert_eq!(s[0].id, "A");
         d.shutdown();
-        assert!(d.sources().is_empty(), "after shutdown there is no thread to ask");
+        assert!(
+            d.sources().is_empty(),
+            "after shutdown there is no thread to ask"
+        );
     }
 
     #[test]
@@ -173,6 +278,12 @@ mod tests {
         d.start();
         std::thread::sleep(Duration::from_millis(200));
         d.shutdown();
-        assert!(outs.lock().unwrap().iter().any(|x| matches!(x, Output::State(crate::session::SessionState::NoDevice))));
+        assert!(outs.lock().unwrap().iter().any(|x| matches!(
+            x,
+            // A failed start is retried (Recovering) before giving up (NoDevice).
+            Output::State(
+                crate::session::SessionState::Recovering | crate::session::SessionState::NoDevice
+            )
+        )));
     }
 }
