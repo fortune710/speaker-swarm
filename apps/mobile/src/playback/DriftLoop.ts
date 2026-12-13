@@ -69,6 +69,11 @@ export class DriftLoop {
     this.cancelTimer = null;
   }
 
+  /** Tell the loop the player was just seeked by someone else (ignore samples while it settles). */
+  markSeek(): void {
+    this.lastSeekAt = this.opts.now();
+  }
+
   /** One control step. Public so tests and callers can drive it directly. */
   tick(): { action: DriftAction; errorMs?: number } {
     const { player } = this.opts;

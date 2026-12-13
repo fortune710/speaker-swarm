@@ -315,3 +315,20 @@ describe("ScheduleResolver: edge cases", () => {
     expect(resolver.resolve({ nowLocalMs: NOW })).toEqual({ kind: "idle" });
   });
 });
+
+describe("ScheduleResolver.expectedPositionMs", () => {
+  test("is the timeline position at a local time (for the drift loop)", () => {
+    const { resolver } = setup();
+    resolver.markAssetReady("a1");
+    resolver.apply(play(14_000, 2000), NOW); // anchor host 14_000
+    expect(resolver.expectedPositionMs(NOW)).toBe(3000); // host 15_000
+    expect(resolver.expectedPositionMs(NOW + 500)).toBe(3500);
+  });
+
+  test("while held it is the parked position", () => {
+    const { resolver } = setup();
+    resolver.apply(play(14_000, 0), NOW);
+    resolver.apply(pause(14_500, 500), NOW);
+    expect(resolver.expectedPositionMs(NOW + 9000)).toBe(500);
+  });
+});

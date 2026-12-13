@@ -186,6 +186,11 @@ export class ScheduleResolver {
     }));
   }
 
+  /** Where the timeline puts the media at a local time. */
+  expectedPositionMs(localMs: number): number {
+    return this.transport.positionAt(this.clock.localToHost(localMs));
+  }
+
   private capEnd(
     assetId: string,
     durationMs: number | null,

@@ -265,3 +265,15 @@ describe("DriftLoop: scheduling", () => {
     loop.stop(); // safe
   });
 });
+
+describe("DriftLoop.markSeek", () => {
+  test("a seek made elsewhere opens the settle window", async () => {
+    const t = await setup();
+    t.setError(100);
+    t.loop.markSeek();
+    expect(t.loop.tick().action).toBe("skip");
+    t.advance(600);
+    t.setError(5);
+    expect(t.loop.tick().action).toBe("slew");
+  });
+});
