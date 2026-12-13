@@ -155,6 +155,36 @@ describe("SignalingClient", () => {
     expect(new SignalingClient({}).getUrl()).toBeUndefined();
   });
 
+  test("forceReconnect() replaces a half-dead socket straight away and reports the blip", async () => {
+    const client = new SignalingClient({ url: "ws://x/ws" });
+    const states: boolean[] = [];
+    client.onConnection((c) => states.push(c));
+    const p = client.connect();
+    last().open();
+    await p;
+    const first = last();
+
+    client.forceReconnect();
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(last()).not.toBe(first);
+    expect(client.connected).toBe(false);
+    last().open();
+    expect(client.connected).toBe(true);
+    expect(states).toEqual([true, false, true]);
+
+    first.serverClose(); // the old socket finally reports closed: must not disturb the new one
+    expect(client.connected).toBe(true);
+  });
+
+  test("forceReconnect() does nothing after an intentional close or with no URL", () => {
+    const client = new SignalingClient({ url: "ws://x/ws" });
+    client.close();
+    client.forceReconnect();
+    expect(FakeSocket.instances).toHaveLength(0);
+    new SignalingClient({}).forceReconnect();
+    expect(FakeSocket.instances).toHaveLength(0);
+  });
+
   test("setUrl() with the same URL keeps the connection", async () => {
     const client = new SignalingClient({ url: "ws://x/ws" });
     const p = client.connect();

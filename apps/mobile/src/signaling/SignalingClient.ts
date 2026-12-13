@@ -47,11 +47,11 @@ export class SignalingClient {
     this.maxConnectAttempts = opts.maxConnectAttempts ?? 4;
   }
 
-  /** Point at a different server (cloud vs. LAN relay). Drops the current socket. */
   getUrl(): string | undefined {
     return this.url;
   }
 
+  /** Point at a different server (cloud vs. LAN relay). Drops the current socket. */
   setUrl(url: string): void {
     if (url === this.url) return;
     this.close();
@@ -152,6 +152,31 @@ export class SignalingClient {
       throw new Error("WebSocket not connected");
     }
     this.ws.send(JSON.stringify({ v: PROTOCOL_VERSION, ...msg }));
+  }
+
+  /**
+   * Replace the socket now. Used when the connection has gone silent: the old
+   * socket may never report closed, so it is abandoned rather than waited for.
+   */
+  forceReconnect(): void {
+    if (!this.url || this.intentionalClose) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const old = this.ws;
+    this.ws = null;
+    if (this.connected) {
+      this.connected = false;
+      for (const h of this.connectionHandlers) h(false);
+    }
+    try {
+      old?.close();
+    } catch {
+      // already gone
+    }
+    this.attempt = 0;
+    this.openSocket();
   }
 
   close(): void {

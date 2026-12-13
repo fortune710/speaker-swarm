@@ -22,6 +22,8 @@ import {
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
 import { createPlayerPort } from "@/playback/createPlayerPort";
+import { KeepAlive } from "@/playback/KeepAlive";
+import { realTimers } from "@/playback/timers";
 import { SignalingClient } from "@/signaling/SignalingClient";
 
 import { nowMs } from "./clock";
@@ -60,6 +62,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
   const playbackRef = useRef<RoomPlayback | null>(null);
+  const keepAliveRef = useRef<KeepAlive | null>(null);
   const [state, dispatch] = useReducer(roomReducer, initialRoomState);
 
   const stopPlayback = useCallback(() => {
@@ -90,6 +93,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
 
   const handleMessage = useCallback(
     (msg: ServerMessage) => {
+      keepAliveRef.current?.touch();
       playbackRef.current?.handleMessage(msg);
       switch (msg.type) {
         case "room.joined": {
@@ -167,6 +171,13 @@ export function RoomProvider({ children }: PropsWithChildren) {
       clock: { now: nowMs },
     });
 
+    // A phone in a pocket can lose its socket without being told: replace it after 20 s of silence.
+    keepAliveRef.current = new KeepAlive({
+      timers: realTimers,
+      now: nowMs,
+      onStale: () => client.forceReconnect(),
+    });
+
     const unsubMessage = client.onMessage((m) =>
       handleMessage(m as ServerMessage),
     );
@@ -215,6 +226,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
       unsubMessage();
       unsubConnection();
       stopPlayback();
+      keepAliveRef.current?.stop();
       clockRef.current?.stop();
       client.close();
     };
@@ -254,6 +266,17 @@ export function RoomProvider({ children }: PropsWithChildren) {
     };
   }, [state.status]);
 
+  // Coming back to the foreground: refresh the clock estimate right away (timers may have been throttled).
+  useEffect(() => {
+    if (state.status !== "joined") return;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next !== "active") return;
+      clockRef.current?.burst();
+      playbackRef.current?.notifyClock();
+    });
+    return () => sub.remove();
+  }, [state.status]);
+
   const join = useCallback(async (target: JoinTarget) => {
     const client = clientRef.current;
     dispatch({ type: "connecting" });
@@ -289,6 +312,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
     }
     sessionRef.current = undefined;
     stopPlayback();
+    keepAliveRef.current?.stop();
     clockRef.current?.stop();
     dispatch({ type: "left" });
   }, [stopPlayback]);
