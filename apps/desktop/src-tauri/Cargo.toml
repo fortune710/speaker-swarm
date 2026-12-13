@@ -1,0 +1,21 @@
+[workspace]
+members = [".", "crates/swarm-core"]
+resolver = "2"
+
+[package]
+name = "swarm-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Swarm Speaker desktop shell"
+publish = false
+
+[lib]
+name = "swarm_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+swarm-core = { path = "crates/swarm-core" }

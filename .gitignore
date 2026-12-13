@@ -10,3 +10,7 @@ coverage/
 apps/web/public/worklets/*.js
 *.tsbuildinfo
 .bun/
+
+# Rust / Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/

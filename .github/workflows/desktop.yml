@@ -1,0 +1,92 @@
+name: Desktop build
+
+# Builds the Tauri desktop app (Windows + macOS) when the frontend or the
+# shared core changes and the change targets `main`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "packages/core/**"
+      - "apps/desktop/**"
+      - "scripts/gen-parity-fixtures.ts"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "packages/core/**"
+      - "apps/desktop/**"
+      - "scripts/gen-parity-fixtures.ts"
+      - ".github/workflows/desktop.yml"
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast gate: Rust fmt/clippy/tests and TS<->Rust fixture drift.
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Parity fixtures are up to date with the TS core
+        run: bun run scripts/gen-parity-fixtures.ts --check
+      - name: Format
+        run: cargo fmt --check -p swarm-core
+        working-directory: apps/desktop/src-tauri
+      - name: Clippy
+        run: cargo clippy -p swarm-core --all-targets -- -D warnings
+        working-directory: apps/desktop/src-tauri
+      - name: Unit + parity tests
+        run: cargo test -p swarm-core
+        working-directory: apps/desktop/src-tauri
+
+  build:
+    needs: rust-core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          # Intel mac is cross-compiled on the arm64 runner.
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: ${{ matrix.target }}
+      - name: Install
+        run: bun install --frozen-lockfile
+      # Build only: no tagName/releaseId, so nothing is published. Unsigned
+      # until signing/notarization secrets are added (follow-up).
+      - uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: apps/desktop
+          tauriScript: bun run tauri
+          args: --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swarm-desktop-${{ matrix.name }}
+          path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/**
+          if-no-files-found: error
