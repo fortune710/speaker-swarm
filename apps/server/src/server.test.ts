@@ -54,6 +54,10 @@ describe("signaling server integration", () => {
     const node = new WebSocket(base);
     await new Promise<void>((r) => node.addEventListener("open", () => r()));
     const t0 = performance.now();
+    // Listen before sending: presence.delta can reach the host before room.joined
+    // reaches the node, and a listener attached afterwards would miss it.
+    const joinedP = waitFor(node, (m) => m.type === "room.joined");
+    const deltaP = waitFor(host, (m) => m.type === "presence.delta");
     node.send(
       JSON.stringify({
         v: PROTOCOL_VERSION,
@@ -62,9 +66,9 @@ describe("signaling server integration", () => {
         joinToken: created.joinToken,
       }),
     );
-    const joined = await waitFor(node, (m) => m.type === "room.joined");
+    const joined = await joinedP;
     expect(joined.type).toBe("room.joined");
-    const delta = await waitFor(host, (m) => m.type === "presence.delta");
+    const delta = await deltaP;
     const elapsed = performance.now() - t0;
     expect(elapsed).toBeLessThan(500);
     expect(delta.type).toBe("presence.delta");
