@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/swarm-core", "crates/swarm-capture"]
+members = [".", "crates/swarm-core", "crates/swarm-capture", "crates/swarm-relay"]
 resolver = "2"
 
 [package]
