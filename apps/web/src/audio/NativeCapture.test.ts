@@ -17,9 +17,10 @@ function fakeTauri(opts: { rustClock?: number; failStart?: string; supported?: b
         if (cmd === "capture_start") channel = args!.onFrame as typeof channel;
         return undefined;
       },
-      Channel: function (this: { onmessage: (d: unknown) => void }) {
-        this.onmessage = () => {};
-        channel = this;
+      // `new` on a function that returns an object yields that object.
+      Channel: function () {
+        channel = { onmessage: () => {} };
+        return channel;
       } as never,
     },
     event: {
