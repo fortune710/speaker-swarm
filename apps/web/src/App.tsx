@@ -4,6 +4,7 @@ import { ToastProvider } from "./hooks/ToastProvider";
 import { HostLobby } from "./pages/HostLobby";
 import { JoinPage } from "./pages/JoinPage";
 import { LandingPage } from "./pages/LandingPage";
+import { StartPage } from "./pages/StartPage";
 import { coreSmoke } from "@swarm/core";
 
 function SmokeBadge() {
@@ -22,6 +23,7 @@ export function App() {
         <SmokeBadge />
         <Routes>
           <Route path="/" element={<LandingPage />} />
+          <Route path="/start" element={<StartPage />} />
           <Route path="/host/:code" element={<HostLobby />} />
           <Route path="/join" element={<JoinPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

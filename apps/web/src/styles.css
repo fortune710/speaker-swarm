@@ -4,6 +4,7 @@
 
 @theme {
   --font-sans: "Figtree", "Segoe UI", sans-serif;
+  --font-display: "Bricolage Grotesque", "Figtree", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   --color-canvas: #000000;

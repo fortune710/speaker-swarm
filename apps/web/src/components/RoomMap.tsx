@@ -34,6 +34,8 @@ export interface RoomMapProps {
   selectedSoundId?: string;
   /** Show the caption under the map (join page). Host view renders its own. */
   showHint?: boolean;
+  /** Inner padding in px around the devices (room for labels). Default 28. */
+  pad?: number;
 }
 
 export interface MapTransform {
@@ -73,8 +75,8 @@ function computeTransform(
   devices: MapDevice[],
   width: number,
   height: number,
+  pad = 28,
 ): MapTransform {
-  const pad = 28;
   let minX = 0;
   let maxX = 4;
   let minY = 0;
@@ -114,6 +116,7 @@ export function RoomMap({
   onDragDevice,
   onSwipe,
   showHint = true,
+  pad = 28,
 }: RoomMapProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(widthProp ?? 360);
@@ -144,8 +147,8 @@ export function RoomMap({
   }, [widthProp]);
 
   const transform = useMemo(
-    () => computeTransform(devices, width, height),
-    [devices, width, height],
+    () => computeTransform(devices, width, height, pad),
+    [devices, width, height, pad],
   );
 
   // Smooth animation toward new layout positions
