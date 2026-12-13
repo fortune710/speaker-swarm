@@ -48,4 +48,5 @@ export interface PlayerBackend {
 }
 
 /** A backend class: constructed with options, exposing the PlayerBackend methods. */
-export type PlayerBackendClass<O = unknown> = new (options?: O) => PlayerBackend;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type PlayerBackendClass<O = any> = new (options?: O) => PlayerBackend;
