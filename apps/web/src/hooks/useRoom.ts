@@ -11,6 +11,8 @@ import { RoomAudioSession } from "../audio/RoomAudioSession";
 import { getSignalingClient, type SignalingClient } from "../signaling/SignalingClient";
 import { useNodeHealth } from "./useNodeHealth";
 import { mark, getMark } from "../lib/telemetry";
+import { describeRoomClosed } from "../lib/localMode";
+import { getLocalModeState } from "../lib/localModeStore";
 
 const RESUME_KEY = "swarm.resume";
 
@@ -405,7 +407,7 @@ export function useRoom() {
         setState((s) => ({
           ...s,
           status: "error",
-          error: `Room closed (${msg.reason})`,
+          error: describeRoomClosed(msg.reason, getLocalModeState().enabled),
           errorCode: "ROOM_CLOSED",
           session: undefined,
           nodes: [],

@@ -3,11 +3,14 @@ import { Link, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../brand/BrandLogo";
 import { Button } from "../components/ui/Button";
 import { useRoomContext } from "../hooks/RoomProvider";
+import { useLocalMode } from "../hooks/useLocalMode";
+import { LocalModeToggle } from "../layout/LocalModeToggle";
 import { getSignalingClient } from "../signaling/SignalingClient";
 
 export function StartPage() {
   const { state, createRoom } = useRoomContext();
   const navigate = useNavigate();
+  const local = useLocalMode();
 
   useEffect(() => {
     void getSignalingClient().connect();
@@ -53,6 +56,8 @@ export function StartPage() {
             Join room
           </Link>
         </div>
+        <LocalModeToggle enabled={local.enabled} onChange={(on) => void local.setEnabled(on)} disabled={local.busy} />
+        {local.error && <p className="mt-3 text-sm text-danger">{local.error}</p>}
         {state.error && (
           <p className="mt-6 text-sm text-danger">
             {state.error}{" "}

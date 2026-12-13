@@ -3,6 +3,6 @@ export interface TauriGlobalLike {
 }
 
 /** True when running inside the Tauri webview (desktop or mobile shell). */
-export function isTauriRuntime(_g: TauriGlobalLike | undefined): boolean {
-  throw new Error("not implemented: DEF-223 isTauriRuntime");
+export function isTauriRuntime(g: TauriGlobalLike | undefined): boolean {
+  return g !== undefined && g !== null && "__TAURI_INTERNALS__" in g;
 }

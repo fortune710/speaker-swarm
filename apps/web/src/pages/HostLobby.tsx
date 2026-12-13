@@ -9,6 +9,8 @@ import { Button } from "../components/ui/Button";
 import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
+import { buildJoinUrl } from "../lib/localMode";
+import { getLocalModeState } from "../lib/localModeStore";
 import { useFavorites } from "../lib/hooks/useFavorites";
 import {
   advanceTo,
@@ -123,10 +125,14 @@ export function HostLobby() {
   const joinToken = session?.joinToken ?? "";
 
   const joinUrl = useMemo(() => {
-    const origin = window.location.origin;
-    const q = new URLSearchParams({ c: code });
-    if (joinToken) q.set("t", joinToken);
-    return `${origin}/join?${q.toString()}`;
+    const local = getLocalModeState();
+    return buildJoinUrl({
+      code,
+      joinToken,
+      localMode: local.enabled,
+      relayOrigin: local.relayOrigin,
+      locationOrigin: window.location.origin,
+    });
   }, [code, joinToken]);
 
   useEffect(() => {

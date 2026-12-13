@@ -27,7 +27,7 @@ export interface SignalingClientOptions {
  */
 export class SignalingClient {
   private ws: WebSocket | null = null;
-  private readonly url: string;
+  private url: string;
   private readonly maxBackoffMs: number;
   private handlers = new Set<Handler>();
   private connectionHandlers = new Set<ConnectionHandler>();
@@ -124,6 +124,13 @@ export class SignalingClient {
       // Keep existing openWaiters across retries
       this.openSocket();
     }, delay);
+  }
+
+  /** Point at a different server (cloud vs the LAN relay). Drops the current socket. */
+  setUrl(url: string): void {
+    if (url === this.url) return;
+    this.close();
+    this.url = url;
   }
 
   onMessage(handler: Handler): () => void {
