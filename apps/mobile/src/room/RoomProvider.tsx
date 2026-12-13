@@ -12,8 +12,9 @@ import {
   useReducer,
   useRef,
 } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 
+import { createSyncLocks } from "@/android/syncLocks";
 import { configureAudioSession } from "@/audio/session";
 import { defaultSignalingUrl } from "@/config/server";
 import {
@@ -21,6 +22,7 @@ import {
   originForSignalingUrl,
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
+import { syncLocksNative } from "../../modules/swarm-audio";
 import { createPlayerPort } from "@/playback/createPlayerPort";
 import { KeepAlive } from "@/playback/KeepAlive";
 import { realTimers } from "@/playback/timers";
@@ -87,6 +89,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
         }
       },
       roomCode,
+      locks: createSyncLocks({ native: syncLocksNative, platform: Platform.OS }),
       onAudioReset: () => void configureAudioSession(),
       onChange: (playback) => dispatch({ type: "playback", playback }),
       createPlayer: () => createPlayerPort().port,

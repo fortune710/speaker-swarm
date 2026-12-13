@@ -9,6 +9,7 @@ import {
 import type { PlayerPort } from "@/playback/PlayerPort";
 import { ScheduleResolver, type ScheduleClock } from "@/playback/ScheduleResolver";
 import { realTimers, type Timers } from "@/playback/timers";
+import type { PlaybackStatus } from "@/playback/PlaybackSession";
 
 import { nowMs } from "./clock";
 
@@ -26,6 +27,8 @@ export interface RoomPlaybackOptions {
   /** The OS audio service was reset: re-apply the audio session settings. */
   onAudioReset?: () => void;
   createPlayer: () => PlayerPort;
+  /** Android wake/Wi-Fi locks; follows the playback status and is released on dispose. */
+  locks?: { update(status: PlaybackStatus): void; dispose(): void };
   now?: () => number;
   timers?: Timers;
 }
@@ -54,7 +57,10 @@ export function createRoomPlayback(opts: RoomPlaybackOptions): RoomPlayback {
     timers: opts.timers ?? realTimers,
     send: opts.send,
     isClockConfident: confident,
-    onChange: opts.onChange,
+    onChange: (state) => {
+      opts.locks?.update(state.status);
+      opts.onChange(state);
+    },
     lockScreen: { title: "Swarm Speaker", artist: `Room ${opts.roomCode}` },
     onAudioReset: opts.onAudioReset,
   });
@@ -90,6 +96,9 @@ export function createRoomPlayback(opts: RoomPlaybackOptions): RoomPlayback {
       if (now && !wasConfident) session.resync();
       wasConfident = now;
     },
-    dispose: () => session.dispose(),
+    dispose() {
+      session.dispose();
+      opts.locks?.dispose();
+    },
   };
 }

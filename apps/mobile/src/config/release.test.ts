@@ -8,7 +8,10 @@ const repo = join(root, "../..");
 const json = (p: string) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const appJson = () => json("app.json").expo;
 
-function plugin(name: string): Record<string, Record<string, unknown>> | undefined {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PluginOptions = Record<string, any>;
+
+function plugin(name: string): PluginOptions | undefined {
   const entry = appJson().plugins.find((p: unknown) => Array.isArray(p) && p[0] === name);
   return entry?.[1];
 }
@@ -142,5 +145,34 @@ describe("native audio module scaffold (Swift / Kotlin bridges)", () => {
     expect(existsSync(join(root, mod, "ios/SwarmAudio.podspec"))).toBe(true);
     expect(existsSync(join(root, mod, "android/build.gradle"))).toBe(true);
     expect(existsSync(join(root, mod, "index.ts"))).toBe(true);
+  });
+});
+
+describe("Android sync locks in the native module", () => {
+  const kotlin = () =>
+    readFileSync(
+      join(
+        root,
+        "modules/swarm-audio/android/src/main/java/app/swarmspeaker/audio/SwarmAudioModule.kt",
+      ),
+      "utf8",
+    );
+
+  test("exposes acquire and release", () => {
+    expect(kotlin()).toContain('Function("acquireSyncLocks")');
+    expect(kotlin()).toContain('Function("releaseSyncLocks")');
+  });
+
+  test("takes a partial wake lock and a Wi-Fi lock, and drops them when the module is destroyed", () => {
+    const k = kotlin();
+    expect(k).toContain("PARTIAL_WAKE_LOCK");
+    expect(k).toContain("createWifiLock");
+    expect(k).toContain("OnDestroy");
+  });
+
+  test("the typed JS surface declares the lock functions", () => {
+    const ts = readFileSync(join(root, "modules/swarm-audio/src/SwarmAudioModule.ts"), "utf8");
+    expect(ts).toContain("acquireSyncLocks");
+    expect(ts).toContain("releaseSyncLocks");
   });
 });

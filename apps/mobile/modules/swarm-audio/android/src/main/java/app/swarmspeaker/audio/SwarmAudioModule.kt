@@ -3,6 +3,8 @@ package app.swarmspeaker.audio
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -14,8 +16,47 @@ class SwarmAudioModule : Module() {
   private val audioManager: AudioManager?
     get() = appContext.reactContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
+  private var wakeLock: PowerManager.WakeLock? = null
+  private var wifiLock: WifiManager.WifiLock? = null
+
+  private fun releaseLocks() {
+    wakeLock?.takeIf { it.isHeld }?.release()
+    wifiLock?.takeIf { it.isHeld }?.release()
+    wakeLock = null
+    wifiLock = null
+  }
+
   override fun definition() = ModuleDefinition {
     Name("SwarmAudio")
+
+    // Keep the CPU and Wi-Fi radio awake while the screen is off so the drift loop and
+    // clock pings keep running. Idempotent; paired with releaseSyncLocks (and OnDestroy).
+    Function("acquireSyncLocks") {
+      val context = appContext.reactContext ?: return@Function
+      if (wakeLock?.isHeld != true) {
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "swarm:sync").apply {
+          setReferenceCounted(false)
+          acquire()
+        }
+      }
+      if (wifiLock?.isHeld != true) {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        // minSdk is 29, so the low-latency mode is always available.
+        wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "swarm:sync").apply {
+          setReferenceCounted(false)
+          acquire()
+        }
+      }
+    }
+
+    Function("releaseSyncLocks") {
+      releaseLocks()
+    }
+
+    OnDestroy {
+      releaseLocks()
+    }
 
     // Android has no public per-route output latency API; P3-05 measures it through Oboe.
     Function("getOutputLatencyMs") {

@@ -112,12 +112,17 @@ async function joinMobile(code: string, joinToken: string) {
   });
 
   clocks.push(clock);
+  const lockEvents: string[] = [];
   const backends: FakeBackend[] = [];
   const states: PlaybackState[] = [];
   const playback = createRoomPlayback({
     clock,
     origin: () => `http://127.0.0.1:${server.port}`,
     roomCode: code,
+    locks: {
+      update: (status) => lockEvents.push(status),
+      dispose: () => lockEvents.push("disposed"),
+    },
     send: (m) => client.send(m),
     onChange: (s) => states.push(s),
     createPlayer: () => {
@@ -134,7 +139,7 @@ async function joinMobile(code: string, joinToken: string) {
   clock.start();
   clock.burst();
   await until(() => clock.quality().samples >= 3);
-  return { client, clock, playback, backends, states };
+  return { client, clock, playback, backends, states, lockEvents };
 }
 
 describe("mobile playback against the real server", () => {
@@ -199,6 +204,23 @@ describe("mobile playback against the real server", () => {
     expect(seek).toBeLessThan(4500);
     early.playback.dispose();
     late.playback.dispose();
+  });
+
+  test("the sync locks follow playback and are released on dispose", async () => {
+    const host = await createHost();
+    const mobile = await joinMobile(host.created.code, host.created.joinToken);
+    const { assetId } = await host.upload();
+    await until(() => mobile.states.at(-1)?.status === "ready");
+    host.send({
+      type: "transport.play",
+      assetId,
+      hostTimeMs: mobile.clock.hostTimeNow() + 100,
+      positionMs: 0,
+    });
+    await until(() => mobile.states.at(-1)?.status === "playing");
+    expect(mobile.lockEvents).toContain("playing");
+    mobile.playback.dispose();
+    expect(mobile.lockEvents.at(-1)).toBe("disposed");
   });
 
   test("dispose stops everything", async () => {
