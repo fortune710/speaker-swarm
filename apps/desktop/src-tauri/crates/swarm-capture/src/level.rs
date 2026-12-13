@@ -8,17 +8,50 @@ pub struct Level {
 }
 
 pub struct LevelMeter {
-    _priv: (),
+    decay_db_per_s: f32,
+    held_db: f32,
+}
+
+fn to_db(x: f32) -> f32 {
+    if x > 0.0 {
+        20.0 * x.log10()
+    } else {
+        f32::NEG_INFINITY
+    }
 }
 
 impl LevelMeter {
     /// `decay_db_per_s`: how fast the held peak falls.
-    pub fn new(_decay_db_per_s: f32) -> Self {
-        todo!()
+    pub fn new(decay_db_per_s: f32) -> Self {
+        Self {
+            decay_db_per_s,
+            held_db: f32::NEG_INFINITY,
+        }
     }
+
     /// `dt_ms` is the audio duration of `samples` (interleaved, any channel count).
-    pub fn process(&mut self, _samples: &[f32], _dt_ms: f32) -> Level {
-        todo!()
+    /// Non-finite samples are ignored so one bad buffer cannot poison the meter.
+    pub fn process(&mut self, samples: &[f32], dt_ms: f32) -> Level {
+        let (mut peak, mut sum, mut n, mut clipping) = (0.0f32, 0.0f64, 0usize, false);
+        for &s in samples.iter().filter(|s| s.is_finite()) {
+            let a = s.abs();
+            peak = peak.max(a);
+            sum += (s as f64) * (s as f64);
+            n += 1;
+            clipping |= a >= 1.0;
+        }
+        let rms = if n > 0 {
+            (sum / n as f64).sqrt() as f32
+        } else {
+            0.0
+        };
+        let decayed = self.held_db - self.decay_db_per_s * dt_ms / 1000.0;
+        self.held_db = to_db(peak).max(decayed);
+        Level {
+            rms_db: to_db(rms),
+            peak_db: self.held_db,
+            clipping,
+        }
     }
 }
 
@@ -27,7 +60,9 @@ mod tests {
     use super::*;
 
     fn sine(n: usize, amp: f32) -> Vec<f32> {
-        (0..n).map(|i| amp * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48_000.0).sin()).collect()
+        (0..n)
+            .map(|i| amp * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48_000.0).sin())
+            .collect()
     }
 
     #[test]
@@ -64,9 +99,12 @@ mod tests {
         let mut m = LevelMeter::new(20.0);
         let loud = m.process(&sine(480, 1.0), 10.0).peak_db;
         let after = m.process(&[0.0; 480], 500.0); // half a second of silence
-        assert!((loud - after.peak_db - 10.0).abs() < 0.5, "loud={loud} after={after:?}");
+        assert!(
+            (loud - after.peak_db - 10.0).abs() < 0.5,
+            "loud={loud} after={after:?}"
+        );
         assert_eq!(after.rms_db, f32::NEG_INFINITY); // rms is instantaneous
-        // never decays below -inf and recovers instantly on a louder block
+                                                     // never decays below -inf and recovers instantly on a louder block
         let again = m.process(&sine(480, 1.0), 10.0).peak_db;
         assert!(again > -0.1);
     }

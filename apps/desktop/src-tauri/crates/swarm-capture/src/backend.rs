@@ -39,7 +39,10 @@ pub enum BackendEvent {
     DefaultChanged(String),
     Removed(String),
     Added(String),
-    FormatChanged { rate: u32, channels: usize },
+    FormatChanged {
+        rate: u32,
+        channels: usize,
+    },
     PermissionChanged(PermissionState),
     Error(String),
 }
@@ -83,7 +86,11 @@ pub struct FakeBackend {
 impl FakeBackend {
     pub fn new() -> Self {
         Self {
-            sources: vec![SourceInfo { id: "A".into(), name: "Speakers".into(), is_default: true }],
+            sources: vec![SourceInfo {
+                id: "A".into(),
+                name: "Speakers".into(),
+                is_default: true,
+            }],
             permission: PermissionState::Granted,
             start_calls: Vec::new(),
             stop_calls: 0,
@@ -148,7 +155,9 @@ impl CaptureBackend for FakeBackend {
         while self.scripted.first().is_some_and(|(t, _)| *t <= now_ms) {
             out.push(self.scripted.remove(0).1);
         }
-        let Some(since) = self.running_since else { return out };
+        let Some(since) = self.running_since else {
+            return out;
+        };
         if now_ms < since {
             return out;
         }
@@ -156,7 +165,10 @@ impl CaptureBackend for FakeBackend {
             self.started_emitted = true;
             out.push(BackendEvent::Started);
         }
-        if self.emit_audio {
+        if !self.emit_audio {
+            // A silent endpoint delivers nothing, but wall time still passes.
+            self.last_emit_ms = (now_ms / 10.0).floor() * 10.0;
+        } else {
             // 10 ms chunks of a 200 Hz tone at the device's native rate/layout.
             while self.last_emit_ms + 10.0 <= now_ms + 1e-9 {
                 let frames = (self.rate as f64 * 0.01).round() as usize;

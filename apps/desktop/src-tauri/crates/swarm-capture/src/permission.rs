@@ -29,27 +29,112 @@ pub enum PermAction {
 }
 
 pub struct PermissionFlow {
-    _priv: (),
+    settings_name: String,
+    deep_link: Option<String>,
+    state: PermissionState,
+    want: bool,
+    prompt_shown: bool,
 }
 
 impl PermissionFlow {
     /// `settings_name` e.g. "System Settings → Privacy & Security → Screen & System Audio Recording".
-    pub fn new(_settings_name: &str, _deep_link: Option<&str>) -> Self {
-        todo!()
+    pub fn new(settings_name: &str, deep_link: Option<&str>) -> Self {
+        Self {
+            settings_name: settings_name.to_string(),
+            deep_link: deep_link.map(str::to_string),
+            state: PermissionState::NotDetermined,
+            want: false,
+            prompt_shown: false,
+        }
     }
+
+    fn prompt(&self, kind: PermissionState) -> Prompt {
+        let (title, lead) = match kind {
+            PermissionState::NotDetermined => (
+                "Swarm Speaker needs access to system audio",
+                "To share what your computer is playing, Swarm Speaker needs permission to record system audio.",
+            ),
+            PermissionState::Revoked => (
+                "System audio access was turned off",
+                "Capture stopped because the permission was removed.",
+            ),
+            _ => (
+                "Allow Swarm Speaker to capture system audio",
+                "Swarm Speaker can't record your computer's audio without permission.",
+            ),
+        };
+        Prompt {
+            title: title.to_string(),
+            body: format!(
+                "{lead} Open {} and turn on Swarm Speaker. Capture begins automatically as soon as you do.",
+                self.settings_name
+            ),
+            action_label: if self.deep_link.is_some() { "Open Settings" } else { "OK" }.to_string(),
+            deep_link: self.deep_link.clone(),
+        }
+    }
+
     /// The user (or app) asked to start capturing.
-    pub fn request_start(&mut self, _current: PermissionState) -> Vec<PermAction> {
-        todo!()
+    pub fn request_start(&mut self, current: PermissionState) -> Vec<PermAction> {
+        self.want = true;
+        self.state = current;
+        match current {
+            PermissionState::Granted => vec![PermAction::StartCapture],
+            other => {
+                self.prompt_shown = true;
+                vec![PermAction::ShowPrompt(self.prompt(other))]
+            }
+        }
     }
+
+    /// The user cancelled / stopped the session.
+    pub fn cancel(&mut self) {
+        self.want = false;
+    }
+
     /// The OS permission state changed (or was re-polled).
-    pub fn on_state(&mut self, _new: PermissionState) -> Vec<PermAction> {
-        todo!()
+    pub fn on_state(&mut self, new: PermissionState) -> Vec<PermAction> {
+        if new == self.state {
+            return Vec::new();
+        }
+        let old = std::mem::replace(&mut self.state, new);
+        let mut out = Vec::new();
+        match new {
+            PermissionState::Granted => {
+                if std::mem::take(&mut self.prompt_shown) {
+                    out.push(PermAction::ClearPrompt);
+                }
+                if self.want {
+                    out.push(PermAction::StartCapture);
+                }
+            }
+            PermissionState::Revoked => {
+                if old == PermissionState::Granted && self.want {
+                    out.push(PermAction::StopCapture);
+                    self.prompt_shown = true;
+                    out.push(PermAction::ShowPrompt(
+                        self.prompt(PermissionState::Revoked),
+                    ));
+                }
+            }
+            PermissionState::Denied => {
+                if self.want {
+                    out.push(PermAction::StopCapture);
+                    self.prompt_shown = true;
+                    out.push(PermAction::ShowPrompt(self.prompt(PermissionState::Denied)));
+                }
+            }
+            PermissionState::NotDetermined => {}
+        }
+        out
     }
+
     pub fn state(&self) -> PermissionState {
-        todo!()
+        self.state
     }
+
     pub fn wants_capture(&self) -> bool {
-        todo!()
+        self.want
     }
 }
 
@@ -58,20 +143,30 @@ mod tests {
     use super::*;
 
     const SETTINGS: &str = "System Settings → Privacy & Security → Screen & System Audio Recording";
-    const LINK: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+    const LINK: &str =
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
     fn flow() -> PermissionFlow {
         PermissionFlow::new(SETTINGS, Some(LINK))
     }
 
     fn prompt_of(a: &[PermAction]) -> Option<&Prompt> {
-        a.iter().find_map(|x| if let PermAction::ShowPrompt(p) = x { Some(p) } else { None })
+        a.iter().find_map(|x| {
+            if let PermAction::ShowPrompt(p) = x {
+                Some(p)
+            } else {
+                None
+            }
+        })
     }
 
     #[test]
     fn granted_starts_immediately() {
         let mut f = flow();
-        assert_eq!(f.request_start(PermissionState::Granted), vec![PermAction::StartCapture]);
+        assert_eq!(
+            f.request_start(PermissionState::Granted),
+            vec![PermAction::StartCapture]
+        );
     }
 
     #[test]
@@ -80,8 +175,15 @@ mod tests {
         let a = f.request_start(PermissionState::Denied);
         assert!(!a.contains(&PermAction::StartCapture));
         let p = prompt_of(&a).expect("prompt");
-        assert!(p.body.contains(SETTINGS), "body must say where to go: {}", p.body);
-        assert!(p.body.to_lowercase().contains("restart") == false, "must not tell the user to restart");
+        assert!(
+            p.body.contains(SETTINGS),
+            "body must say where to go: {}",
+            p.body
+        );
+        assert!(
+            p.body.to_lowercase().contains("restart") == false,
+            "must not tell the user to restart"
+        );
         assert_eq!(p.deep_link.as_deref(), Some(LINK));
         assert!(!p.action_label.is_empty() && !p.title.is_empty());
     }
@@ -89,7 +191,9 @@ mod tests {
     #[test]
     fn not_determined_asks_the_user_without_claiming_denial() {
         let mut f = flow();
-        let p = prompt_of(&f.request_start(PermissionState::NotDetermined)).cloned().expect("prompt");
+        let p = prompt_of(&f.request_start(PermissionState::NotDetermined))
+            .cloned()
+            .expect("prompt");
         assert!(!p.title.to_lowercase().contains("denied"));
     }
 
@@ -105,7 +209,9 @@ mod tests {
     #[test]
     fn a_grant_nobody_asked_for_does_not_start_capture() {
         let mut f = flow();
-        assert!(!f.on_state(PermissionState::Granted).contains(&PermAction::StartCapture));
+        assert!(!f
+            .on_state(PermissionState::Granted)
+            .contains(&PermAction::StartCapture));
     }
 
     #[test]

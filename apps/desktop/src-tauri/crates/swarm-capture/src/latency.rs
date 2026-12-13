@@ -18,16 +18,24 @@ pub struct LatencyExceeded {
 }
 
 /// Device buffering: `period_frames` per period, `periods` periods in flight.
-pub fn backend_latency_ms(_period_frames: u32, _periods: u32, _rate: u32) -> f64 {
-    todo!()
+pub fn backend_latency_ms(period_frames: u32, periods: u32, rate: u32) -> f64 {
+    period_frames as f64 * periods as f64 / rate as f64 * 1000.0
 }
 
-pub fn capture_latency_ms(_i: LatencyInputs) -> f64 {
-    todo!()
+pub fn capture_latency_ms(i: LatencyInputs) -> f64 {
+    i.backend_ms + i.resampler_ms
 }
 
-pub fn check(_i: LatencyInputs) -> Result<f64, LatencyExceeded> {
-    todo!()
+pub fn check(i: LatencyInputs) -> Result<f64, LatencyExceeded> {
+    let ms = capture_latency_ms(i);
+    if ms <= CAPTURE_LATENCY_BUDGET_MS + 1e-9 {
+        Ok(ms)
+    } else {
+        Err(LatencyExceeded {
+            measured_ms: ms,
+            limit_ms: CAPTURE_LATENCY_BUDGET_MS,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -43,14 +51,26 @@ mod tests {
 
     #[test]
     fn typical_configurations_fit_the_budget() {
-        let l = check(LatencyInputs { backend_ms: backend_latency_ms(480, 2, 48_000), resampler_ms: 1.0 }).unwrap();
+        let l = check(LatencyInputs {
+            backend_ms: backend_latency_ms(480, 2, 48_000),
+            resampler_ms: 1.0,
+        })
+        .unwrap();
         assert!((l - 21.0).abs() < 1e-9);
-        assert!(check(LatencyInputs { backend_ms: 29.0, resampler_ms: 1.0 }).is_ok()); // exactly 30
+        assert!(check(LatencyInputs {
+            backend_ms: 29.0,
+            resampler_ms: 1.0
+        })
+        .is_ok()); // exactly 30
     }
 
     #[test]
     fn over_budget_is_reported_with_numbers() {
-        let e = check(LatencyInputs { backend_ms: backend_latency_ms(480, 3, 48_000), resampler_ms: 1.0 }).unwrap_err();
+        let e = check(LatencyInputs {
+            backend_ms: backend_latency_ms(480, 3, 48_000),
+            resampler_ms: 1.0,
+        })
+        .unwrap_err();
         assert!((e.measured_ms - 31.0).abs() < 1e-9);
         assert_eq!(e.limit_ms, 30.0);
         assert!(e.to_string().contains("31.0"));

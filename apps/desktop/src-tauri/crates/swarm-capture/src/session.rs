@@ -2,13 +2,15 @@
 //! level meter, with device recovery, permission handling, self-exclusion and
 //! silence continuity so nodes never see a recovery as a transmission outage.
 
-use crate::backend::{CaptureBackend, SourceInfo};
-use crate::device_watch::WatchConfig;
+use crate::backend::{BackendEvent, CaptureBackend, RawBuffer, SourceInfo, StartParams};
+use crate::device_watch::{Action, DeviceEvent, DeviceWatch, WatchConfig, WatchState};
 use crate::exclusion::ExclusionPolicy;
-use crate::latency::LatencyExceeded;
-use crate::level::Level;
-use crate::packetizer::Frame;
-use crate::permission::Prompt;
+use crate::format::{downmix_to_stereo, Resampler};
+use crate::latency::{self, LatencyExceeded, LatencyInputs};
+use crate::level::{Level, LevelMeter};
+use crate::packetizer::{Frame, Packetizer};
+use crate::permission::{PermAction, PermissionFlow, PermissionState, Prompt};
+use crate::{CaptureError, CHANNELS, FRAME_MS, SAMPLE_RATE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
@@ -36,46 +38,328 @@ pub struct SessionConfig {
     pub permission_deep_link: Option<String>,
 }
 
+/// Real audio older than this is never "late" — wait this long before deciding
+/// a quiet backend has nothing to say and filling the timeline with silence.
+const FILL_AFTER_QUIET_MS: f64 = 60.0;
+/// Keep silence this far behind wall time so late OS buffers can still win.
+const FILL_HOLD_MS: f64 = 40.0;
+/// Longest gap we will paper over with catch-up silence; beyond it the
+/// packetizer re-anchors and flags a discontinuity.
+const MAX_CATCH_UP_MS: f64 = 1000.0;
+
 pub struct CaptureSession<B: CaptureBackend> {
-    _b: B,
-    _cfg: SessionConfig,
+    backend: B,
+    cfg: SessionConfig,
+    watch: DeviceWatch,
+    perm: PermissionFlow,
+    packetizer: Packetizer,
+    meter: LevelMeter,
+    resampler: Option<((u32, usize), Resampler)>,
+    state: SessionState,
+    wanted: bool,
+    needs_permission: bool,
+    last_data_ms: Option<f64>,
+    /// Outputs produced while executing actions outside a tick (e.g. a start error).
+    pending_outputs: Vec<Output>,
 }
 
 impl<B: CaptureBackend> CaptureSession<B> {
-    pub fn new(_backend: B, _cfg: SessionConfig) -> Self {
-        todo!()
+    pub fn new(backend: B, cfg: SessionConfig) -> Self {
+        let watch = DeviceWatch::new(cfg.watch.clone());
+        let perm = PermissionFlow::new(
+            &cfg.permission_settings_name,
+            cfg.permission_deep_link.as_deref(),
+        );
+        Self {
+            backend,
+            cfg,
+            watch,
+            perm,
+            packetizer: Packetizer::new(),
+            meter: LevelMeter::new(20.0),
+            resampler: None,
+            state: SessionState::Idle,
+            wanted: false,
+            needs_permission: false,
+            last_data_ms: None,
+            pending_outputs: Vec::new(),
+        }
     }
-    pub fn start(&mut self, _now: f64) -> Vec<Output> {
-        todo!()
+
+    pub fn start(&mut self, now: f64) -> Vec<Output> {
+        let mut out = Vec::new();
+        self.wanted = true;
+        let acts = self.perm.request_start(self.backend.permission());
+        self.exec_perm(now, acts, &mut out);
+        self.sync_state(&mut out);
+        out
     }
+
     pub fn stop(&mut self, _now: f64) -> Vec<Output> {
-        todo!()
+        let mut out = Vec::new();
+        self.wanted = false;
+        self.needs_permission = false;
+        self.perm.cancel();
+        let acts = self.watch.stop();
+        self.exec_watch(0.0, acts);
+        self.sync_state(&mut out);
+        out
     }
+
     /// Switch source without tearing the session down (DEF-220 "source switching without restart").
-    pub fn select_source(&mut self, _now: f64, _id: Option<String>) -> Vec<Output> {
-        todo!()
+    pub fn select_source(&mut self, now: f64, id: Option<String>) -> Vec<Output> {
+        self.cfg.device = id;
+        let mut out = Vec::new();
+        if self.wanted && !self.needs_permission {
+            let stop = self.watch.stop();
+            self.exec_watch(now, stop);
+            self.begin_capture(now);
+        }
+        self.sync_state(&mut out);
+        out
     }
-    pub fn tick(&mut self, _now: f64) -> Vec<Output> {
-        todo!()
+
+    pub fn tick(&mut self, now: f64) -> Vec<Output> {
+        let mut out = Vec::new();
+        for ev in self.backend.poll(now) {
+            self.on_backend_event(now, ev, &mut out);
+        }
+        let acts = self.watch.tick(now);
+        self.exec_watch(now, acts);
+        self.fill_silence(now, &mut out);
+        self.sync_state(&mut out);
+        out
     }
+
     pub fn state(&self) -> SessionState {
-        todo!()
+        self.state
     }
+
     pub fn sources(&self) -> Vec<SourceInfo> {
-        todo!()
+        self.backend.list_sources()
     }
+
     pub fn backend(&self) -> &B {
-        todo!()
+        &self.backend
     }
+
     pub fn backend_mut(&mut self) -> &mut B {
-        todo!()
+        &mut self.backend
     }
+
     /// Capture-side latency: device buffering + resampler delay, checked against 30 ms.
     pub fn latency_ms(&self) -> Result<f64, LatencyExceeded> {
-        todo!()
+        let resampler_ms = self
+            .resampler
+            .as_ref()
+            .map_or(0.0, |(_, r)| r.delay_frames() * 1000.0 / SAMPLE_RATE as f64);
+        latency::check(LatencyInputs {
+            backend_ms: self.backend.device_latency_ms(),
+            resampler_ms,
+        })
     }
+
     pub fn last_recovery_ms(&self) -> Option<f64> {
-        todo!()
+        self.watch.last_recovery_ms()
+    }
+
+    // ───────────── internals ─────────────
+
+    fn begin_capture(&mut self, now: f64) {
+        let acts = self.watch.begin(now, self.cfg.device.clone());
+        self.exec_watch(now, acts);
+    }
+
+    fn exec_perm(&mut self, now: f64, acts: Vec<PermAction>, out: &mut Vec<Output>) {
+        for a in acts {
+            match a {
+                PermAction::StartCapture => {
+                    self.needs_permission = false;
+                    self.begin_capture(now);
+                }
+                PermAction::StopCapture => {
+                    let w = self.watch.stop();
+                    self.exec_watch(now, w);
+                }
+                PermAction::ShowPrompt(p) => {
+                    self.needs_permission = true;
+                    out.push(Output::Prompt(p));
+                }
+                PermAction::ClearPrompt => out.push(Output::ClearPrompt),
+            }
+        }
+    }
+
+    fn exec_watch(&mut self, now: f64, acts: Vec<Action>) {
+        for a in acts {
+            match a {
+                Action::Stop => self.backend.stop(),
+                Action::Start { device } | Action::Restart { device } => {
+                    self.backend.stop();
+                    let params = StartParams {
+                        device,
+                        exclude_own: self.cfg.exclusion.enabled,
+                        own_pid: self.cfg.exclusion.own_pid,
+                    };
+                    match self.backend.start(&params, now) {
+                        Ok(()) => {}
+                        Err(CaptureError::PermissionDenied) => {
+                            let w = self.watch.stop();
+                            for x in w {
+                                if x == Action::Stop {
+                                    self.backend.stop();
+                                }
+                            }
+                            let acts = self.perm.on_state(PermissionState::Denied);
+                            let mut sink = Vec::new();
+                            self.exec_perm(now, acts, &mut sink);
+                            self.pending_outputs.extend(sink);
+                        }
+                        Err(e) => {
+                            let more = self
+                                .watch
+                                .on_event(now, DeviceEvent::StreamError(e.to_string()));
+                            self.exec_watch(now, more);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_backend_event(&mut self, now: f64, ev: BackendEvent, out: &mut Vec<Output>) {
+        match ev {
+            BackendEvent::Started => {
+                let a = self.watch.on_event(now, DeviceEvent::DataFlowing);
+                self.exec_watch(now, a);
+            }
+            BackendEvent::Buffer(raw) => {
+                let a = self.watch.on_event(now, DeviceEvent::DataFlowing);
+                self.exec_watch(now, a);
+                self.on_buffer(now, raw, out);
+            }
+            BackendEvent::DefaultChanged(d) => {
+                self.watch_event(now, DeviceEvent::DefaultChanged(d))
+            }
+            BackendEvent::Removed(d) => self.watch_event(now, DeviceEvent::Removed(d)),
+            BackendEvent::Added(d) => self.watch_event(now, DeviceEvent::Added(d)),
+            BackendEvent::FormatChanged { rate, channels } => {
+                self.watch_event(now, DeviceEvent::FormatChanged { rate, channels })
+            }
+            BackendEvent::Error(e) => self.watch_event(now, DeviceEvent::StreamError(e)),
+            BackendEvent::PermissionChanged(p) => {
+                let acts = self.perm.on_state(p);
+                self.exec_perm(now, acts, out);
+            }
+        }
+        out.append(&mut self.pending_outputs);
+    }
+
+    fn watch_event(&mut self, now: f64, ev: DeviceEvent) {
+        let a = self.watch.on_event(now, ev);
+        self.exec_watch(now, a);
+    }
+
+    fn on_buffer(&mut self, now: f64, raw: RawBuffer, out: &mut Vec<Output>) {
+        if raw.rate == 0
+            || raw.channels == 0
+            || raw.data.is_empty()
+            || !raw.data.len().is_multiple_of(raw.channels)
+        {
+            return;
+        }
+        // Excluded or corrupt audio becomes silence of the same length so the
+        // timeline (and therefore every node's playout) is unaffected.
+        let allowed = self.cfg.exclusion.allows(&raw.origin);
+        let data: Vec<f32> = raw
+            .data
+            .iter()
+            .map(|&s| if allowed && s.is_finite() { s } else { 0.0 })
+            .collect();
+        let Ok(stereo) = downmix_to_stereo(&data, raw.channels) else {
+            return;
+        };
+        let key = (raw.rate, raw.channels);
+        if self.resampler.as_ref().map(|(k, _)| *k) != Some(key) {
+            self.resampler = Some((key, Resampler::new(raw.rate, SAMPLE_RATE, CHANNELS)));
+        }
+        let pcm = self.resampler.as_mut().unwrap().1.process(&stereo);
+        self.last_data_ms = Some(now);
+
+        // If silence filling ran ahead of this buffer's start, close the gap with
+        // whole silent frames so stamps stay exactly 20 ms apart.
+        if let Some(next) = self.packetizer.next_capture_ms() {
+            let gap = raw.host_ms - next;
+            if (FRAME_MS as f64..=MAX_CATCH_UP_MS).contains(&gap) {
+                let frames = self
+                    .packetizer
+                    .push_silence((gap / FRAME_MS as f64) as usize);
+                self.emit(frames, out);
+            }
+        }
+        let frames = self.packetizer.push(&pcm, raw.host_ms);
+        self.emit(frames, out);
+    }
+
+    fn emit(&mut self, frames: Vec<Frame>, out: &mut Vec<Output>) {
+        for mut f in frames {
+            if !f.silence && f.samples.iter().all(|s| *s == 0.0) {
+                f.silence = true;
+            }
+            out.push(Output::Level(
+                self.meter.process(&f.samples, FRAME_MS as f32),
+            ));
+            out.push(Output::Frame(f));
+        }
+    }
+
+    /// Nothing arrived (silent loopback endpoint, device switching, no device):
+    /// keep the stream alive with DTX silence so nodes never see an outage.
+    fn fill_silence(&mut self, now: f64, out: &mut Vec<Output>) {
+        let active = self.wanted
+            && !self.needs_permission
+            && matches!(
+                self.watch.state(),
+                WatchState::Capturing | WatchState::Recovering | WatchState::NoDevice
+            );
+        if !active {
+            return;
+        }
+        if self
+            .last_data_ms
+            .is_some_and(|t| now - t < FILL_AFTER_QUIET_MS)
+        {
+            return;
+        }
+        self.packetizer.ensure_anchor(now);
+        let mut frames = Vec::new();
+        while let Some(next) = self.packetizer.next_capture_ms() {
+            if next + FRAME_MS as f64 > now - FILL_HOLD_MS {
+                break;
+            }
+            frames.extend(self.packetizer.push_silence(1));
+        }
+        self.emit(frames, out);
+    }
+
+    fn sync_state(&mut self, out: &mut Vec<Output>) {
+        out.append(&mut self.pending_outputs);
+        let next = if !self.wanted {
+            SessionState::Idle
+        } else if self.needs_permission {
+            SessionState::NeedsPermission
+        } else {
+            match self.watch.state() {
+                WatchState::Capturing => SessionState::Capturing,
+                WatchState::Recovering => SessionState::Recovering,
+                WatchState::NoDevice => SessionState::NoDevice,
+                WatchState::Stopped => SessionState::Idle,
+            }
+        };
+        if next != self.state {
+            self.state = next;
+            out.push(Output::State(next));
+        }
     }
 }
 
@@ -95,7 +379,10 @@ mod tests {
             exclusion: ExclusionPolicy::new(4242),
             watch: WatchConfig::default(),
             permission_settings_name: SETTINGS.into(),
-            permission_deep_link: Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture".into()),
+            permission_deep_link: Some(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                    .into(),
+            ),
         }
     }
 
@@ -131,7 +418,13 @@ mod tests {
 
     fn started(b: FakeBackend) -> (CaptureSession<FakeBackend>, Run) {
         let mut s = CaptureSession::new(b, cfg());
-        let mut run = Run { frames: vec![], levels: vec![], states: vec![], prompts: vec![], clears: 0 };
+        let mut run = Run {
+            frames: vec![],
+            levels: vec![],
+            states: vec![],
+            prompts: vec![],
+            clears: 0,
+        };
         let out = s.start(0.0);
         collect(&mut run, 0.0, out);
         (s, run)
@@ -139,9 +432,18 @@ mod tests {
 
     fn assert_continuous(frames: &[Frame]) {
         for w in frames.windows(2) {
-            assert_eq!(w[1].seq, w[0].seq.wrapping_add(1), "seq gap at {}", w[1].seq);
+            assert_eq!(
+                w[1].seq,
+                w[0].seq.wrapping_add(1),
+                "seq gap at {}",
+                w[1].seq
+            );
             let dt = w[1].capture_host_ms - w[0].capture_host_ms;
-            assert!((dt - 20.0).abs() < 0.5, "timeline step {dt} at seq {}", w[1].seq);
+            assert!(
+                (dt - 20.0).abs() < 0.5,
+                "timeline step {dt} at seq {}",
+                w[1].seq
+            );
         }
     }
 
@@ -151,10 +453,16 @@ mod tests {
         drive(&mut s, &mut run, 0.0, 1000.0);
         assert_eq!(s.state(), SessionState::Capturing);
         assert!(run.frames.len() >= 45, "{}", run.frames.len());
-        assert!(run.frames.iter().all(|f| f.samples.len() == FRAME_SAMPLES * CHANNELS && !f.silence));
+        assert!(run
+            .frames
+            .iter()
+            .all(|f| f.samples.len() == FRAME_SAMPLES * CHANNELS && !f.silence));
         assert_continuous(&run.frames);
         let loud = run.levels.iter().filter(|l| l.peak_db > -7.0).count();
-        assert!(loud > 20, "level meter should show the 0.5-amplitude tone (-6 dBFS)");
+        assert!(
+            loud > 20,
+            "level meter should show the 0.5-amplitude tone (-6 dBFS)"
+        );
     }
 
     #[test]
@@ -165,7 +473,10 @@ mod tests {
         let (mut s, mut run) = started(b);
         drive(&mut s, &mut run, 0.0, 1000.0);
         assert!(run.frames.len() >= 44);
-        assert!(run.frames.iter().all(|f| f.samples.len() == FRAME_SAMPLES * CHANNELS));
+        assert!(run
+            .frames
+            .iter()
+            .all(|f| f.samples.len() == FRAME_SAMPLES * CHANNELS));
         assert_continuous(&run.frames);
     }
 
@@ -183,8 +494,14 @@ mod tests {
         // The gap is filled with DTX silence so the stream timeline never breaks.
         assert_continuous(&run.frames);
         let silent = run.frames.iter().filter(|f| f.silence).count();
-        assert!(silent >= 20, "expected ~600 ms of silence frames, got {silent}");
-        assert!(run.states.iter().any(|(_, st)| *st == SessionState::Recovering));
+        assert!(
+            silent >= 20,
+            "expected ~600 ms of silence frames, got {silent}"
+        );
+        assert!(run
+            .states
+            .iter()
+            .any(|(t, st)| *t >= 1000.0 && *st == SessionState::Recovering));
         // and audio is back afterwards
         assert!(run.frames.iter().rev().take(20).all(|f| !f.silence));
     }
@@ -193,7 +510,10 @@ mod tests {
     fn a_burst_of_device_notifications_restarts_capture_once() {
         let mut b = FakeBackend::new();
         for (i, d) in ["B", "C", "B", "D", "E"].iter().enumerate() {
-            b.script(1000.0 + i as f64 * 20.0, BackendEvent::DefaultChanged((*d).into()));
+            b.script(
+                1000.0 + i as f64 * 20.0,
+                BackendEvent::DefaultChanged((*d).into()),
+            );
         }
         let (mut s, mut run) = started(b);
         drive(&mut s, &mut run, 0.0, 3000.0);
@@ -208,8 +528,16 @@ mod tests {
         b.emit_audio = false;
         let (mut s, mut run) = started(b);
         drive(&mut s, &mut run, 0.0, 2000.0);
-        assert_eq!(s.state(), SessionState::Capturing, "silence is not a failure");
-        assert_eq!(s.backend().start_calls.len(), 1, "must not restart a healthy silent endpoint");
+        assert_eq!(
+            s.state(),
+            SessionState::Capturing,
+            "silence is not a failure"
+        );
+        assert_eq!(
+            s.backend().start_calls.len(),
+            1,
+            "must not restart a healthy silent endpoint"
+        );
         assert!(run.frames.len() >= 90, "{}", run.frames.len());
         assert!(run.frames.iter().all(|f| f.silence));
         assert_continuous(&run.frames);
@@ -238,21 +566,33 @@ mod tests {
         assert!(!s.backend().is_running());
         drive(&mut s, &mut run, 2510.0, 4500.0);
         assert_eq!(s.state(), SessionState::Capturing);
-        assert_eq!(s.backend().start_calls.last().unwrap().as_deref(), Some("C"));
+        assert_eq!(
+            s.backend().start_calls.last().unwrap().as_deref(),
+            Some("C")
+        );
         assert_continuous(&run.frames);
     }
 
     #[test]
     fn format_change_mid_capture_reinitialises_and_keeps_48k_stereo_output() {
         let mut b = FakeBackend::new();
-        b.script(1000.0, BackendEvent::FormatChanged { rate: 96_000, channels: 6 });
+        b.script(
+            1000.0,
+            BackendEvent::FormatChanged {
+                rate: 96_000,
+                channels: 6,
+            },
+        );
         let (mut s, mut run) = started(b);
         drive(&mut s, &mut run, 0.0, 1100.0);
         s.backend_mut().rate = 96_000;
         s.backend_mut().channels = 6;
         drive(&mut s, &mut run, 1110.0, 3000.0);
         assert_eq!(s.state(), SessionState::Capturing);
-        assert!(run.frames.iter().all(|f| f.samples.len() == FRAME_SAMPLES * CHANNELS));
+        assert!(run
+            .frames
+            .iter()
+            .all(|f| f.samples.len() == FRAME_SAMPLES * CHANNELS));
         assert_continuous(&run.frames);
     }
 
@@ -263,7 +603,10 @@ mod tests {
         let (mut s, mut run) = started(b);
         drive(&mut s, &mut run, 0.0, 1000.0);
         assert!(!run.frames.is_empty());
-        assert!(run.frames.iter().all(|f| f.silence), "own audio must never reach the stream");
+        assert!(
+            run.frames.iter().all(|f| f.silence),
+            "own audio must never reach the stream"
+        );
         assert!(run.levels.iter().all(|l| l.peak_db == f32::NEG_INFINITY));
     }
 
@@ -289,7 +632,10 @@ mod tests {
         assert!(run.frames.is_empty());
         // user flips the switch in System Settings
         s.backend_mut().permission = PermissionState::Granted;
-        s.backend_mut().script(600.0, BackendEvent::PermissionChanged(PermissionState::Granted));
+        s.backend_mut().script(
+            600.0,
+            BackendEvent::PermissionChanged(PermissionState::Granted),
+        );
         drive(&mut s, &mut run, 510.0, 1500.0);
         assert_eq!(s.state(), SessionState::Capturing);
         assert_eq!(run.clears, 1);
@@ -308,7 +654,10 @@ mod tests {
     #[test]
     fn permission_revoked_mid_capture_stops_cleanly_with_a_prompt() {
         let mut b = FakeBackend::new();
-        b.script(1000.0, BackendEvent::PermissionChanged(PermissionState::Revoked));
+        b.script(
+            1000.0,
+            BackendEvent::PermissionChanged(PermissionState::Revoked),
+        );
         let (mut s, mut run) = started(b);
         drive(&mut s, &mut run, 0.0, 1500.0);
         assert_eq!(s.state(), SessionState::NeedsPermission);
@@ -327,7 +676,8 @@ mod tests {
         assert_eq!(s.backend().start_calls, vec![None, Some("B".into())]);
         assert_continuous(&run.frames);
         // pinned now: a default change must not move us
-        s.backend_mut().script(2100.0, BackendEvent::DefaultChanged("Z".into()));
+        s.backend_mut()
+            .script(2100.0, BackendEvent::DefaultChanged("Z".into()));
         drive(&mut s, &mut run, 2010.0, 3500.0);
         assert_eq!(s.backend().start_calls.len(), 2);
     }
@@ -360,11 +710,23 @@ mod tests {
         let (mut s, mut run) = started(FakeBackend::new());
         s.backend_mut().script(
             50.0,
-            BackendEvent::Buffer(RawBuffer { host_ms: 50.0, data: vec![f32::NAN; 7], rate: 0, channels: 0, origin: Origin::System }),
+            BackendEvent::Buffer(RawBuffer {
+                host_ms: 50.0,
+                data: vec![f32::NAN; 7],
+                rate: 0,
+                channels: 0,
+                origin: Origin::System,
+            }),
         );
         s.backend_mut().script(
             60.0,
-            BackendEvent::Buffer(RawBuffer { host_ms: 60.0, data: vec![], rate: 48_000, channels: 2, origin: Origin::System }),
+            BackendEvent::Buffer(RawBuffer {
+                host_ms: 60.0,
+                data: vec![],
+                rate: 48_000,
+                channels: 2,
+                origin: Origin::System,
+            }),
         );
         drive(&mut s, &mut run, 0.0, 500.0);
         assert_eq!(s.state(), SessionState::Capturing);

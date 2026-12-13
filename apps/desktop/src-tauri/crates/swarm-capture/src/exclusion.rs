@@ -20,16 +20,31 @@ pub struct ExclusionPolicy {
 }
 
 impl ExclusionPolicy {
-    pub fn new(_own_pid: u32) -> Self {
-        todo!()
+    pub fn new(own_pid: u32) -> Self {
+        Self {
+            enabled: true,
+            own_pid,
+            own_endpoints: Vec::new(),
+        }
     }
+
     /// True if audio from `origin` may be captured.
-    pub fn allows(&self, _origin: &Origin) -> bool {
-        todo!()
+    pub fn allows(&self, origin: &Origin) -> bool {
+        if !self.enabled {
+            return true;
+        }
+        match origin {
+            Origin::Process(pid) => *pid != self.own_pid,
+            Origin::Endpoint(id) => !self.own_endpoints.contains(id),
+            Origin::System => true,
+        }
     }
+
     /// Filter a list of sources (by endpoint id) before capture starts.
-    pub fn filter_endpoints<'a>(&self, _ids: &'a [String]) -> Vec<&'a String> {
-        todo!()
+    pub fn filter_endpoints<'a>(&self, ids: &'a [String]) -> Vec<&'a String> {
+        ids.iter()
+            .filter(|id| self.allows(&Origin::Endpoint((*id).clone())))
+            .collect()
     }
 }
 
@@ -58,7 +73,10 @@ mod tests {
         p.own_endpoints.push("swarm-sink.monitor".into());
         assert!(!p.allows(&Origin::Endpoint("swarm-sink.monitor".into())));
         assert!(p.allows(&Origin::Endpoint("alsa_output.pci.monitor".into())));
-        let ids = vec!["swarm-sink.monitor".to_string(), "alsa_output.pci.monitor".to_string()];
+        let ids = vec![
+            "swarm-sink.monitor".to_string(),
+            "alsa_output.pci.monitor".to_string(),
+        ];
         assert_eq!(p.filter_endpoints(&ids), vec![&ids[1]]);
     }
 
