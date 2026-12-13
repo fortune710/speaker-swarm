@@ -14,6 +14,7 @@ pub mod format;
 pub mod latency;
 pub mod level;
 pub mod linux;
+pub mod linux_cli;
 pub mod mac;
 pub mod opus;
 pub mod packetizer;
