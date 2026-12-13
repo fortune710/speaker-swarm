@@ -1,0 +1,277 @@
+//! Windows WASAPI-loopback adapter logic (DEF-219). Pure Rust over [`WinApi`]
+//! so it is tested on every runner; the real COM implementation is validated on
+//! Windows 10/11 hardware (docs/capture-acceptance.md).
+
+use crate::backend::{BackendEvent, CaptureBackend, RawBuffer, SourceInfo, StartParams};
+use crate::exclusion::Origin;
+use crate::permission::PermissionState;
+use crate::CaptureError;
+
+/// Process-loopback exclusion (`AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`) needs Windows 10 2004.
+pub const PROCESS_LOOPBACK_MIN_BUILD: u32 = 19_041;
+/// Windows 10 RTM; older builds are out of scope.
+pub const MIN_BUILD: u32 = 10_240;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum WinError {
+    /// The endpoint is in exclusive mode; loopback cannot capture it.
+    ExclusiveMode,
+    DeviceInvalidated,
+    AccessDenied,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum WinEvent {
+    Packet { host_ms: f64, data: Vec<f32>, rate: u32, channels: usize },
+    DefaultRenderChanged(String),
+    FormatChanged { rate: u32, channels: usize },
+    EndpointInvalidated(String),
+    AudioServiceRestarted,
+}
+
+pub trait WinApi {
+    fn build_number(&self) -> u32;
+    /// COM must be initialised once per capture thread.
+    fn init_com(&mut self) -> Result<(), WinError>;
+    fn uninit_com(&mut self);
+    fn endpoints(&self) -> Vec<SourceInfo>;
+    fn default_endpoint(&self) -> Option<String>;
+    fn open_loopback(&mut self, endpoint: &str, exclude_pid: Option<u32>) -> Result<(), WinError>;
+    fn close_loopback(&mut self);
+    fn poll(&mut self) -> Vec<WinEvent>;
+    fn device_latency_ms(&self) -> f64;
+}
+
+pub struct WinBackend<A: WinApi> {
+    _api: A,
+}
+
+impl<A: WinApi> WinBackend<A> {
+    pub fn new(_api: A) -> Self {
+        todo!()
+    }
+    pub fn api(&self) -> &A {
+        todo!()
+    }
+    pub fn api_mut(&mut self) -> &mut A {
+        todo!()
+    }
+    /// Whether our own output can be excluded at the API level on this build.
+    pub fn exclusion_supported(&self) -> bool {
+        todo!()
+    }
+    /// Release COM; call when the capture thread ends.
+    pub fn shutdown(&mut self) {
+        todo!()
+    }
+}
+
+impl<A: WinApi> CaptureBackend for WinBackend<A> {
+    fn list_sources(&self) -> Vec<SourceInfo> {
+        todo!()
+    }
+    fn permission(&self) -> PermissionState {
+        todo!()
+    }
+    fn start(&mut self, _p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
+        todo!()
+    }
+    fn stop(&mut self) {
+        todo!()
+    }
+    fn poll(&mut self, _now_ms: f64) -> Vec<BackendEvent> {
+        todo!()
+    }
+    fn device_latency_ms(&self) -> f64 {
+        todo!()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub struct MockWin {
+        pub build: u32,
+        pub com_depth: i32,
+        pub opened: Vec<(String, Option<u32>)>,
+        pub open_live: usize,
+        pub fail_open: Option<WinError>,
+        pub events: Vec<WinEvent>,
+        pub default: Option<String>,
+    }
+
+    impl MockWin {
+        pub fn new(build: u32) -> Self {
+            Self { build, com_depth: 0, opened: vec![], open_live: 0, fail_open: None, events: vec![], default: Some("spk".into()) }
+        }
+    }
+
+    impl WinApi for MockWin {
+        fn build_number(&self) -> u32 {
+            self.build
+        }
+        fn init_com(&mut self) -> Result<(), WinError> {
+            self.com_depth += 1;
+            Ok(())
+        }
+        fn uninit_com(&mut self) {
+            self.com_depth -= 1;
+        }
+        fn endpoints(&self) -> Vec<SourceInfo> {
+            vec![
+                SourceInfo { id: "spk".into(), name: "Speakers".into(), is_default: true },
+                SourceInfo { id: "hp".into(), name: "Headphones".into(), is_default: false },
+            ]
+        }
+        fn default_endpoint(&self) -> Option<String> {
+            self.default.clone()
+        }
+        fn open_loopback(&mut self, e: &str, ex: Option<u32>) -> Result<(), WinError> {
+            self.opened.push((e.to_string(), ex));
+            match self.fail_open.clone() {
+                Some(err) => Err(err),
+                None => {
+                    self.open_live += 1;
+                    Ok(())
+                }
+            }
+        }
+        fn close_loopback(&mut self) {
+            self.open_live = self.open_live.saturating_sub(1);
+        }
+        fn poll(&mut self) -> Vec<WinEvent> {
+            std::mem::take(&mut self.events)
+        }
+        fn device_latency_ms(&self) -> f64 {
+            10.0
+        }
+    }
+
+    fn params() -> StartParams {
+        StartParams { device: None, exclude_own: true, own_pid: 4242 }
+    }
+
+    #[test]
+    fn captures_the_default_render_endpoint_in_shared_mode() {
+        let mut b = WinBackend::new(MockWin::new(22_631));
+        b.start(&params(), 0.0).unwrap();
+        assert_eq!(b.api().opened, vec![("spk".to_string(), Some(4242))]);
+    }
+
+    #[test]
+    fn a_selected_endpoint_wins_over_the_default() {
+        let mut b = WinBackend::new(MockWin::new(22_631));
+        b.start(&StartParams { device: Some("hp".into()), ..params() }, 0.0).unwrap();
+        assert_eq!(b.api().opened[0].0, "hp");
+    }
+
+    #[test]
+    fn windows_10_2004_and_later_exclude_our_process_older_builds_report_the_limitation() {
+        for (build, ok) in [(19_041, true), (19_045, true), (22_631, true), (18_363, false), (10_240, false)] {
+            let mut b = WinBackend::new(MockWin::new(build));
+            assert_eq!(b.exclusion_supported(), ok, "build {build}");
+            b.start(&params(), 0.0).unwrap();
+            assert_eq!(b.api().opened[0].1.is_some(), ok, "build {build}");
+        }
+    }
+
+    #[test]
+    fn exclusion_off_never_passes_a_pid() {
+        let mut b = WinBackend::new(MockWin::new(22_631));
+        b.start(&StartParams { exclude_own: false, ..params() }, 0.0).unwrap();
+        assert_eq!(b.api().opened[0].1, None);
+    }
+
+    #[test]
+    fn builds_before_windows_10_are_unsupported() {
+        let mut b = WinBackend::new(MockWin::new(9_600));
+        assert!(matches!(b.start(&params(), 0.0), Err(CaptureError::Unsupported(_))));
+        assert!(b.api().opened.is_empty());
+    }
+
+    #[test]
+    fn exclusive_mode_is_a_clear_actionable_error() {
+        let mut m = MockWin::new(22_631);
+        m.fail_open = Some(WinError::ExclusiveMode);
+        let mut b = WinBackend::new(m);
+        match b.start(&params(), 0.0) {
+            Err(CaptureError::Backend(msg)) => {
+                assert!(msg.to_lowercase().contains("exclusive"), "{msg}");
+                assert!(msg.contains("Allow applications to take exclusive control"), "{msg}");
+            }
+            r => panic!("{r:?}"),
+        }
+    }
+
+    #[test]
+    fn error_mapping() {
+        for (e, want) in [
+            (WinError::AccessDenied, CaptureError::PermissionDenied),
+            (WinError::DeviceInvalidated, CaptureError::NoDevice),
+        ] {
+            let mut m = MockWin::new(22_631);
+            m.fail_open = Some(e);
+            assert_eq!(WinBackend::new(m).start(&params(), 0.0), Err(want));
+        }
+    }
+
+    #[test]
+    fn no_default_endpoint_and_no_selection_is_no_device() {
+        let mut m = MockWin::new(22_631);
+        m.default = None;
+        assert_eq!(WinBackend::new(m).start(&params(), 0.0), Err(CaptureError::NoDevice));
+    }
+
+    #[test]
+    fn com_is_initialised_once_and_released_on_shutdown() {
+        let mut b = WinBackend::new(MockWin::new(22_631));
+        b.start(&params(), 0.0).unwrap();
+        b.start(&params(), 1.0).unwrap(); // restart on the same thread
+        assert_eq!(b.api().com_depth, 1);
+        b.stop();
+        assert_eq!(b.api().com_depth, 1, "stop keeps COM for a quick restart");
+        b.shutdown();
+        b.shutdown();
+        assert_eq!(b.api().com_depth, 0);
+    }
+
+    #[test]
+    fn restart_closes_the_previous_loopback_first() {
+        let mut b = WinBackend::new(MockWin::new(22_631));
+        b.start(&params(), 0.0).unwrap();
+        b.start(&params(), 1.0).unwrap();
+        assert_eq!(b.api().open_live, 1);
+        b.stop();
+        assert_eq!(b.api().open_live, 0);
+    }
+
+    #[test]
+    fn events_translate_including_bluetooth_hfp_mono_16k() {
+        let mut m = MockWin::new(22_631);
+        m.events = vec![
+            WinEvent::Packet { host_ms: 1.0, data: vec![0.1; 160], rate: 16_000, channels: 1 },
+            WinEvent::DefaultRenderChanged("hp".into()),
+            WinEvent::FormatChanged { rate: 44_100, channels: 6 },
+            WinEvent::EndpointInvalidated("spk".into()),
+            WinEvent::AudioServiceRestarted,
+        ];
+        let mut b = WinBackend::new(m);
+        b.start(&params(), 0.0).unwrap();
+        let ev = b.poll(2.0);
+        assert!(ev.iter().any(|e| matches!(e, BackendEvent::Buffer(RawBuffer { rate: 16_000, channels: 1, origin: Origin::System, .. }))));
+        assert!(ev.contains(&BackendEvent::DefaultChanged("hp".into())));
+        assert!(ev.contains(&BackendEvent::FormatChanged { rate: 44_100, channels: 6 }));
+        assert!(ev.contains(&BackendEvent::Removed("spk".into())));
+        assert!(ev.iter().any(|e| matches!(e, BackendEvent::Error(_))), "audio service restart must trigger a restart");
+    }
+
+    #[test]
+    fn permission_is_always_granted_on_windows_and_sources_come_from_the_api() {
+        let b = WinBackend::new(MockWin::new(22_631));
+        assert_eq!(b.permission(), PermissionState::Granted);
+        assert_eq!(b.list_sources().len(), 2);
+        assert_eq!(b.device_latency_ms(), 10.0);
+    }
+}

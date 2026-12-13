@@ -13,9 +13,12 @@ pub mod exclusion;
 pub mod format;
 pub mod latency;
 pub mod level;
+pub mod linux;
+pub mod mac;
 pub mod packetizer;
 pub mod permission;
 pub mod session;
+pub mod win;
 
 /// Pipeline format shared with the web nodes.
 pub const SAMPLE_RATE: u32 = 48_000;
