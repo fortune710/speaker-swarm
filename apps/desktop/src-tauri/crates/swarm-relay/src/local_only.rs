@@ -36,3 +36,17 @@ impl NetworkGuard {
         }
     }
 }
+
+/// This machine's private, non-loopback IPv4 addresses, in interface order.
+/// Link-local (169.254/16) is skipped: it is rarely routable between phones.
+pub fn lan_ipv4s() -> Vec<IpAddr> {
+    local_ip_address::list_afinet_netifas()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, ip)| ip)
+        .filter(|ip| match ip {
+            IpAddr::V4(v4) => v4.is_private(),
+            IpAddr::V6(_) => false,
+        })
+        .collect()
+}

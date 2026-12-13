@@ -45,7 +45,11 @@ export function StartPage() {
             variant="primary"
             size="lg"
             disabled={state.status === "connecting"}
-            onClick={() => void createRoom()}
+            onClick={() =>
+              void (async () => {
+                if (await local.ensureRelay()) await createRoom();
+              })()
+            }
           >
             {state.status === "connecting" ? "Creating…" : "Create room"}
           </Button>

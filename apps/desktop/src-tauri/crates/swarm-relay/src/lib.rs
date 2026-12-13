@@ -5,12 +5,14 @@
 
 pub mod discovery;
 pub mod local_only;
+pub mod mdns;
 mod rooms;
 pub mod server;
 pub mod tls;
 
 pub use discovery::{Discovery, InMemoryDiscovery, LanRoom};
-pub use local_only::{is_private_addr, NetworkGuard};
+pub use local_only::{is_private_addr, lan_ipv4s, NetworkGuard};
+pub use mdns::MdnsDiscovery;
 pub use server::{
     share_url, start, AssetProvider, RelayConfig, RelayError, RelayHandle, StaticAssets,
 };

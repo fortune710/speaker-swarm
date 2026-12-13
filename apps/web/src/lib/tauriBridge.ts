@@ -3,8 +3,17 @@
  * build never loads it outside the desktop app.
  */
 export interface RelayInfo {
-  /** e.g. `https://192.168.1.20:8443` */
+  /** `https://192.168.1.20:8443`: what phones scan (self-signed cert). */
   origin: string;
+  /** `http://127.0.0.1:51234`: the host's own webview signals here. */
+  hostOrigin: string;
+}
+
+export interface LanRoomInfo {
+  name: string;
+  code: string;
+  host: string;
+  port: number;
 }
 
 async function invoke<T>(cmd: string): Promise<T> {
@@ -14,3 +23,4 @@ async function invoke<T>(cmd: string): Promise<T> {
 
 export const startLanRelay = (): Promise<RelayInfo> => invoke<RelayInfo>("lan_relay_start");
 export const stopLanRelay = (): Promise<void> => invoke<void>("lan_relay_stop");
+export const getLanRooms = (): Promise<LanRoomInfo[]> => invoke<LanRoomInfo[]>("lan_rooms");

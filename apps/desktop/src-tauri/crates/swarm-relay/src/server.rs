@@ -14,7 +14,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
 use serde_json::{json, Value};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -65,6 +65,9 @@ pub struct RelayConfig {
     pub local_only: bool,
     /// LAN addresses for the cert SANs and the advertised host.
     pub lan_ips: Vec<IpAddr>,
+    /// Also listen on plain `127.0.0.1` for the host's own webview, which
+    /// cannot trust the self-signed cert. Same room, same state.
+    pub host_loopback: bool,
 }
 
 impl Default for RelayConfig {
@@ -77,6 +80,7 @@ impl Default for RelayConfig {
             tls: false,
             local_only: true,
             lan_ips: vec![],
+            host_loopback: false,
         }
     }
 }
@@ -84,6 +88,9 @@ impl Default for RelayConfig {
 struct Shared {
     cfg: RelayConfig,
     addr: SocketAddr,
+    loopback: Option<SocketAddr>,
+    /// Accept loops still running; the last one out marks the relay stopped.
+    listeners: AtomicUsize,
     discovery: Arc<dyn Discovery>,
     assets: Arc<dyn AssetProvider>,
     room: Mutex<Option<Room>>,
@@ -107,6 +114,11 @@ impl RelayHandle {
 
     pub fn is_running(&self) -> bool {
         self.shared.running.load(Ordering::SeqCst)
+    }
+
+    /// Plain-HTTP loopback address for the host's own webview, if requested.
+    pub fn loopback_addr(&self) -> Option<SocketAddr> {
+        self.shared.loopback
     }
 
     /// The self-signed leaf certificate (DER) when serving HTTPS. Shown so the
@@ -156,6 +168,15 @@ pub async fn start(
     let addr = listener
         .local_addr()
         .map_err(|e| RelayError::Bind(e.to_string()))?;
+    let loopback_listener = if cfg.host_loopback {
+        let l = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| RelayError::Bind(e.to_string()))?;
+        Some(l)
+    } else {
+        None
+    };
+    let loopback = loopback_listener.as_ref().and_then(|l| l.local_addr().ok());
     let tls = cfg.tls.then(|| tls_acceptor(&cfg.lan_ips));
     let (acceptor, cert_der) = match tls {
         Some((a, der)) => (Some(a), Some(der)),
@@ -167,6 +188,8 @@ pub async fn start(
     let shared = Arc::new(Shared {
         cfg,
         addr,
+        loopback,
+        listeners: AtomicUsize::new(1 + usize::from(loopback_listener.is_some())),
         discovery,
         assets,
         room: Mutex::new(None),
@@ -184,6 +207,9 @@ pub async fn start(
         .fallback(static_handler)
         .with_state(shared.clone());
 
+    if let Some(l) = loopback_listener {
+        tokio::spawn(accept_loop(l, None, app.clone(), shared.clone()));
+    }
     tokio::spawn(accept_loop(listener, acceptor, app, shared.clone()));
     tokio::spawn(supervisor(shared.clone()));
     Ok(RelayHandle { shared })
@@ -245,8 +271,10 @@ async fn accept_loop(
     }
     // Dropping the listener frees the port before `stopped` is signalled.
     drop(listener);
-    sh.running.store(false, Ordering::SeqCst);
-    sh.stopped.send_replace(true);
+    if sh.listeners.fetch_sub(1, Ordering::SeqCst) == 1 {
+        sh.running.store(false, Ordering::SeqCst);
+        sh.stopped.send_replace(true);
+    }
 }
 
 async fn serve_conn(
