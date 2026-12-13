@@ -26,8 +26,31 @@ pub enum Strategy {
 }
 
 /// Pick how to capture. `None` means unsupported (macOS < 13 per the NFR).
-pub fn choose_strategy(_v: MacVersion, _virtual_driver_installed: bool, _sck_available: bool) -> Option<Strategy> {
-    todo!()
+///
+/// Trade-offs (ADR 0003): the process tap (14.2+) is the only path that can
+/// exclude our own process at the OS level and needs no driver. ScreenCaptureKit
+/// covers 13.0–14.1 with no install but reuses the Screen Recording permission.
+/// A virtual driver (BlackHole) is the last resort: it works everywhere but the
+/// user must route output through it and we cannot exclude ourselves.
+pub fn choose_strategy(
+    v: MacVersion,
+    virtual_driver_installed: bool,
+    sck_available: bool,
+) -> Option<Strategy> {
+    if v >= (MacVersion {
+        major: 14,
+        minor: 2,
+    }) {
+        Some(Strategy::ProcessTap)
+    } else if v.major < 13 {
+        None
+    } else if sck_available {
+        Some(Strategy::ScreenCaptureKit)
+    } else if virtual_driver_installed {
+        Some(Strategy::VirtualDevice)
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +62,13 @@ pub enum TccStatus {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MacEvent {
-    Buffer { host_ms: f64, data: Vec<f32>, rate: u32, channels: usize, pid: Option<u32> },
+    Buffer {
+        host_ms: f64,
+        data: Vec<f32>,
+        rate: u32,
+        channels: usize,
+        pid: Option<u32>,
+    },
     OutputDeviceChanged(String),
     OutputDeviceRemoved(String),
     WillSleep,
@@ -56,7 +85,12 @@ pub trait MacApi {
     fn tcc_status(&self) -> TccStatus;
     fn output_devices(&self) -> Vec<SourceInfo>;
     /// Create an aggregate device + tap. `excluded_pids` must be honoured by `ProcessTap`.
-    fn create_capture(&mut self, strategy: Strategy, device: Option<&str>, excluded_pids: &[u32]) -> Result<(), CaptureError>;
+    fn create_capture(
+        &mut self,
+        strategy: Strategy,
+        device: Option<&str>,
+        excluded_pids: &[u32],
+    ) -> Result<(), CaptureError>;
     /// Must always be safe to call, including after a failed create.
     fn destroy_capture(&mut self);
     fn poll(&mut self) -> Vec<MacEvent>;
@@ -64,42 +98,126 @@ pub trait MacApi {
 }
 
 pub struct MacBackend<A: MacApi> {
-    _api: A,
+    api: A,
+    active: bool,
+    strategy: Option<Strategy>,
 }
 
 impl<A: MacApi> MacBackend<A> {
-    pub fn new(_api: A) -> Self {
-        todo!()
+    pub fn new(api: A) -> Self {
+        Self {
+            api,
+            active: false,
+            strategy: None,
+        }
     }
     pub fn api(&self) -> &A {
-        todo!()
+        &self.api
     }
     pub fn api_mut(&mut self) -> &mut A {
-        todo!()
+        &mut self.api
     }
     pub fn strategy(&self) -> Option<Strategy> {
-        todo!()
+        self.strategy
+    }
+
+    fn teardown(&mut self) {
+        if std::mem::take(&mut self.active) {
+            self.api.destroy_capture();
+        }
     }
 }
 
 impl<A: MacApi> CaptureBackend for MacBackend<A> {
     fn list_sources(&self) -> Vec<SourceInfo> {
-        todo!()
+        self.api.output_devices()
     }
+
     fn permission(&self) -> PermissionState {
-        todo!()
+        match self.api.tcc_status() {
+            TccStatus::Authorized => PermissionState::Granted,
+            TccStatus::Denied => PermissionState::Denied,
+            TccStatus::NotDetermined => PermissionState::NotDetermined,
+        }
     }
-    fn start(&mut self, _p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
-        todo!()
+
+    fn start(&mut self, p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
+        self.teardown();
+        let v = self.api.version();
+        let Some(strategy) = choose_strategy(
+            v,
+            self.api.virtual_driver_installed(),
+            self.api.sck_available(),
+        ) else {
+            return Err(CaptureError::Unsupported(if v.major < 13 {
+                format!(
+                    "macOS {}.{} is not supported; Swarm Speaker needs macOS 13 or later",
+                    v.major, v.minor
+                )
+            } else {
+                "macOS 13 cannot capture system audio natively here; install BlackHole (a free virtual audio driver) and set it as your output device".to_string()
+            }));
+        };
+        self.strategy = Some(strategy);
+        let excluded: Vec<u32> = if p.exclude_own {
+            vec![p.own_pid]
+        } else {
+            vec![]
+        };
+        // The aggregate device is created before the tap can fail, so always tear down on error.
+        self.active = true;
+        if let Err(e) = self
+            .api
+            .create_capture(strategy, p.device.as_deref(), &excluded)
+        {
+            self.teardown();
+            return Err(e);
+        }
+        Ok(())
     }
+
     fn stop(&mut self) {
-        todo!()
+        self.teardown();
     }
+
     fn poll(&mut self, _now_ms: f64) -> Vec<BackendEvent> {
-        todo!()
+        self.api
+            .poll()
+            .into_iter()
+            .filter_map(|e| match e {
+                MacEvent::Buffer {
+                    host_ms,
+                    data,
+                    rate,
+                    channels,
+                    pid,
+                } => Some(BackendEvent::Buffer(RawBuffer {
+                    host_ms,
+                    data,
+                    rate,
+                    channels,
+                    origin: pid.map_or(Origin::System, Origin::Process),
+                })),
+                MacEvent::OutputDeviceChanged(d) => Some(BackendEvent::DefaultChanged(d)),
+                MacEvent::OutputDeviceRemoved(d) => Some(BackendEvent::Removed(d)),
+                MacEvent::PermissionChanged(t) => Some(BackendEvent::PermissionChanged(match t {
+                    TccStatus::Authorized => PermissionState::Granted,
+                    TccStatus::Denied => PermissionState::Denied,
+                    TccStatus::NotDetermined => PermissionState::NotDetermined,
+                })),
+                MacEvent::WillSleep => None,
+                MacEvent::DidWake => Some(BackendEvent::Error(
+                    "woke from sleep; restarting capture".into(),
+                )),
+                MacEvent::Invalidated => Some(BackendEvent::Error(
+                    "capture tap invalidated; restarting".into(),
+                )),
+            })
+            .collect()
     }
+
     fn device_latency_ms(&self) -> f64 {
-        todo!()
+        self.api.device_latency_ms()
     }
 }
 
@@ -149,9 +267,18 @@ pub(crate) mod tests {
             self.tcc.clone()
         }
         fn output_devices(&self) -> Vec<SourceInfo> {
-            vec![SourceInfo { id: "BuiltInSpeakers".into(), name: "MacBook Speakers".into(), is_default: true }]
+            vec![SourceInfo {
+                id: "BuiltInSpeakers".into(),
+                name: "MacBook Speakers".into(),
+                is_default: true,
+            }]
         }
-        fn create_capture(&mut self, s: Strategy, d: Option<&str>, ex: &[u32]) -> Result<(), CaptureError> {
+        fn create_capture(
+            &mut self,
+            s: Strategy,
+            d: Option<&str>,
+            ex: &[u32],
+        ) -> Result<(), CaptureError> {
             self.created.push((s, d.map(str::to_string), ex.to_vec()));
             self.live += 1; // aggregate device exists even if the tap then fails
             match self.fail_create.clone() {
@@ -174,23 +301,49 @@ pub(crate) mod tests {
     }
 
     fn params() -> StartParams {
-        StartParams { device: None, exclude_own: true, own_pid: 4242 }
+        StartParams {
+            device: None,
+            exclude_own: true,
+            own_pid: 4242,
+        }
     }
 
     #[test]
     fn strategy_by_os_version() {
         let v = |major, minor| MacVersion { major, minor };
-        assert_eq!(choose_strategy(v(15, 0), false, true), Some(Strategy::ProcessTap));
-        assert_eq!(choose_strategy(v(14, 2), false, true), Some(Strategy::ProcessTap));
-        assert_eq!(choose_strategy(v(14, 1), false, true), Some(Strategy::ScreenCaptureKit));
-        assert_eq!(choose_strategy(v(13, 0), false, true), Some(Strategy::ScreenCaptureKit));
-        assert_eq!(choose_strategy(v(12, 6), true, true), None, "macOS 12 is below the NFR minimum");
+        assert_eq!(
+            choose_strategy(v(15, 0), false, true),
+            Some(Strategy::ProcessTap)
+        );
+        assert_eq!(
+            choose_strategy(v(14, 2), false, true),
+            Some(Strategy::ProcessTap)
+        );
+        assert_eq!(
+            choose_strategy(v(14, 1), false, true),
+            Some(Strategy::ScreenCaptureKit)
+        );
+        assert_eq!(
+            choose_strategy(v(13, 0), false, true),
+            Some(Strategy::ScreenCaptureKit)
+        );
+        assert_eq!(
+            choose_strategy(v(12, 6), true, true),
+            None,
+            "macOS 12 is below the NFR minimum"
+        );
     }
 
     #[test]
     fn macos_13_falls_back_to_a_virtual_driver_when_sck_is_unavailable() {
-        let v = MacVersion { major: 13, minor: 3 };
-        assert_eq!(choose_strategy(v, true, false), Some(Strategy::VirtualDevice));
+        let v = MacVersion {
+            major: 13,
+            minor: 3,
+        };
+        assert_eq!(
+            choose_strategy(v, true, false),
+            Some(Strategy::VirtualDevice)
+        );
         assert_eq!(choose_strategy(v, false, false), None);
     }
 
@@ -207,19 +360,34 @@ pub(crate) mod tests {
     #[test]
     fn exclusion_can_be_disabled() {
         let mut b = MacBackend::new(MockMac::new(14, 4));
-        b.start(&StartParams { exclude_own: false, ..params() }, 0.0).unwrap();
+        b.start(
+            &StartParams {
+                exclude_own: false,
+                ..params()
+            },
+            0.0,
+        )
+        .unwrap();
         assert!(b.api().created[0].2.is_empty());
     }
 
     #[test]
     fn macos_13_uses_screencapturekit_and_still_reports_origins_for_session_filtering() {
         let mut m = MockMac::new(13, 2);
-        m.events.push(MacEvent::Buffer { host_ms: 5.0, data: vec![0.1; 960], rate: 48_000, channels: 2, pid: Some(4242) });
+        m.events.push(MacEvent::Buffer {
+            host_ms: 5.0,
+            data: vec![0.1; 960],
+            rate: 48_000,
+            channels: 2,
+            pid: Some(4242),
+        });
         let mut b = MacBackend::new(m);
         b.start(&params(), 0.0).unwrap();
         assert_eq!(b.api().created[0].0, Strategy::ScreenCaptureKit);
         match &b.poll(10.0)[0] {
-            BackendEvent::Buffer(RawBuffer { origin, .. }) => assert_eq!(*origin, Origin::Process(4242)),
+            BackendEvent::Buffer(RawBuffer { origin, .. }) => {
+                assert_eq!(*origin, Origin::Process(4242))
+            }
             e => panic!("{e:?}"),
         }
     }
@@ -280,7 +448,14 @@ pub(crate) mod tests {
     fn restart_and_stop_destroy_exactly_what_they_created() {
         let mut b = MacBackend::new(MockMac::new(14, 4));
         b.start(&params(), 0.0).unwrap();
-        b.start(&StartParams { device: Some("USB".into()), ..params() }, 1.0).unwrap();
+        b.start(
+            &StartParams {
+                device: Some("USB".into()),
+                ..params()
+            },
+            1.0,
+        )
+        .unwrap();
         assert_eq!(b.api().live, 1);
         b.stop();
         b.stop(); // idempotent
@@ -307,18 +482,34 @@ pub(crate) mod tests {
     #[test]
     fn sleep_wake_and_invalidated_taps_trigger_a_restart_via_error_events() {
         let mut m = MockMac::new(14, 4);
-        m.events = vec![MacEvent::WillSleep, MacEvent::DidWake, MacEvent::Invalidated];
+        m.events = vec![
+            MacEvent::WillSleep,
+            MacEvent::DidWake,
+            MacEvent::Invalidated,
+        ];
         let mut b = MacBackend::new(m);
         b.start(&params(), 0.0).unwrap();
         let ev = b.poll(1.0);
-        let errors = ev.iter().filter(|e| matches!(e, BackendEvent::Error(_))).count();
-        assert_eq!(errors, 2, "wake and invalidation each request a restart; sleep alone does not: {ev:?}");
+        let errors = ev
+            .iter()
+            .filter(|e| matches!(e, BackendEvent::Error(_)))
+            .count();
+        assert_eq!(
+            errors, 2,
+            "wake and invalidation each request a restart; sleep alone does not: {ev:?}"
+        );
     }
 
     #[test]
     fn buffers_keep_their_native_format_and_host_time() {
         let mut m = MockMac::new(14, 4);
-        m.events = vec![MacEvent::Buffer { host_ms: 12.5, data: vec![0.2; 96], rate: 44_100, channels: 2, pid: None }];
+        m.events = vec![MacEvent::Buffer {
+            host_ms: 12.5,
+            data: vec![0.2; 96],
+            rate: 44_100,
+            channels: 2,
+            pid: None,
+        }];
         let mut b = MacBackend::new(m);
         b.start(&params(), 0.0).unwrap();
         match &b.poll(13.0)[..] {

@@ -22,12 +22,21 @@ pub enum LinuxError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinuxEvent {
-    Buffer { host_ms: f64, data: Vec<f32>, rate: u32, channels: usize, source: String },
+    Buffer {
+        host_ms: f64,
+        data: Vec<f32>,
+        rate: u32,
+        channels: usize,
+        source: String,
+    },
     SourceAdded(String),
     SourceRemoved(String),
     DefaultSinkChanged(String),
     DaemonRestarted,
-    FormatChanged { rate: u32, channels: usize },
+    FormatChanged {
+        rate: u32,
+        channels: usize,
+    },
 }
 
 pub trait LinuxApi {
@@ -43,43 +52,134 @@ pub trait LinuxApi {
 }
 
 pub struct LinuxBackend<A: LinuxApi> {
-    _api: A,
+    api: A,
+    exclusion: ExclusionPolicy,
+    server: Option<Server>,
+    open: bool,
 }
 
 impl<A: LinuxApi> LinuxBackend<A> {
     /// `exclusion` names monitors that carry only our own output (never offered, never captured).
-    pub fn new(_api: A, _exclusion: ExclusionPolicy) -> Self {
-        todo!()
+    pub fn new(api: A, exclusion: ExclusionPolicy) -> Self {
+        Self {
+            api,
+            exclusion,
+            server: None,
+            open: false,
+        }
     }
     pub fn api(&self) -> &A {
-        todo!()
+        &self.api
     }
     pub fn api_mut(&mut self) -> &mut A {
-        todo!()
+        &mut self.api
     }
     pub fn server(&self) -> Option<Server> {
-        todo!()
+        self.server
     }
 }
 
 impl<A: LinuxApi> CaptureBackend for LinuxBackend<A> {
     fn list_sources(&self) -> Vec<SourceInfo> {
-        todo!()
+        self.api
+            .monitor_sources()
+            .into_iter()
+            .filter(|s| self.exclusion.allows(&Origin::Endpoint(s.id.clone())))
+            .collect()
     }
+
+    /// Native sessions need no permission; sandbox portal refusals surface from `start`.
     fn permission(&self) -> PermissionState {
-        todo!()
+        PermissionState::Granted
     }
-    fn start(&mut self, _p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
-        todo!()
+
+    fn start(&mut self, p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
+        if !self.api.runtime_dir_set() {
+            return Err(CaptureError::Unsupported(
+                "XDG_RUNTIME_DIR is not set, so the sound server socket cannot be found".into(),
+            ));
+        }
+        let server = if self.api.has_pipewire() {
+            Server::PipeWire
+        } else if self.api.has_pulse() {
+            Server::PulseAudio
+        } else {
+            return Err(CaptureError::Unsupported(
+                "no PipeWire or PulseAudio sound server found; install PipeWire (or pulseaudio) and log in to a desktop session".into(),
+            ));
+        };
+        let source = match &p.device {
+            Some(id) => {
+                if !self.exclusion.allows(&Origin::Endpoint(id.clone())) {
+                    return Err(CaptureError::Backend(format!(
+                        "{id} carries Swarm Speaker's own output; capturing it would create a feedback loop"
+                    )));
+                }
+                id.clone()
+            }
+            None => {
+                let sources = self.list_sources();
+                sources
+                    .iter()
+                    .find(|s| s.is_default)
+                    .or(sources.first())
+                    .map(|s| s.id.clone())
+                    .ok_or(CaptureError::NoDevice)?
+            }
+        };
+        if std::mem::take(&mut self.open) {
+            self.api.close();
+        }
+        match self.api.open_monitor(server, &source) {
+            Ok(()) => {
+                self.server = Some(server);
+                self.open = true;
+                Ok(())
+            }
+            Err(LinuxError::PortalDenied) => Err(CaptureError::PermissionDenied),
+            Err(LinuxError::Other(m)) => Err(CaptureError::Backend(m)),
+        }
     }
+
     fn stop(&mut self) {
-        todo!()
+        if std::mem::take(&mut self.open) {
+            self.api.close();
+        }
     }
+
     fn poll(&mut self, _now_ms: f64) -> Vec<BackendEvent> {
-        todo!()
+        self.api
+            .poll()
+            .into_iter()
+            .map(|e| match e {
+                LinuxEvent::Buffer {
+                    host_ms,
+                    data,
+                    rate,
+                    channels,
+                    source,
+                } => BackendEvent::Buffer(RawBuffer {
+                    host_ms,
+                    data,
+                    rate,
+                    channels,
+                    origin: Origin::Endpoint(source),
+                }),
+                LinuxEvent::SourceAdded(s) => BackendEvent::Added(s),
+                LinuxEvent::SourceRemoved(s) => BackendEvent::Removed(s),
+                LinuxEvent::DefaultSinkChanged(s) => BackendEvent::DefaultChanged(s),
+                LinuxEvent::DaemonRestarted => {
+                    BackendEvent::Error("sound server restarted; restarting capture".into())
+                }
+                LinuxEvent::FormatChanged { rate, channels } => {
+                    BackendEvent::FormatChanged { rate, channels }
+                }
+            })
+            .collect()
     }
+
     fn device_latency_ms(&self) -> f64 {
-        todo!()
+        self.api.device_latency_ms()
     }
 }
 
@@ -99,7 +199,15 @@ pub(crate) mod tests {
 
     impl MockLinux {
         pub fn new(pw: bool, pulse: bool) -> Self {
-            Self { pw, pulse, runtime: true, opened: vec![], closed: 0, fail_open: None, events: vec![] }
+            Self {
+                pw,
+                pulse,
+                runtime: true,
+                opened: vec![],
+                closed: 0,
+                fail_open: None,
+                events: vec![],
+            }
         }
     }
 
@@ -115,9 +223,21 @@ pub(crate) mod tests {
         }
         fn monitor_sources(&self) -> Vec<SourceInfo> {
             vec![
-                SourceInfo { id: "alsa_output.pci.monitor".into(), name: "Built-in Audio".into(), is_default: true },
-                SourceInfo { id: "hdmi.monitor".into(), name: "HDMI".into(), is_default: false },
-                SourceInfo { id: "swarm-sink.monitor".into(), name: "Swarm output".into(), is_default: false },
+                SourceInfo {
+                    id: "alsa_output.pci.monitor".into(),
+                    name: "Built-in Audio".into(),
+                    is_default: true,
+                },
+                SourceInfo {
+                    id: "hdmi.monitor".into(),
+                    name: "HDMI".into(),
+                    is_default: false,
+                },
+                SourceInfo {
+                    id: "swarm-sink.monitor".into(),
+                    name: "Swarm output".into(),
+                    is_default: false,
+                },
             ]
         }
         fn open_monitor(&mut self, s: Server, src: &str) -> Result<(), LinuxError> {
@@ -145,7 +265,11 @@ pub(crate) mod tests {
     }
 
     fn params() -> StartParams {
-        StartParams { device: None, exclude_own: true, own_pid: 4242 }
+        StartParams {
+            device: None,
+            exclude_own: true,
+            own_pid: 4242,
+        }
     }
 
     fn backend(pw: bool, pulse: bool) -> LinuxBackend<MockLinux> {
@@ -156,7 +280,10 @@ pub(crate) mod tests {
     fn pipewire_is_preferred_and_captures_the_default_monitor() {
         let mut b = backend(true, true);
         b.start(&params(), 0.0).unwrap();
-        assert_eq!(b.api().opened, vec![(Server::PipeWire, "alsa_output.pci.monitor".to_string())]);
+        assert_eq!(
+            b.api().opened,
+            vec![(Server::PipeWire, "alsa_output.pci.monitor".to_string())]
+        );
         assert_eq!(b.server(), Some(Server::PipeWire));
     }
 
@@ -172,7 +299,9 @@ pub(crate) mod tests {
     fn no_sound_server_is_an_actionable_error() {
         let mut b = backend(false, false);
         match b.start(&params(), 0.0) {
-            Err(CaptureError::Unsupported(m)) => assert!(m.contains("PipeWire") && m.contains("PulseAudio"), "{m}"),
+            Err(CaptureError::Unsupported(m)) => {
+                assert!(m.contains("PipeWire") && m.contains("PulseAudio"), "{m}")
+            }
             r => panic!("{r:?}"),
         }
     }
@@ -182,7 +311,9 @@ pub(crate) mod tests {
         let mut m = MockLinux::new(true, true);
         m.runtime = false;
         match LinuxBackend::new(m, policy()).start(&params(), 0.0) {
-            Err(CaptureError::Unsupported(msg)) => assert!(msg.contains("XDG_RUNTIME_DIR"), "{msg}"),
+            Err(CaptureError::Unsupported(msg)) => {
+                assert!(msg.contains("XDG_RUNTIME_DIR"), "{msg}")
+            }
             r => panic!("{r:?}"),
         }
     }
@@ -192,7 +323,13 @@ pub(crate) mod tests {
         let mut b = backend(true, true);
         let ids: Vec<String> = b.list_sources().into_iter().map(|s| s.id).collect();
         assert_eq!(ids, vec!["alsa_output.pci.monitor", "hdmi.monitor"]);
-        match b.start(&StartParams { device: Some("swarm-sink.monitor".into()), ..params() }, 0.0) {
+        match b.start(
+            &StartParams {
+                device: Some("swarm-sink.monitor".into()),
+                ..params()
+            },
+            0.0,
+        ) {
             Err(CaptureError::Backend(m)) => assert!(m.to_lowercase().contains("feedback"), "{m}"),
             r => panic!("{r:?}"),
         }
@@ -211,7 +348,14 @@ pub(crate) mod tests {
     fn switching_source_closes_the_old_monitor_first() {
         let mut b = backend(true, true);
         b.start(&params(), 0.0).unwrap();
-        b.start(&StartParams { device: Some("hdmi.monitor".into()), ..params() }, 1.0).unwrap();
+        b.start(
+            &StartParams {
+                device: Some("hdmi.monitor".into()),
+                ..params()
+            },
+            1.0,
+        )
+        .unwrap();
         assert_eq!(b.api().closed, 1);
         assert_eq!(b.api().opened.last().unwrap().1, "hdmi.monitor");
     }
@@ -220,18 +364,30 @@ pub(crate) mod tests {
     fn portal_denial_maps_to_permission_denied() {
         let mut m = MockLinux::new(true, true);
         m.fail_open = Some(LinuxError::PortalDenied);
-        assert_eq!(LinuxBackend::new(m, policy()).start(&params(), 0.0), Err(CaptureError::PermissionDenied));
+        assert_eq!(
+            LinuxBackend::new(m, policy()).start(&params(), 0.0),
+            Err(CaptureError::PermissionDenied)
+        );
     }
 
     #[test]
     fn events_translate_including_5_1_sinks_and_daemon_restarts() {
         let mut m = MockLinux::new(true, true);
         m.events = vec![
-            LinuxEvent::Buffer { host_ms: 3.0, data: vec![0.1; 576], rate: 48_000, channels: 6, source: "hdmi.monitor".into() },
+            LinuxEvent::Buffer {
+                host_ms: 3.0,
+                data: vec![0.1; 576],
+                rate: 48_000,
+                channels: 6,
+                source: "hdmi.monitor".into(),
+            },
             LinuxEvent::DefaultSinkChanged("hdmi.monitor".into()),
             LinuxEvent::SourceRemoved("hdmi.monitor".into()),
             LinuxEvent::SourceAdded("usb.monitor".into()),
-            LinuxEvent::FormatChanged { rate: 44_100, channels: 2 },
+            LinuxEvent::FormatChanged {
+                rate: 44_100,
+                channels: 2,
+            },
             LinuxEvent::DaemonRestarted,
         ];
         let mut b = LinuxBackend::new(m, policy());
@@ -241,17 +397,38 @@ pub(crate) mod tests {
         assert!(ev.contains(&BackendEvent::DefaultChanged("hdmi.monitor".into())));
         assert!(ev.contains(&BackendEvent::Removed("hdmi.monitor".into())));
         assert!(ev.contains(&BackendEvent::Added("usb.monitor".into())));
-        assert!(ev.contains(&BackendEvent::FormatChanged { rate: 44_100, channels: 2 }));
-        assert!(ev.iter().any(|e| matches!(e, BackendEvent::Error(m) if m.contains("restart"))));
+        assert!(ev.contains(&BackendEvent::FormatChanged {
+            rate: 44_100,
+            channels: 2
+        }));
+        assert!(ev
+            .iter()
+            .any(|e| matches!(e, BackendEvent::Error(m) if m.contains("restart"))));
     }
 
     #[test]
     fn audio_from_our_own_monitor_is_tagged_so_the_session_drops_it() {
         let mut m = MockLinux::new(true, true);
-        m.events = vec![LinuxEvent::Buffer { host_ms: 1.0, data: vec![0.1; 96], rate: 48_000, channels: 2, source: "swarm-sink.monitor".into() }];
+        m.events = vec![LinuxEvent::Buffer {
+            host_ms: 1.0,
+            data: vec![0.1; 96],
+            rate: 48_000,
+            channels: 2,
+            source: "swarm-sink.monitor".into(),
+        }];
         let mut b = LinuxBackend::new(m, policy());
         b.start(&params(), 0.0).unwrap();
-        let origin = b.poll(2.0).into_iter().find_map(|e| if let BackendEvent::Buffer(r) = e { Some(r.origin) } else { None }).unwrap();
+        let origin = b
+            .poll(2.0)
+            .into_iter()
+            .find_map(|e| {
+                if let BackendEvent::Buffer(r) = e {
+                    Some(r.origin)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
         assert!(!policy().allows(&origin));
     }
 
@@ -261,7 +438,7 @@ pub(crate) mod tests {
         b.start(&params(), 0.0).unwrap();
         b.stop();
         b.stop();
-        assert_eq!(b.api().closed, 2); // start() closes before opening; first stop closes once more... but never panics
+        assert_eq!(b.api().closed, 1, "only the open monitor is closed, once");
         assert_eq!(b.permission(), PermissionState::Granted);
         assert_eq!(b.device_latency_ms(), 12.0);
     }

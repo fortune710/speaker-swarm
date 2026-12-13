@@ -23,9 +23,17 @@ pub enum WinError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WinEvent {
-    Packet { host_ms: f64, data: Vec<f32>, rate: u32, channels: usize },
+    Packet {
+        host_ms: f64,
+        data: Vec<f32>,
+        rate: u32,
+        channels: usize,
+    },
     DefaultRenderChanged(String),
-    FormatChanged { rate: u32, channels: usize },
+    FormatChanged {
+        rate: u32,
+        channels: usize,
+    },
     EndpointInvalidated(String),
     AudioServiceRestarted,
 }
@@ -44,47 +52,118 @@ pub trait WinApi {
 }
 
 pub struct WinBackend<A: WinApi> {
-    _api: A,
+    api: A,
+    com: bool,
+    open: bool,
 }
 
 impl<A: WinApi> WinBackend<A> {
-    pub fn new(_api: A) -> Self {
-        todo!()
+    pub fn new(api: A) -> Self {
+        Self {
+            api,
+            com: false,
+            open: false,
+        }
     }
     pub fn api(&self) -> &A {
-        todo!()
+        &self.api
     }
     pub fn api_mut(&mut self) -> &mut A {
-        todo!()
+        &mut self.api
     }
     /// Whether our own output can be excluded at the API level on this build.
     pub fn exclusion_supported(&self) -> bool {
-        todo!()
+        self.api.build_number() >= PROCESS_LOOPBACK_MIN_BUILD
     }
     /// Release COM; call when the capture thread ends.
     pub fn shutdown(&mut self) {
-        todo!()
+        self.stop();
+        if std::mem::take(&mut self.com) {
+            self.api.uninit_com();
+        }
     }
 }
 
 impl<A: WinApi> CaptureBackend for WinBackend<A> {
     fn list_sources(&self) -> Vec<SourceInfo> {
-        todo!()
+        self.api.endpoints()
     }
+
+    /// Loopback capture needs no OS permission on Windows.
     fn permission(&self) -> PermissionState {
-        todo!()
+        PermissionState::Granted
     }
-    fn start(&mut self, _p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
-        todo!()
+
+    fn start(&mut self, p: &StartParams, _now_ms: f64) -> Result<(), CaptureError> {
+        if self.api.build_number() < MIN_BUILD {
+            return Err(CaptureError::Unsupported(
+                "Windows 10 or later is required".into(),
+            ));
+        }
+        self.stop();
+        if !self.com {
+            self.api
+                .init_com()
+                .map_err(|e| CaptureError::Backend(format!("COM init failed: {e:?}")))?;
+            self.com = true;
+        }
+        let endpoint = p
+            .device
+            .clone()
+            .or_else(|| self.api.default_endpoint())
+            .ok_or(CaptureError::NoDevice)?;
+        let exclude = (p.exclude_own && self.exclusion_supported()).then_some(p.own_pid);
+        match self.api.open_loopback(&endpoint, exclude) {
+            Ok(()) => {
+                self.open = true;
+                Ok(())
+            }
+            Err(WinError::ExclusiveMode) => Err(CaptureError::Backend(
+                "this output device is in exclusive mode and cannot be captured; in Sound settings → Device properties → Advanced, untick \"Allow applications to take exclusive control\" (or close the app holding it)".into(),
+            )),
+            Err(WinError::AccessDenied) => Err(CaptureError::PermissionDenied),
+            Err(WinError::DeviceInvalidated) => Err(CaptureError::NoDevice),
+            Err(WinError::Other(m)) => Err(CaptureError::Backend(m)),
+        }
     }
+
     fn stop(&mut self) {
-        todo!()
+        if std::mem::take(&mut self.open) {
+            self.api.close_loopback();
+        }
     }
+
     fn poll(&mut self, _now_ms: f64) -> Vec<BackendEvent> {
-        todo!()
+        self.api
+            .poll()
+            .into_iter()
+            .map(|e| match e {
+                WinEvent::Packet {
+                    host_ms,
+                    data,
+                    rate,
+                    channels,
+                } => BackendEvent::Buffer(RawBuffer {
+                    host_ms,
+                    data,
+                    rate,
+                    channels,
+                    origin: Origin::System,
+                }),
+                WinEvent::DefaultRenderChanged(d) => BackendEvent::DefaultChanged(d),
+                WinEvent::FormatChanged { rate, channels } => {
+                    BackendEvent::FormatChanged { rate, channels }
+                }
+                WinEvent::EndpointInvalidated(d) => BackendEvent::Removed(d),
+                WinEvent::AudioServiceRestarted => {
+                    BackendEvent::Error("Windows audio service restarted".into())
+                }
+            })
+            .collect()
     }
+
     fn device_latency_ms(&self) -> f64 {
-        todo!()
+        self.api.device_latency_ms()
     }
 }
 
@@ -104,7 +183,15 @@ pub(crate) mod tests {
 
     impl MockWin {
         pub fn new(build: u32) -> Self {
-            Self { build, com_depth: 0, opened: vec![], open_live: 0, fail_open: None, events: vec![], default: Some("spk".into()) }
+            Self {
+                build,
+                com_depth: 0,
+                opened: vec![],
+                open_live: 0,
+                fail_open: None,
+                events: vec![],
+                default: Some("spk".into()),
+            }
         }
     }
 
@@ -121,8 +208,16 @@ pub(crate) mod tests {
         }
         fn endpoints(&self) -> Vec<SourceInfo> {
             vec![
-                SourceInfo { id: "spk".into(), name: "Speakers".into(), is_default: true },
-                SourceInfo { id: "hp".into(), name: "Headphones".into(), is_default: false },
+                SourceInfo {
+                    id: "spk".into(),
+                    name: "Speakers".into(),
+                    is_default: true,
+                },
+                SourceInfo {
+                    id: "hp".into(),
+                    name: "Headphones".into(),
+                    is_default: false,
+                },
             ]
         }
         fn default_endpoint(&self) -> Option<String> {
@@ -150,7 +245,11 @@ pub(crate) mod tests {
     }
 
     fn params() -> StartParams {
-        StartParams { device: None, exclude_own: true, own_pid: 4242 }
+        StartParams {
+            device: None,
+            exclude_own: true,
+            own_pid: 4242,
+        }
     }
 
     #[test]
@@ -163,13 +262,26 @@ pub(crate) mod tests {
     #[test]
     fn a_selected_endpoint_wins_over_the_default() {
         let mut b = WinBackend::new(MockWin::new(22_631));
-        b.start(&StartParams { device: Some("hp".into()), ..params() }, 0.0).unwrap();
+        b.start(
+            &StartParams {
+                device: Some("hp".into()),
+                ..params()
+            },
+            0.0,
+        )
+        .unwrap();
         assert_eq!(b.api().opened[0].0, "hp");
     }
 
     #[test]
     fn windows_10_2004_and_later_exclude_our_process_older_builds_report_the_limitation() {
-        for (build, ok) in [(19_041, true), (19_045, true), (22_631, true), (18_363, false), (10_240, false)] {
+        for (build, ok) in [
+            (19_041, true),
+            (19_045, true),
+            (22_631, true),
+            (18_363, false),
+            (10_240, false),
+        ] {
             let mut b = WinBackend::new(MockWin::new(build));
             assert_eq!(b.exclusion_supported(), ok, "build {build}");
             b.start(&params(), 0.0).unwrap();
@@ -180,14 +292,24 @@ pub(crate) mod tests {
     #[test]
     fn exclusion_off_never_passes_a_pid() {
         let mut b = WinBackend::new(MockWin::new(22_631));
-        b.start(&StartParams { exclude_own: false, ..params() }, 0.0).unwrap();
+        b.start(
+            &StartParams {
+                exclude_own: false,
+                ..params()
+            },
+            0.0,
+        )
+        .unwrap();
         assert_eq!(b.api().opened[0].1, None);
     }
 
     #[test]
     fn builds_before_windows_10_are_unsupported() {
         let mut b = WinBackend::new(MockWin::new(9_600));
-        assert!(matches!(b.start(&params(), 0.0), Err(CaptureError::Unsupported(_))));
+        assert!(matches!(
+            b.start(&params(), 0.0),
+            Err(CaptureError::Unsupported(_))
+        ));
         assert!(b.api().opened.is_empty());
     }
 
@@ -199,7 +321,10 @@ pub(crate) mod tests {
         match b.start(&params(), 0.0) {
             Err(CaptureError::Backend(msg)) => {
                 assert!(msg.to_lowercase().contains("exclusive"), "{msg}");
-                assert!(msg.contains("Allow applications to take exclusive control"), "{msg}");
+                assert!(
+                    msg.contains("Allow applications to take exclusive control"),
+                    "{msg}"
+                );
             }
             r => panic!("{r:?}"),
         }
@@ -221,7 +346,10 @@ pub(crate) mod tests {
     fn no_default_endpoint_and_no_selection_is_no_device() {
         let mut m = MockWin::new(22_631);
         m.default = None;
-        assert_eq!(WinBackend::new(m).start(&params(), 0.0), Err(CaptureError::NoDevice));
+        assert_eq!(
+            WinBackend::new(m).start(&params(), 0.0),
+            Err(CaptureError::NoDevice)
+        );
     }
 
     #[test]
@@ -251,20 +379,42 @@ pub(crate) mod tests {
     fn events_translate_including_bluetooth_hfp_mono_16k() {
         let mut m = MockWin::new(22_631);
         m.events = vec![
-            WinEvent::Packet { host_ms: 1.0, data: vec![0.1; 160], rate: 16_000, channels: 1 },
+            WinEvent::Packet {
+                host_ms: 1.0,
+                data: vec![0.1; 160],
+                rate: 16_000,
+                channels: 1,
+            },
             WinEvent::DefaultRenderChanged("hp".into()),
-            WinEvent::FormatChanged { rate: 44_100, channels: 6 },
+            WinEvent::FormatChanged {
+                rate: 44_100,
+                channels: 6,
+            },
             WinEvent::EndpointInvalidated("spk".into()),
             WinEvent::AudioServiceRestarted,
         ];
         let mut b = WinBackend::new(m);
         b.start(&params(), 0.0).unwrap();
         let ev = b.poll(2.0);
-        assert!(ev.iter().any(|e| matches!(e, BackendEvent::Buffer(RawBuffer { rate: 16_000, channels: 1, origin: Origin::System, .. }))));
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            BackendEvent::Buffer(RawBuffer {
+                rate: 16_000,
+                channels: 1,
+                origin: Origin::System,
+                ..
+            })
+        )));
         assert!(ev.contains(&BackendEvent::DefaultChanged("hp".into())));
-        assert!(ev.contains(&BackendEvent::FormatChanged { rate: 44_100, channels: 6 }));
+        assert!(ev.contains(&BackendEvent::FormatChanged {
+            rate: 44_100,
+            channels: 6
+        }));
         assert!(ev.contains(&BackendEvent::Removed("spk".into())));
-        assert!(ev.iter().any(|e| matches!(e, BackendEvent::Error(_))), "audio service restart must trigger a restart");
+        assert!(
+            ev.iter().any(|e| matches!(e, BackendEvent::Error(_))),
+            "audio service restart must trigger a restart"
+        );
     }
 
     #[test]
