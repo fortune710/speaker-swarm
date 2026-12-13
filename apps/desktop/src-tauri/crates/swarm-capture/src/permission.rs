@@ -181,7 +181,7 @@ mod tests {
             p.body
         );
         assert!(
-            p.body.to_lowercase().contains("restart") == false,
+            !p.body.to_lowercase().contains("restart"),
             "must not tell the user to restart"
         );
         assert_eq!(p.deep_link.as_deref(), Some(LINK));
