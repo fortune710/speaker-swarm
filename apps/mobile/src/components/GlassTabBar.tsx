@@ -1,8 +1,9 @@
 import { GlassContainer, GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import type { Tabs } from "expo-router";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import type { ComponentProps } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { type ComponentProps, useCallback, useEffect, useRef } from "react";
+import { type LayoutRectangle, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 
 type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>["tabBar"]>>[0];
 
@@ -15,13 +16,63 @@ const ICONS: Record<string, SFSymbol> = {
 
 const ACTIVE = "#1ed760";
 const INACTIVE = "#b3b3b3";
+const BAR_RADIUS = 32;
+const PILL_RADIUS = 26;
+const SPRING = { damping: 18, stiffness: 220, mass: 0.8 } as const;
+
+const AnimatedGlassView = Animated.createAnimatedComponent(GlassView);
 
 /**
- * Floating pill tab bar. Real Liquid Glass on iOS 26+ (expo-glass-effect);
- * a translucent solid fallback elsewhere (Android, older iOS).
+ * Floating pill tab bar. On iOS 26+ both the bar and the active-tab highlight are
+ * real Liquid Glass (expo-glass-effect) and blend inside one GlassContainer. Elsewhere
+ * (Android, older iOS) it falls back to translucent solid surfaces.
  */
 export function GlassTabBar({ state, descriptors, emitter, navigateToTab, insets }: TabBarProps) {
   const glass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
+
+  // Active-tab highlight, measured from each item's layout so it slides between tabs.
+  const layouts = useRef<Record<number, LayoutRectangle>>({});
+  const placed = useRef(false);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const width = useSharedValue(0);
+  const height = useSharedValue(0);
+  const opacity = useSharedValue(0);
+
+  const moveTo = useCallback(
+    (index: number) => {
+      const rect = layouts.current[index];
+      if (!rect) return;
+      if (!placed.current) {
+        // First placement: snap, don't animate in from the origin.
+        x.value = rect.x;
+        y.value = rect.y;
+        width.value = rect.width;
+        height.value = rect.height;
+        opacity.value = 1;
+        placed.current = true;
+        return;
+      }
+      x.value = withSpring(rect.x, SPRING);
+      y.value = withSpring(rect.y, SPRING);
+      width.value = withSpring(rect.width, SPRING);
+      height.value = withSpring(rect.height, SPRING);
+    },
+    [x, y, width, height, opacity],
+  );
+
+  useEffect(() => {
+    moveTo(state.index);
+  }, [state.index, moveTo]);
+
+  const pillStyle = useAnimatedStyle(() => ({
+    position: "absolute",
+    left: x.value,
+    top: y.value,
+    width: width.value,
+    height: height.value,
+    opacity: opacity.value,
+  }));
 
   const items = state.routes.map((route, index) => {
     const { options } = descriptors[route.key]!;
@@ -42,6 +93,10 @@ export function GlassTabBar({ state, descriptors, emitter, navigateToTab, insets
         accessibilityLabel={label}
         onPress={onPress}
         onLongPress={() => emitter.emit({ type: "tabLongPress", target: route.key })}
+        onLayout={(event) => {
+          layouts.current[index] = event.nativeEvent.layout;
+          if (index === state.index) moveTo(index);
+        }}
         className="items-center gap-1 px-4 py-2"
       >
         {Platform.OS === "ios" ? (
@@ -59,20 +114,37 @@ export function GlassTabBar({ state, descriptors, emitter, navigateToTab, insets
       pointerEvents="box-none"
       style={{ position: "absolute", left: 0, right: 0, bottom: Math.max(insets.bottom, 12), alignItems: "center" }}
     >
-      {glass ? (
-        <GlassContainer spacing={8}>
-          <GlassView glassEffectStyle="regular" isInteractive colorScheme="dark" style={{ borderRadius: 32 }}>
-            <View className="flex-row items-center px-2 py-1">{items}</View>
-          </GlassView>
-        </GlassContainer>
-      ) : (
-        <View
-          className="flex-row items-center rounded-full border border-card bg-elevated/90 px-2 py-1"
-          style={{ elevation: 8 }}
-        >
-          {items}
-        </View>
-      )}
+      <View className="flex-row items-center px-2 py-1" style={{ borderRadius: BAR_RADIUS }}>
+        {glass ? (
+          <GlassContainer spacing={8} pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme="dark"
+              style={[StyleSheet.absoluteFill, { borderRadius: BAR_RADIUS }]}
+            />
+            <AnimatedGlassView
+              glassEffectStyle="regular"
+              tintColor="rgba(30, 215, 96, 0.28)"
+              colorScheme="dark"
+              style={[pillStyle, { borderRadius: PILL_RADIUS }]}
+            />
+          </GlassContainer>
+        ) : (
+          <>
+            <View
+              pointerEvents="none"
+              className="border border-card bg-elevated/90"
+              style={[StyleSheet.absoluteFill, { borderRadius: BAR_RADIUS, elevation: 8 }]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              className="bg-hover"
+              style={[pillStyle, { borderRadius: PILL_RADIUS }]}
+            />
+          </>
+        )}
+        {items}
+      </View>
     </View>
   );
 }
