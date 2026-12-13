@@ -21,6 +21,10 @@ export interface RoomPlaybackOptions {
   origin: () => string | undefined;
   send: (message: SessionOutput) => void;
   onChange: (state: PlaybackState) => void;
+  /** Room code, shown on the lock screen. */
+  roomCode: string;
+  /** The OS audio service was reset: re-apply the audio session settings. */
+  onAudioReset?: () => void;
   createPlayer: () => PlayerPort;
   now?: () => number;
   timers?: Timers;
@@ -51,6 +55,8 @@ export function createRoomPlayback(opts: RoomPlaybackOptions): RoomPlayback {
     send: opts.send,
     isClockConfident: confident,
     onChange: opts.onChange,
+    lockScreen: { title: "Swarm Speaker", artist: `Room ${opts.roomCode}` },
+    onAudioReset: opts.onAudioReset,
   });
 
   return {

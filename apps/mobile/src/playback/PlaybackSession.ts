@@ -38,6 +38,10 @@ export interface PlaybackSessionOptions {
   /** True once the clock has enough samples to schedule against. */
   isClockConfident: () => boolean;
   onChange?: (state: PlaybackState) => void;
+  /** Now Playing / lock-screen text. Shown while this node is playing a room. */
+  lockScreen?: { title: string; artist?: string };
+  /** The OS audio service was reset: re-apply the app's audio session settings. */
+  onAudioReset?: () => void;
 }
 
 const SKEW_REPORT_INTERVAL_MS = 1000;
@@ -60,6 +64,7 @@ export class PlaybackSession {
     assetId: string;
     offError: () => void;
     detector: InterruptionDetector;
+    lockScreenShown: boolean;
   } | null = null;
   private drift: DriftLoop | null = null;
   private cancelPending: (() => void) | null = null;
@@ -270,6 +275,7 @@ export class PlaybackSession {
 
     const begin = () => {
       player.play();
+      this.showLockScreen();
       this.startDrift(player);
       if (!seeked) this.drift?.markSeek();
       this.setState({ status: "playing", assetId: plan.assetId, error: undefined });
@@ -320,8 +326,12 @@ export class PlaybackSession {
         onInterrupted: () => this.setState({ status: "interrupted", skewMs: null }),
         // The OS restarts audio where it paused, so re-align with the timeline either way.
         onResumed: () => this.reconcile(),
-        onReset: () => this.reconcile(),
+        onReset: () => {
+          this.opts.onAudioReset?.();
+          this.reconcile();
+        },
       }),
+      lockScreenShown: false,
     };
   }
 
@@ -336,8 +346,18 @@ export class PlaybackSession {
     }
   }
 
+  private showLockScreen(): void {
+    const { active } = this;
+    const { lockScreen } = this.opts;
+    if (!active || active.lockScreenShown || !lockScreen) return;
+    active.lockScreenShown = true;
+    // Live stream: the room is the timeline, so no scrubber. Lock-screen pause only mutes this node.
+    active.player.setLockScreen({ ...lockScreen, isLiveStream: true });
+  }
+
   private releaseActive(pause: boolean): void {
     if (!this.active) return;
+    if (this.active.lockScreenShown) this.active.player.setLockScreen(null);
     this.active.offError();
     this.active.detector.dispose();
     if (pause) this.active.player.pause();

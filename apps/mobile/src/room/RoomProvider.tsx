@@ -70,7 +70,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
     playbackRef.current = null;
   }, []);
 
-  const startPlayback = useCallback(() => {
+  const startPlayback = useCallback((roomCode: string) => {
     if (playbackRef.current) return; // resumed after a reconnect: keep the running session
     const client = clientRef.current;
     const clock = clockRef.current;
@@ -86,6 +86,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
           // not connected; the host re-sends asset state when we rejoin
         }
       },
+      roomCode,
+      onAudioReset: () => void configureAudioSession(),
       onChange: (playback) => dispatch({ type: "playback", playback }),
       createPlayer: () => createPlayerPort().port,
     });
@@ -113,7 +115,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           });
           clockRef.current?.start();
           clockRef.current?.burst();
-          startPlayback();
+          startPlayback(msg.code);
           keepAliveRef.current?.start();
           break;
         }

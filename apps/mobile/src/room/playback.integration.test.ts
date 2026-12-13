@@ -117,6 +117,7 @@ async function joinMobile(code: string, joinToken: string) {
   const playback = createRoomPlayback({
     clock,
     origin: () => `http://127.0.0.1:${server.port}`,
+    roomCode: code,
     send: (m) => client.send(m),
     onChange: (s) => states.push(s),
     createPlayer: () => {

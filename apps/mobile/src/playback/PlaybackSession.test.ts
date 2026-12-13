@@ -12,6 +12,7 @@ const OFFSET = 5000; // host = local + OFFSET
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
 function setup(opts: { failLoad?: boolean; confident?: () => boolean } = {}) {
+  let audioResets = 0;
   const timers = new FakeTimers();
   const backends: FakeBackend[] = [];
   const sent: Array<Record<string, unknown>> = [];
@@ -39,6 +40,8 @@ function setup(opts: { failLoad?: boolean; confident?: () => boolean } = {}) {
     send: (m) => sent.push(m as Record<string, unknown>),
     isClockConfident: opts.confident ?? (() => true),
     onChange: (s) => states.push(s),
+    lockScreen: { title: "Swarm Speaker", artist: "Room ABCD" },
+    onAudioReset: () => audioResets++,
   });
   const load = async (id = "a1") => {
     session.handleMessage({ type: "asset.load", assetId: id, url: `https://x/${id}.wav` });
@@ -55,7 +58,19 @@ function setup(opts: { failLoad?: boolean; confident?: () => boolean } = {}) {
     });
     await flush();
   };
-  return { timers, backends, sent, states, session, resolver, assets, load, play, hostIn };
+  return {
+    timers,
+    backends,
+    sent,
+    states,
+    session,
+    resolver,
+    assets,
+    load,
+    play,
+    hostIn,
+    audioResets: () => audioResets,
+  };
 }
 
 const last = (t: ReturnType<typeof setup>) => t.states.at(-1);
@@ -389,5 +404,67 @@ describe("PlaybackSession: interruptions", () => {
     t.timers.advance(1000);
     await flush();
     expect(b.callsOf("play")).toHaveLength(plays);
+  });
+});
+
+describe("PlaybackSession: lock screen", () => {
+  test("shows the room on the lock screen once playing, as a live stream", async () => {
+    const t = setup();
+    await t.load();
+    expect(t.backends[0]!.lockScreen).toBeNull();
+    await t.play(0, 0);
+    expect(t.backends[0]!.lockScreen).toEqual({
+      title: "Swarm Speaker",
+      artist: "Room ABCD",
+      isLiveStream: true,
+    });
+  });
+
+  test("is set once per player, not on every resync", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    t.session.resync();
+    await flush();
+    expect(t.backends[0]!.callsOf("setLockScreen").filter((c) => c.args[0] !== null)).toHaveLength(1);
+  });
+
+  test("is cleared when switching assets and when leaving", async () => {
+    const t = setup();
+    await t.load("a1");
+    await t.load("a2");
+    await t.play(0, 0, "a1");
+    await t.play(0, 0, "a2");
+    expect(t.backends[0]!.lockScreen).toBeNull();
+    expect(t.backends[1]!.lockScreen).not.toBeNull();
+    t.session.dispose();
+    expect(t.backends[1]!.disposed).toBeGreaterThanOrEqual(1);
+  });
+
+  test("pressing pause on the lock screen mutes this node only: the room is untouched and play resyncs", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    const b = t.backends[0]!;
+    const sentBefore = t.sent.length;
+    b.emit({ playing: false }); // lock-screen pause
+    expect(t.sent).toHaveLength(sentBefore); // nothing is sent to the host
+    expect(last(t)?.status).toBe("interrupted");
+    t.timers.advance(5000);
+    b.emit({ playing: true }); // lock-screen play
+    t.timers.advance(100);
+    await flush();
+    expect(Number(b.callsOf("seekToMs").at(-1)?.args[0])).toBeGreaterThanOrEqual(5000);
+    expect(last(t)?.status).toBe("playing");
+  });
+});
+
+describe("PlaybackSession: audio service reset", () => {
+  test("asks the app to reconfigure the audio session, then resyncs", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    t.backends[0]!.emit({ mediaServicesDidReset: true });
+    expect(t.audioResets()).toBe(1);
   });
 });

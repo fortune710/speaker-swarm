@@ -37,6 +37,27 @@ describe("app identity", () => {
   });
 });
 
+describe("background audio configuration (P3-03 / P3-04)", () => {
+  test("expo-audio background playback is on (iOS UIBackgroundModes audio, Android media service)", () => {
+    expect(plugin("expo-audio")?.enableBackgroundPlayback).toBe(true);
+  });
+
+  test("background recording stays off: the mic is for calibration only", () => {
+    expect(plugin("expo-audio")?.enableBackgroundRecording).toBe(false);
+  });
+
+  test("Android declares what the foreground audio service and sync locks need", () => {
+    const permissions: string[] = appJson().android.permissions;
+    expect(permissions).toContain("android.permission.POST_NOTIFICATIONS");
+    expect(permissions).toContain("android.permission.WAKE_LOCK");
+    expect(permissions).toContain("android.permission.MODIFY_AUDIO_SETTINGS");
+  });
+
+  test("notifications are configured for the persistent Leave notification", () => {
+    expect(plugin("expo-notifications")).toBeDefined();
+  });
+});
+
 describe("EAS build profiles", () => {
   const eas = () => json("eas.json");
 
