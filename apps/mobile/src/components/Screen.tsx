@@ -28,14 +28,6 @@ export function Screen({ title, subtitle, children }: ScreenProps) {
   );
 }
 
-export function Card({ children }: PropsWithChildren) {
-  return <View className="gap-3 rounded-2xl bg-card p-4">{children}</View>;
-}
-
-export function CardTitle({ children }: PropsWithChildren) {
-  return <Text className="text-sm font-semibold uppercase tracking-widest text-muted">{children}</Text>;
-}
-
 export function Body({ children }: PropsWithChildren) {
   return <Text className="text-base text-ink">{children}</Text>;
 }

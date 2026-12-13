@@ -1,5 +1,5 @@
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import TONE from "../../assets/audio/test-tone.wav";
 
@@ -11,9 +11,11 @@ export function useTestTone() {
   const player = useAudioPlayer(TONE);
   const status = useAudioPlayerStatus(player);
 
+  const [loop, setLoop] = useState(true);
+
   useEffect(() => {
-    player.loop = true;
-  }, [player]);
+    player.loop = loop;
+  }, [player, loop]);
 
   const toggle = useCallback(() => {
     if (player.playing) {
@@ -25,5 +27,5 @@ export function useTestTone() {
     }
   }, [player]);
 
-  return { playing: status.playing, currentTime: status.currentTime, toggle };
+  return { playing: status.playing, currentTime: status.currentTime, toggle, loop, setLoop };
 }

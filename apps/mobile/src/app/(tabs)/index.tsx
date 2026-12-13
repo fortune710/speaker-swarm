@@ -1,4 +1,5 @@
-import { Body, Card, CardTitle, Screen } from "@/components/Screen";
+import { Body, Screen } from "@/components/Screen";
+import { Card, CardTitle } from "@/components/ui";
 
 export default function JoinScreen() {
   return (
