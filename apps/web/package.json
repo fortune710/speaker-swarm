@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "bun run build:worklet && tsc -p tsconfig.json --noEmit && vite build",
-    "build:worklet": "bun build src/audio/worklets/chirpDetector.worklet.ts --outdir public/worklets --target browser --format esm --minify",
+    "build:worklet": "bun build src/audio/worklets/chirpDetector.worklet.ts src/audio/worklets/livePlayout.worklet.ts --outdir public/worklets --target browser --format esm --minify",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test src"

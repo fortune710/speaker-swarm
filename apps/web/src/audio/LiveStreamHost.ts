@@ -1,4 +1,4 @@
-import type { FrameEncoder } from "@swarm/core/stream";
+import { encodeFramePacket, FramePacketizer, frameToPacket, type FrameEncoder } from "@swarm/core/stream";
 import type { EndReason } from "./TabAudioCapture";
 
 export interface HostTransport {
@@ -10,36 +10,86 @@ export const MIN_DELAY_MS = 150;
 export const MAX_DELAY_MS = 500;
 export const DEFAULT_DELAY_MS = 250;
 
+const clampDelay = (ms: number) => Math.min(MAX_DELAY_MS, Math.max(MIN_DELAY_MS, ms));
+
+/**
+ * Host-side live stream controller: owns the stream lifecycle messages, frames
+ * captured audio and relays it. Source-agnostic (tab capture or the native
+ * desktop capture both feed `pushSamples`).
+ */
 export class LiveStreamHost {
+  private id: string | null = null;
+  private delay = DEFAULT_DELAY_MS;
+  private packetizer = new FramePacketizer();
+  private counter = 0;
+  private readonly newId: () => string;
+
   constructor(
-    _deps: {
+    private readonly deps: {
       transport: HostTransport;
       encoder: FrameEncoder;
       newId?: () => string;
-      now?: () => number;
     },
-  ) {}
+  ) {
+    this.newId = deps.newId ?? (() => `stream-${Date.now().toString(36)}-${++this.counter}`);
+  }
+
   get streamId(): string | null {
-    throw new Error("not implemented");
+    return this.id;
   }
+
   get playoutDelayMs(): number {
-    throw new Error("not implemented");
+    return this.delay;
   }
-  begin(_kind: "system-audio" | "browser-tab", _delayMs?: number): void {
-    throw new Error("not implemented");
+
+  begin(kind: "system-audio" | "browser-tab", delayMs: number = DEFAULT_DELAY_MS): void {
+    if (this.id) this.end("host-stopped");
+    this.id = this.newId();
+    this.delay = clampDelay(delayMs);
+    this.packetizer = new FramePacketizer();
+    this.deps.transport.sendJson({
+      type: "stream.start",
+      streamId: this.id,
+      sourceKind: kind,
+      codec: "pcm",
+      frameMs: 20,
+      sampleRate: 48000,
+      channels: 2,
+      playoutDelayMs: this.delay,
+    });
   }
+
   /** Interleaved 48 kHz stereo f32 from the capture source. */
-  pushSamples(_samples: Float32Array, _hostMs: number): void {
-    throw new Error("not implemented");
+  pushSamples(samples: Float32Array, hostMs: number): void {
+    if (!this.id) return;
+    for (const f of this.packetizer.push(samples, hostMs)) {
+      this.deps.transport.sendBinary(encodeFramePacket(frameToPacket(f, this.deps.encoder)));
+    }
   }
-  setDelay(_ms: number): void {
-    throw new Error("not implemented");
+
+  setDelay(ms: number): void {
+    const next = clampDelay(ms);
+    if (!this.id || next === this.delay) {
+      if (!this.id) this.delay = next;
+      return;
+    }
+    this.delay = next;
+    this.deps.transport.sendJson({ type: "stream.config", streamId: this.id, playoutDelayMs: next });
   }
+
   /** A node's recommendation (stream.stats). Returns true if the host delay was raised. */
-  onNodeStats(_recommendedDelayMs: number): boolean {
-    throw new Error("not implemented");
+  onNodeStats(recommendedDelayMs: number): boolean {
+    if (!this.id || !Number.isFinite(recommendedDelayMs)) return false;
+    const want = clampDelay(Math.ceil(recommendedDelayMs));
+    if (want <= this.delay) return false;
+    this.setDelay(want);
+    return true;
   }
-  end(_reason: EndReason | "error"): void {
-    throw new Error("not implemented");
+
+  end(reason: EndReason | "error"): void {
+    if (!this.id) return;
+    const streamId = this.id;
+    this.id = null;
+    this.deps.transport.sendJson({ type: "stream.stop", streamId, reason });
   }
 }

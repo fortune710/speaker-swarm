@@ -14,7 +14,7 @@ export class LivePlayoutCore {
 
   constructor(
     private readonly buffer: LiveJitterBuffer,
-    opts: { sampleRate?: number; channels?: number } = {},
+    opts: { sampleRate?: number; channels?: number; outputSampleRate?: number } = {},
   ) {
     this.msPerSample = 1000 / (opts.sampleRate ?? 48_000);
     this.channels = opts.channels ?? 2;

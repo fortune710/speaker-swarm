@@ -96,3 +96,37 @@ describe("LivePlayoutCore (128-sample render quanta)", () => {
     expect(one.every(Number.isFinite)).toBe(true);
   });
 });
+
+describe("LivePlayoutCore resampling to a non-48 kHz AudioContext", () => {
+  for (const outRate of [44_100, 96_000, 32_000]) {
+    test(`plays the same timeline at ${outRate} Hz without clicks`, () => {
+      const buf = new LiveJitterBuffer();
+      const core = new LivePlayoutCore(buf, { outputSampleRate: outRate });
+      const arrivals = simulateNetwork(makeStream(300, T0), { baseMs: 40 }, mulberry32(3));
+      let ai = 0;
+      let prev: number | null = null;
+      let maxStep = 0;
+      let checked = 0;
+      const stepMs = (Q * 1000) / outRate;
+      for (let t = T0; t < T0 + 5000; t += stepMs) {
+        while (ai < arrivals.length && arrivals[ai]!.arrivalMs <= t) core.push(arrivals[ai]!.packet, arrivals[ai++]!.arrivalMs);
+        const l = new Float32Array(Q);
+        const r = new Float32Array(Q);
+        core.render([l, r], t);
+        if (t < T0 + 800) continue;
+        for (const i of [0, 64, 127]) {
+          const idx = ((t + (i * 1000) / outRate - D - T0) * SR) / 1000;
+          const want = toneSample(Math.round(idx)); // 200 Hz: 1 sample of rounding is < 0.01
+          expect(Math.abs(l[i]! - want)).toBeLessThan(0.03);
+          checked++;
+        }
+        for (const v of l) {
+          if (prev !== null) maxStep = Math.max(maxStep, Math.abs(v - prev));
+          prev = v;
+        }
+      }
+      expect(checked).toBeGreaterThan(100);
+      expect(maxStep).toBeLessThan(0.05);
+    });
+  }
+});
