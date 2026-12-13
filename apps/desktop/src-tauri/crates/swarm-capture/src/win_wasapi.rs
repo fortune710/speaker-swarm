@@ -59,7 +59,12 @@ impl Wasapi {
 }
 
 fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
-    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+    unsafe {
+        // Listing sources happens before `start`, so make sure this thread has COM.
+        // Already-initialised (even in another mode) is fine; the apartment dies with the thread.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+    }
 }
 
 fn device_id(d: &IMMDevice) -> Option<String> {

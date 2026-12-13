@@ -19,3 +19,5 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 swarm-core = { path = "crates/swarm-core" }
+swarm-capture = { path = "crates/swarm-capture" }
+serde_json = "1"
