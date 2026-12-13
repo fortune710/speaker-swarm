@@ -21,6 +21,7 @@ pub mod packetizer;
 pub mod permission;
 pub mod session;
 pub mod win;
+pub mod win_format;
 
 /// Pipeline format shared with the web nodes.
 pub const SAMPLE_RATE: u32 = 48_000;
