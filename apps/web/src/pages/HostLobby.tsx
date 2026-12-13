@@ -41,6 +41,7 @@ import { SpeakersCard, countBluetoothBridges } from "../layout/SpeakersCard";
 import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
 import { TransportBar } from "../layout/TransportBar";
 import { MapFrame } from "../layout/MapOverlays";
+import { LiveHostSession, type LiveHostState } from "../audio/LiveHostSession";
 import { SettingsView } from "../layout/settings/SettingsView";
 
 const DEMO_ART: Record<string, ArtworkVariant> = {
@@ -70,6 +71,24 @@ export function HostLobby() {
     setLocalizationError,
   } = useRoomContext();
   const [copied, setCopied] = useState(false);
+  const liveRef = useRef<LiveHostSession | null>(null);
+  const [liveState, setLiveState] = useState<LiveHostState>({
+    live: false,
+    source: null,
+    playoutDelayMs: 250,
+    level: 0,
+  });
+  useEffect(() => {
+    const live = new LiveHostSession(client);
+    live.hostNowMs = () => performance.now() + (clock.current?.localToHost(performance.timeOrigin) ?? 0);
+    liveRef.current = live;
+    const off = live.subscribe(setLiveState);
+    return () => {
+      off();
+      live.dispose();
+      liveRef.current = null;
+    };
+  }, [client, clock]);
   // True when this page has no session to resume for its room code.
   const [noSavedSession, setNoSavedSession] = useState(false);
   const [micBanner, setMicBanner] = useState(false);
@@ -639,6 +658,13 @@ export function HostLobby() {
               metrics={sessionMetrics}
               onLocalizationError={setLocalizationError}
               onExportMetrics={exportMetrics}
+              live={{
+                support: liveRef.current?.support() ?? { supported: false, reason: "no-getdisplaymedia", message: "Checking browser support…" },
+                state: liveState,
+                onStartTab: () => void liveRef.current?.startTab(),
+                onStop: () => liveRef.current?.stop(),
+                onDelay: (ms) => liveRef.current?.setDelay(ms),
+              }}
             />
           ) : (
             <>

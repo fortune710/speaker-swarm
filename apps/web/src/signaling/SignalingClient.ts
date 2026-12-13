@@ -8,6 +8,7 @@ import {
 
 type Handler = (msg: ServerMessage | AnyMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
+type BinaryHandler = (data: ArrayBuffer) => void;
 
 /** Distributive omit so discriminated unions stay narrowable for send(). */
 type OutboundMessage = ClientMessage extends infer M
@@ -30,6 +31,7 @@ export class SignalingClient {
   private readonly maxBackoffMs: number;
   private handlers = new Set<Handler>();
   private connectionHandlers = new Set<ConnectionHandler>();
+  private binaryHandlers = new Set<BinaryHandler>();
   private intentionalClose = false;
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -79,7 +81,12 @@ export class SignalingClient {
       this.settleOpen(true);
       for (const h of this.connectionHandlers) h(true);
     });
+    this.ws.binaryType = "arraybuffer";
     this.ws.addEventListener("message", (ev) => {
+      if (typeof ev.data !== "string") {
+        for (const h of this.binaryHandlers) h(ev.data as ArrayBuffer);
+        return;
+      }
       try {
         const raw = JSON.parse(String(ev.data));
         const parsed = safeParseMessage(raw);
@@ -127,6 +134,18 @@ export class SignalingClient {
   onConnection(handler: ConnectionHandler): () => void {
     this.connectionHandlers.add(handler);
     return () => this.connectionHandlers.delete(handler);
+  }
+
+  /** Binary audio frames (live stream). Dropped, not queued, if the socket is not open. */
+  onBinary(handler: BinaryHandler): () => void {
+    this.binaryHandlers.add(handler);
+    return () => this.binaryHandlers.delete(handler);
+  }
+
+  sendBinary(data: Uint8Array): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(data);
+    return true;
   }
 
   send(msg: OutboundMessage): void {

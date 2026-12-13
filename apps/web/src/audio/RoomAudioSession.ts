@@ -3,6 +3,7 @@ import { AssetCache } from "./AssetCache";
 import { AudioEngine } from "./AudioEngine";
 import { PlaybackEngine } from "./PlaybackEngine";
 import { buildSoundboardWav, type SoundboardId, SOUNDBOARD_IDS } from "./demoAssets";
+import { LiveStreamPlayer, type PlayerStats } from "./LiveStreamPlayer";
 import type { SignalingClient } from "../signaling/SignalingClient";
 
 /**
@@ -37,7 +38,42 @@ export class RoomAudioSession {
   private hostOffsetMs = 0;
   private currentMixGain = 1;
 
-  constructor(private readonly client: SignalingClient) {}
+  private readonly live = new LiveStreamPlayer(this.engine);
+  private liveStreamId: string | null = null;
+
+  constructor(private readonly client: SignalingClient) {
+    this.live.onStats = (s) => this.onLiveStats?.(s);
+  }
+
+  /** Node-side live stream stats (jitter buffer state, recommended delay). */
+  onLiveStats: ((s: PlayerStats) => void) | null = null;
+
+  async onStreamStart(msg: { streamId: string; playoutDelayMs: number }): Promise<void> {
+    this.liveStreamId = msg.streamId;
+    await this.live.start(msg.playoutDelayMs);
+  }
+
+  onStreamConfig(msg: { streamId: string; playoutDelayMs: number }): void {
+    if (msg.streamId === this.liveStreamId) this.live.setDelay(msg.playoutDelayMs);
+  }
+
+  onStreamStop(msg: { streamId: string }): void {
+    if (msg.streamId !== this.liveStreamId) return;
+    this.liveStreamId = null;
+    this.live.stop();
+  }
+
+  onLiveFrame(bytes: ArrayBuffer): void {
+    if (this.liveStreamId) this.live.pushFrame(bytes);
+  }
+
+  get currentLiveStreamId(): string | null {
+    return this.liveStreamId;
+  }
+
+  get liveStreamActive(): boolean {
+    return this.liveStreamId !== null;
+  }
 
   setLocalNodeId(nodeId: string | null): void {
     this.localNodeId = nodeId;
@@ -46,6 +82,7 @@ export class RoomAudioSession {
   setHostOffsetMs(offsetMs: number): void {
     this.hostOffsetMs = offsetMs;
     this.playback.setHostOffsetMs(offsetMs);
+    this.live.setHostOffsetMs(offsetMs);
   }
 
   async ensureUnlocked(): Promise<void> {
@@ -287,6 +324,7 @@ export class RoomAudioSession {
 
   dispose(): void {
     this.stopAll();
+    this.live.dispose();
     this.playback.dispose();
     this.throwBus?.disconnect();
     this.throwBus = null;

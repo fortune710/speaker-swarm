@@ -339,6 +339,16 @@ export function useRoom() {
         syncHostOffset();
         void audioRef.current?.onTransportState(msg);
         break;
+      case "stream.start":
+        syncHostOffset();
+        void audioRef.current?.onStreamStart(msg);
+        break;
+      case "stream.config":
+        audioRef.current?.onStreamConfig(msg);
+        break;
+      case "stream.stop":
+        audioRef.current?.onStreamStop(msg);
+        break;
       case "transport.pause":
         audioRef.current?.onTransportPause(msg);
         break;
@@ -420,6 +430,24 @@ export function useRoom() {
   useEffect(() => {
     const client = clientRef.current;
     audioRef.current = new RoomAudioSession(client);
+    let lastStatsAt = 0;
+    audioRef.current.onLiveStats = (st) => {
+      const id = audioRef.current?.currentLiveStreamId;
+      const now = performance.now();
+      if (!id || now - lastStatsAt < 2000 || !client.connected) return;
+      lastStatsAt = now;
+      const n = (k: string) => Math.max(0, Math.round(st.stats[k] ?? 0));
+      client.send({
+        type: "stream.stats",
+        streamId: id,
+        recommendedDelayMs: Math.min(5000, Math.max(0, st.recommendedDelayMs)),
+        jitterMs: Math.max(0, st.stats.jitterMs ?? 0),
+        concealed: n("concealed"),
+        rebuffers: n("rebuffers"),
+        queueFrames: n("queueFrames"),
+      });
+    };
+    const unsubBinary = client.onBinary((b) => audioRef.current?.onLiveFrame(b));
 
     calibRef.current = new CalibrationSession(client, () => sessionRef.current?.nodeId);
     const unsubCalib = calibRef.current.subscribe((calib) => {
@@ -483,6 +511,7 @@ export function useRoom() {
     return () => {
       unsub();
       unsubConn();
+      unsubBinary();
       unsubCalib();
       clockRef.current?.stop();
       calibRef.current?.onCancel();

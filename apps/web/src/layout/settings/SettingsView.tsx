@@ -1,6 +1,9 @@
 import type { SessionMetrics } from "@swarm/core";
 import { LocalizationField } from "./LocalizationField";
 import { MetricsPanel } from "./MetricsPanel";
+import { LiveSourceCard } from "./LiveSourceCard";
+import type { LiveHostState } from "../../audio/LiveHostSession";
+import type { TabCaptureSupport } from "../../audio/TabAudioCapture";
 
 /** Settings page; replaces the room details in the main column. */
 export function SettingsView({
@@ -8,11 +11,19 @@ export function SettingsView({
   metrics,
   onLocalizationError,
   onExportMetrics,
+  live,
 }: {
   roomTitle: string;
   metrics: SessionMetrics;
   onLocalizationError: (meters: number | undefined) => void;
   onExportMetrics: () => void;
+  live: {
+    support: TabCaptureSupport;
+    state: LiveHostState;
+    onStartTab: () => void;
+    onStop: () => void;
+    onDelay: (ms: number) => void;
+  };
 }) {
   return (
     <>
@@ -22,6 +33,7 @@ export function SettingsView({
           Settings
         </h1>
       </header>
+      <LiveSourceCard {...live} />
       <LocalizationField
         value={metrics.localizationErrorM}
         onChange={onLocalizationError}
