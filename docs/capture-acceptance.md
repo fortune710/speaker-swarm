@@ -3,6 +3,13 @@
 CI proves logic against mocks. The following need real machines. Tick and
 record the result next to each line when run.
 
+## First step on every machine
+```bash
+cargo run -p swarm-capture --example capture_smoke -- --probe   # no audio, no prompts
+cargo run -p swarm-capture --example capture_smoke -- 5         # capture 5 s while audio plays
+```
+Expect ≈250 frames in 5 s, a peak level while audio plays, and state `Capturing`.
+
 ## Per-OS capture (DEF-218/219/220)
 - [ ] macOS 14.2+: capture 48 kHz stereo; own output excluded; permission prompt appears, grant → capture starts **without restart**; revoke mid-capture → graceful stop + prompt
 - [ ] macOS 13: ScreenCaptureKit path works; BlackHole guidance appears if SCK unavailable

@@ -7,7 +7,9 @@ Status: accepted (design); real OS bindings pending.
 1. **Transport:** binary frames over the existing WebSocket relay. WebRTC data
    channels may replace it later behind the same frame interface; the jitter
    buffer is transport-agnostic.
-2. **Codec:** 16-bit PCM now (≈1.5 Mbit/s stereo), Opus 20 ms frames planned
+2. **Codec:** Opus 20 ms frames from native capture (pure-Rust `opus-pure`, chosen
+   over libopus bindings because it needs no cmake/pkg-config on three CI OSes;
+   interop with Chrome's libopus decoder checked by hand), 16-bit PCM from browser-tab hosts
    (`codec` is in `stream.start`). The buffer treats payloads as opaque and asks
    the decoder to `conceal()`.
 3. **Timing:** time-based playout. Frame *n* plays at `captureHostMs + D`, D a
@@ -33,6 +35,13 @@ Strategy selection (`mac::choose_strategy`): ≥14.2 Process Tap; 13.0–14.1
 ScreenCaptureKit; no SCK but a driver installed → BlackHole; otherwise an
 actionable error naming BlackHole. macOS <13 is unsupported.
 **This is a design choice validated only by mocks; it needs a macOS 13 machine.**
+
+## Linux backend: `pactl`/`parec`, not libpipewire
+
+Both PipeWire (through `pipewire-pulse`) and PulseAudio speak the PulseAudio
+protocol, so subprocesses cover both with no native linking and one code path.
+Cost: ≈1 s device-change detection and a runtime dependency on `pulseaudio-utils`.
+Native libpipewire bindings remain an option if that proves too coarse.
 
 ## Consequences
 

@@ -414,3 +414,38 @@ impl Drop for CoreAudioMac {
         self.destroy_capture();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs no permission and opens no device: safe on any macOS CI runner.
+    #[test]
+    fn reads_the_real_os_version_and_probes_without_side_effects() {
+        let api = CoreAudioMac::new();
+        let v = api.version();
+        assert!(v.major >= 13, "this crate supports macOS 13+, got {}.{}", v.major, v.minor);
+        assert_eq!(api.tcc_status(), TccStatus::NotDetermined);
+        assert!(!api.sck_available());
+        let _ = api.virtual_driver_installed();
+        assert_eq!(api.output_devices().len(), 1);
+    }
+
+    #[test]
+    fn destroy_without_create_is_a_safe_no_op() {
+        let mut api = CoreAudioMac::new();
+        api.destroy_capture();
+        api.destroy_capture();
+        assert!(api.poll().is_empty());
+        assert_eq!(api.device_latency_ms(), 0.0);
+    }
+
+    #[test]
+    fn non_process_tap_strategies_are_refused_with_guidance() {
+        let mut api = CoreAudioMac::new();
+        match api.create_capture(Strategy::ScreenCaptureKit, None, &[]) {
+            Err(CaptureError::Unsupported(m)) => assert!(m.contains("BlackHole")),
+            r => panic!("{r:?}"),
+        }
+    }
+}

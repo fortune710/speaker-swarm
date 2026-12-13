@@ -69,12 +69,27 @@ hard resync at ≥40 ms error.
 
 ## Status of the implementation
 
-Implemented and tested in CI: wire format, jitter buffer, playout core,
-server relay (with backpressure), capture pipeline logic, per-OS adapter *logic*
-over mockable OS APIs, tab-capture lifecycle, host controller.
+| Piece | State |
+|---|---|
+| Wire format, jitter buffer, playout core (incl. 44.1/96/32 kHz output), server relay | Implemented, tested in CI |
+| Opus (20 ms, 128 kbps, PLC) | Implemented: Rust encoder/decoder is the pure-Rust `opus-pure` crate (no cmake). Nodes decode with WebCodecs. Chrome's decoder was checked against its packets once by hand (25 frames, no errors); not yet in CI. Browsers without WebCodecs `AudioDecoder` get a notice instead of audio. Browser-tab hosts still send 16-bit PCM. |
+| Linux backend | `pactl`/`parec` subprocesses (PipeWire via `pipewire-pulse`, and PulseAudio). Parsing/framing unit-tested; process handling needs a real session. |
+| Windows backend | WASAPI shared-mode loopback, plus process-loopback to exclude our own process tree (build ≥19041). Type-checks and lints for `x86_64-pc-windows-msvc`; **never run on Windows**. |
+| macOS backend | CoreAudio process tap (14.2+) on a private aggregate device. Compiles and its probe-only paths run on macOS; **real capture has not been run** (needs the audio-capture permission). macOS 13 ScreenCaptureKit is **not implemented**: `sck_available()` is false so macOS 13 gets BlackHole guidance. |
+| Tauri commands | `capture_clock/supported/list_sources/start/select_source/stop`; frames go to the UI as finished binary wire packets, level/state/prompt as events. `cargo check` passes; not exercised in a running app. |
+| UI | Host "Capture system audio" (desktop app only), tab share, delay slider, level meter, permission prompt, recovery status. Not exercised in a running app. |
 
-**Not implemented yet:** the real OS bindings (CoreAudio/ScreenCaptureKit,
-WASAPI COM, libpipewire/libpulse), the Opus codec (streams use 16-bit PCM
-today; `codec: "opus"` is reserved in the protocol), and the Tauri commands
-that expose native capture to the UI. Real-hardware acceptance is in
+### Known limitations
+* **Own-output exclusion on macOS** excludes our own *process*, but the web UI plays
+  audio from WebKit helper processes, so a host that also plays the stream locally
+  can feed it back. Mute local output on the capturing host.
+* macOS exposes no way to query the audio-capture permission; it is learned from the
+  tap-creation result, and the "denied" status code mapping (`'nope'`) is an assumption
+  to confirm on a Mac.
+* Linux uses subprocess polling for device changes (≈1 s granularity).
+* The CoreAudio IO callback and WASAPI worker allocate per buffer; fine at 10 ms
+  buffers, worth revisiting if glitches appear under load.
+
+Run `cargo run -p swarm-capture --example capture_smoke -- --probe` (no audio, no
+prompts) or `-- 5` (capture 5 s) on each OS. Real-hardware acceptance is in
 `docs/capture-acceptance.md`.
