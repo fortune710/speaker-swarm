@@ -9,3 +9,7 @@ export const syncLocksNative = {
   acquireSyncLocks: (): void => SwarmAudioModule.acquireSyncLocks(),
   releaseSyncLocks: (): void => SwarmAudioModule.releaseSyncLocks(),
 };
+
+/** Android only. */
+export const isIgnoringBatteryOptimizations = (): boolean =>
+  SwarmAudioModule.isIgnoringBatteryOptimizations();

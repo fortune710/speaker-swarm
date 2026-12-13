@@ -1,6 +1,7 @@
 import { ClockService } from "@swarm/core/clock";
 import type { ServerMessage } from "@swarm/core/protocol";
 import * as Battery from "expo-battery";
+import * as Notifications from "expo-notifications";
 import * as Device from "expo-device";
 import {
   createContext,
@@ -14,6 +15,7 @@ import {
 } from "react";
 import { AppState, Platform } from "react-native";
 
+import { createLeaveNotification } from "@/android/leaveNotification";
 import { createSyncLocks } from "@/android/syncLocks";
 import { configureAudioSession } from "@/audio/session";
 import { defaultSignalingUrl } from "@/config/server";
@@ -43,6 +45,8 @@ interface RoomApi {
   state: RoomState;
   join: (target: JoinTarget) => Promise<void>;
   leave: () => void;
+  /** Re-align playback with the room and restart it (after another app took the audio). */
+  resumePlayback: () => void;
 }
 
 const RoomContext = createContext<RoomApi | null>(null);
@@ -65,6 +69,14 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const sessionRef = useRef<RoomSession | undefined>(undefined);
   const playbackRef = useRef<RoomPlayback | null>(null);
   const keepAliveRef = useRef<KeepAlive | null>(null);
+  const leaveRef = useRef<() => void>(() => {});
+  const leaveNotificationRef = useRef(
+    createLeaveNotification({
+      api: Notifications as unknown as Parameters<typeof createLeaveNotification>[0]["api"],
+      platform: Platform.OS,
+      leave: () => leaveRef.current(),
+    }),
+  );
   const [state, dispatch] = useReducer(roomReducer, initialRoomState);
 
   const stopPlayback = useCallback(() => {
@@ -120,6 +132,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           clockRef.current?.burst();
           startPlayback(msg.code);
           keepAliveRef.current?.start();
+          void leaveNotificationRef.current.show(msg.code);
           break;
         }
         case "presence.update":
@@ -140,6 +153,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           sessionRef.current = undefined;
           stopPlayback();
           keepAliveRef.current?.stop();
+          void leaveNotificationRef.current.hide();
           clockRef.current?.stop();
           dispatch({ type: "closed", reason: msg.reason });
           break;
@@ -234,6 +248,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
       unsubConnection();
       stopPlayback();
       keepAliveRef.current?.stop();
+      void leaveNotificationRef.current.hide();
       clockRef.current?.stop();
       client.close();
     };
@@ -320,10 +335,20 @@ export function RoomProvider({ children }: PropsWithChildren) {
     sessionRef.current = undefined;
     stopPlayback();
     keepAliveRef.current?.stop();
+    void leaveNotificationRef.current.hide();
     clockRef.current?.stop();
     dispatch({ type: "left" });
   }, [stopPlayback]);
 
-  const api = useMemo(() => ({ state, join, leave }), [state, join, leave]);
+  useEffect(() => {
+    leaveRef.current = leave;
+  }, [leave]);
+
+  const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
+
+  const api = useMemo(
+    () => ({ state, join, leave, resumePlayback }),
+    [state, join, leave, resumePlayback],
+  );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }

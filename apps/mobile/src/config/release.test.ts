@@ -170,6 +170,11 @@ describe("Android sync locks in the native module", () => {
     expect(k).toContain("OnDestroy");
   });
 
+  test("can tell whether the app is already exempt from battery optimization", () => {
+    expect(kotlin()).toContain('Function("isIgnoringBatteryOptimizations")');
+    expect(kotlin()).toContain("isIgnoringBatteryOptimizations(");
+  });
+
   test("the typed JS surface declares the lock functions", () => {
     const ts = readFileSync(join(root, "modules/swarm-audio/src/SwarmAudioModule.ts"), "utf8");
     expect(ts).toContain("acquireSyncLocks");

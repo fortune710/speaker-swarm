@@ -1,13 +1,15 @@
 import { Text, View } from "react-native";
 
+import { useBatteryPrompt } from "@/android/useBatteryPrompt";
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 import { describePlayback } from "@/room/playbackLabel";
 import { useRoomContext } from "@/room/RoomProvider";
 
 export default function RoomScreen() {
-  const { state, leave } = useRoomContext();
+  const { state, leave, resumePlayback } = useRoomContext();
   const { session } = state;
+  const battery = useBatteryPrompt();
 
   if (state.status !== "joined" || !session) {
     return (
@@ -47,6 +49,32 @@ export default function RoomScreen() {
           <CardDescription>{describePlayback(state.playback)}</CardDescription>
         </CardHeader>
       </Card>
+
+      {state.playback.status === "interrupted" ? (
+        <Button onPress={resumePlayback} className="self-stretch">
+          Resume audio
+        </Button>
+      ) : null}
+
+      {battery.visible ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Keep audio playing with the screen off</CardTitle>
+            <CardDescription>
+              {`${battery.hint.vendor} phones can stop apps in the background. ${battery.hint.steps.join(" ")}`}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-2">
+            <Button onPress={battery.openSettings}>Open battery settings</Button>
+            <Button variant="outline" onPress={battery.notNow}>
+              Not now
+            </Button>
+            <Button variant="outline" onPress={battery.dontAskAgain}>
+              Don't ask again
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card variant="muted">
         <CardHeader>

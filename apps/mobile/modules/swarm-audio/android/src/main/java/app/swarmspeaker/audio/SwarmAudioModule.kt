@@ -50,6 +50,13 @@ class SwarmAudioModule : Module() {
       }
     }
 
+    // True when the user has exempted the app from battery optimization (Doze / app standby).
+    Function("isIgnoringBatteryOptimizations") {
+      val context = appContext.reactContext ?: return@Function false
+      val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+      power.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
     Function("releaseSyncLocks") {
       releaseLocks()
     }

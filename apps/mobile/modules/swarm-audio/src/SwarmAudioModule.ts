@@ -8,6 +8,8 @@ declare class SwarmAudioModule extends NativeModule {
   getRouteInfo(): AudioRouteInfo;
   /** Android only: hold a partial wake lock and a Wi-Fi lock. Idempotent. */
   acquireSyncLocks(): void;
+  /** Android only: whether the app is exempt from battery optimization. */
+  isIgnoringBatteryOptimizations(): boolean;
   /** Android only: release the locks taken by `acquireSyncLocks`. */
   releaseSyncLocks(): void;
 }

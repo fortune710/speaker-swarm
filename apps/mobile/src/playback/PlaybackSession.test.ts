@@ -468,3 +468,22 @@ describe("PlaybackSession: audio service reset", () => {
     expect(t.audioResets()).toBe(1);
   });
 });
+
+describe("PlaybackSession: permanent audio focus loss (Android)", () => {
+  test("stays interrupted with no auto-resume; Resume rejoins at the live position", async () => {
+    const t = setup();
+    await t.load();
+    await t.play(0, 0);
+    const b = t.backends[0]!;
+    b.emit({ playing: false }); // another app took the audio for good
+    t.timers.advance(30_000);
+    expect(last(t)?.status).toBe("interrupted");
+    expect(b.callsOf("play")).toHaveLength(1);
+
+    t.session.resync(); // the Resume button
+    await flush();
+    expect(b.callsOf("play")).toHaveLength(2);
+    expect(Number(b.callsOf("seekToMs").at(-1)?.args[0])).toBeGreaterThanOrEqual(30_000);
+    expect(last(t)?.status).toBe("playing");
+  });
+});
