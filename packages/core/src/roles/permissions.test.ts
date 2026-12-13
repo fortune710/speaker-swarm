@@ -20,6 +20,9 @@ const CONTROL_TYPES: MessageType[] = [
   "delay.trim",
   "surround.set",
   "demo.play",
+  "stream.start",
+  "stream.stop",
+  "stream.config",
 ];
 
 describe("permissions matrix (host-only controls)", () => {
@@ -46,6 +49,7 @@ describe("permissions matrix (host-only controls)", () => {
     expect(can("node", "asset.ready")).toBe(true);
     expect(can("node", "calib.report")).toBe(true);
     expect(can("node", "clock.ping")).toBe(true);
+    expect(can("node", "stream.stats")).toBe(true);
   });
 
   test("matrix covers every MessageType", () => {

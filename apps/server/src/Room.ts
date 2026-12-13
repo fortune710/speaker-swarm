@@ -23,7 +23,9 @@ export interface ConnectedClient {
 }
 
 export interface ServerWebSocketLike {
-  send(data: string): void;
+  send(data: string | Uint8Array): void;
+  /** Bytes queued but not yet flushed (Bun ServerWebSocket); used for backpressure. */
+  getBufferedAmount?(): number;
   close(code?: number, reason?: string): void;
   data: { nodeId?: string; roomCode?: string };
 }
@@ -75,6 +77,16 @@ export class Room {
   transportPlaying = false;
   transportPositionMs = 0;
   transportAnchorHostMs = 0;
+  /** Active live stream (DEF-221); replayed to late joiners. */
+  stream: {
+    streamId: string;
+    sourceKind: "system-audio" | "browser-tab";
+    codec: "opus" | "pcm";
+    frameMs: number;
+    sampleRate: number;
+    channels: number;
+    playoutDelayMs: number;
+  } | null = null;
 
   constructor(opts: RoomOptions) {
     this.code = opts.code;
@@ -254,6 +266,34 @@ export class Room {
         // ignore broken sockets
       }
     }
+  }
+
+  /**
+   * Fan a binary audio frame out to everyone but the sender. A client whose
+   * socket already has more than `maxBufferedBytes` queued is skipped: live
+   * audio that arrives late is worthless, and queueing it would stall the rest.
+   */
+  relayBinary(
+    data: Uint8Array,
+    fromNodeId: string,
+    maxBufferedBytes: number,
+  ): { sent: number; dropped: number } {
+    let sent = 0;
+    let dropped = 0;
+    for (const c of this.clients.values()) {
+      if (c.nodeId === fromNodeId) continue;
+      if ((c.ws.getBufferedAmount?.() ?? 0) > maxBufferedBytes) {
+        dropped++;
+        continue;
+      }
+      try {
+        c.ws.send(data);
+        sent++;
+      } catch {
+        dropped++;
+      }
+    }
+    return { sent, dropped };
   }
 
   send(nodeId: string, msg: ServerMessage | AnyMessage): void {

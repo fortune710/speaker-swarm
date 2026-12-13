@@ -3,6 +3,7 @@ export * from "./roles";
 export * from "./clock";
 export * from "./playback";
 export * from "./audio";
+export * from "./stream";
 export * from "./dsp";
 export * from "./solver";
 export * from "./spatial";

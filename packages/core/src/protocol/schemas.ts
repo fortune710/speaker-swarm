@@ -409,6 +409,45 @@ export const demoPlaySchema = envelopeBase.extend({
   soundId: z.string().optional(),
 });
 
+// ───────── Live streaming (DEF-221/222) ─────────
+
+export const streamSourceKindSchema = z.enum(["system-audio", "browser-tab"]);
+
+export const streamStartSchema = envelopeBase.extend({
+  type: z.literal("stream.start"),
+  streamId: z.string().min(1),
+  sourceKind: streamSourceKindSchema,
+  codec: z.enum(["opus", "pcm"]),
+  frameMs: z.number().int().min(5).max(60).default(20),
+  sampleRate: z.number().int().default(48000),
+  channels: z.number().int().min(1).max(2).default(2),
+  /** Shared playout delay; every node plays capture time + this. 150–500 ms. */
+  playoutDelayMs: z.number().min(150).max(500).default(250),
+});
+
+export const streamStopSchema = envelopeBase.extend({
+  type: z.literal("stream.stop"),
+  streamId: z.string().min(1),
+  reason: z.enum(["host-stopped", "source-ended", "error"]),
+});
+
+export const streamConfigSchema = envelopeBase.extend({
+  type: z.literal("stream.config"),
+  streamId: z.string().min(1),
+  playoutDelayMs: z.number().min(150).max(500),
+});
+
+/** Node → host: what this node's jitter buffer recommends and how it is coping. */
+export const streamStatsSchema = envelopeBase.extend({
+  type: z.literal("stream.stats"),
+  streamId: z.string().min(1),
+  recommendedDelayMs: z.number().min(0).max(5000),
+  jitterMs: z.number().min(0),
+  concealed: z.number().int().min(0),
+  rebuffers: z.number().int().min(0),
+  queueFrames: z.number().int().min(0),
+});
+
 export const pingSchema = envelopeBase.extend({
   type: z.literal("ping"),
 });
@@ -447,6 +486,10 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   throwIntentSchema,
   nodeHealthSchema,
   demoPlaySchema,
+  streamStartSchema,
+  streamStopSchema,
+  streamConfigSchema,
+  streamStatsSchema,
   pingSchema,
 ]);
 
@@ -479,6 +522,10 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   spatialFrameSchema,
   throwStateSchema,
   demoPlaySchema,
+  streamStartSchema,
+  streamStopSchema,
+  streamConfigSchema,
+  streamStatsSchema,
   pongSchema,
 ]);
 

@@ -54,6 +54,9 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "surround.state": ["host"],
   "spatial.frame": ["host"],
   "demo.play": ["host"],
+  "stream.start": ["host"],
+  "stream.stop": ["host"],
+  "stream.config": ["host"],
 
   // Nodes report readiness / measurements / health / throws (when permitted)
   "asset.ready": ["host", "controller", "node"],
@@ -65,6 +68,7 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "node.health": ["host", "controller", "node"],
   "throw.intent": ["host", "controller", "node"],
   "throw.state": ["host", "controller", "node"],
+  "stream.stats": ["host", "controller", "node"],
 };
 
 /**

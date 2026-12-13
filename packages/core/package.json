@@ -52,6 +52,10 @@
     "./metrics": {
       "types": "./src/metrics/index.ts",
       "import": "./src/metrics/index.ts"
+    },
+    "./stream": {
+      "types": "./src/stream/index.ts",
+      "import": "./src/stream/index.ts"
     }
   },
   "scripts": {
