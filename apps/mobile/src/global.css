@@ -1,0 +1,24 @@
+@import "tailwindcss";
+@import "uniwind";
+
+/* Tokens mirror apps/web/src/styles.css so web and mobile share one palette. */
+@theme {
+  --color-canvas: #000000;
+  --color-surface: #121212;
+  --color-panel: #181818;
+  --color-elevated: #1f1f1f;
+  --color-hover: #282828;
+  --color-card: #252525;
+
+  --color-ink: #ffffff;
+  --color-muted: #b3b3b3;
+  --color-faint: #6a6a6a;
+
+  --color-accent: #1ed760;
+  --color-accent-border: #1db954;
+  --color-on-accent: #000000;
+
+  --color-danger: #f3727f;
+  --color-warn: #ffa42b;
+  --color-info: #539df5;
+}

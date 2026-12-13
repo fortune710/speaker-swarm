@@ -12,6 +12,10 @@ export default tseslint.config(
       // Rust / Tauri build output (generated JS assets live here)
       "**/target/**",
       "**/gen/**",
+      // Expo / React Native generated output
+      "apps/mobile/.expo/**",
+      "apps/mobile/ios/**",
+      "apps/mobile/android/**",
     ],
   },
   js.configs.recommended,
@@ -61,6 +65,16 @@ export default tseslint.config(
     ],
     languageOptions: {
       globals: { ...globals.node },
+    },
+  },
+  {
+    // Metro/Expo config files are CommonJS and run in Node.
+    files: ["apps/mobile/*.config.js"],
+    languageOptions: {
+      globals: { ...globals.node },
+    },
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
     },
   },
   {
