@@ -65,6 +65,17 @@ describe("EAS build profiles", () => {
     expect(submit.ios).toBeDefined();
   });
 
+  // Aliases such as "latest" and "auto" move; a full image name pins the Xcode version.
+  test("preview and production pin an iOS build image (and so Xcode) by full name", () => {
+    for (const profile of ["preview", "production"]) {
+      expect(eas().build[profile].ios.image).toMatch(/^macos-[a-z]+-\d+\.\d+-xcode-\d+\.\d+$/);
+    }
+  });
+
+  test("preview and production use the same image so TestFlight matches what was tested", () => {
+    expect(eas().build.preview.ios.image).toBe(eas().build.production.ios.image);
+  });
+
   test("no signing secrets are committed", () => {
     const raw = readFileSync(join(root, "eas.json"), "utf8");
     expect(raw).not.toMatch(/BEGIN (RSA |EC )?PRIVATE KEY/);

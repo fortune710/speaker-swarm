@@ -44,4 +44,15 @@ submissions. These need things that are not in the repo:
 | Credentials in EAS (`eas credentials`) and a Play service account key | Signing and Play submission |
 | Real server URLs in the `env` of `eas.json` profiles | The default signaling server |
 
-`app.json` uses the placeholder bundle id `app.swarmspeaker.mobile`; change it before the first store build.
+`app.json` uses the placeholder bundle id `app.swarmspeaker.mobile`.
+
+## Pinning the Xcode version
+
+EAS picks Xcode through the iOS build **image**: `build.<profile>.ios.image` in `eas.json`.
+Preview and production pin `macos-tahoe-26.6-xcode-27.1` (the image EAS maps to its `sdk-58`
+alias), so builds don't change when EAS moves `latest` or `auto` to a newer Xcode. Use the same
+image for both profiles so what you test is what you ship.
+
+When you move to a new Expo SDK or want a newer Xcode, pick a name from
+[Build server infrastructure](https://docs.expo.dev/build-reference/infrastructure/) and update both
+profiles. That image currently ships Xcode 27.1 RC; check App Store Connect accepts it before the first submission.

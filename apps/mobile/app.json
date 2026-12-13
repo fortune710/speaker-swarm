@@ -10,12 +10,12 @@
     "backgroundColor": "#121212",
     "newArchEnabled": true,
     "ios": {
-      "bundleIdentifier": "app.swarmspeaker.mobile",
+      "bundleIdentifier": "app.speaker.swarm",
       "supportsTablet": false,
       "icon": "./assets/expo.icon"
     },
     "android": {
-      "package": "app.swarmspeaker.mobile",
+      "package": "app.speaker.swarm",
       "adaptiveIcon": {
         "backgroundColor": "#121212",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
