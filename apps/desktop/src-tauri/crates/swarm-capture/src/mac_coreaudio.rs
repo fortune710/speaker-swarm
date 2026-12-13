@@ -424,7 +424,12 @@ mod tests {
     fn reads_the_real_os_version_and_probes_without_side_effects() {
         let api = CoreAudioMac::new();
         let v = api.version();
-        assert!(v.major >= 13, "this crate supports macOS 13+, got {}.{}", v.major, v.minor);
+        assert!(
+            v.major >= 13,
+            "this crate supports macOS 13+, got {}.{}",
+            v.major,
+            v.minor
+        );
         assert_eq!(api.tcc_status(), TccStatus::NotDetermined);
         assert!(!api.sck_available());
         let _ = api.virtual_driver_installed();
