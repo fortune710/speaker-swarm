@@ -1,0 +1,9 @@
+[package]
+name = "swarm-capture"
+version = "0.1.0"
+edition = "2021"
+description = "Platform-neutral system-audio capture pipeline (format, framing, device recovery, permissions)"
+publish = false
+
+[dependencies]
+thiserror = "1"

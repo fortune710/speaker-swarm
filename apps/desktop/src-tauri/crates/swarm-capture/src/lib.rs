@@ -1,0 +1,37 @@
+//! System-audio capture pipeline for the desktop host (DEF-218/219/220/221).
+//!
+//! Everything above the OS call is platform-neutral and unit-tested on every CI
+//! runner: format conversion, 20 ms framing with host timestamps, level meter,
+//! self-output exclusion, device-change recovery, permission flow and the
+//! latency budget. Per-OS code only implements [`backend::CaptureBackend`].
+
+#![allow(clippy::needless_range_loop)]
+
+pub mod backend;
+pub mod device_watch;
+pub mod exclusion;
+pub mod format;
+pub mod latency;
+pub mod level;
+pub mod packetizer;
+pub mod permission;
+pub mod session;
+
+/// Pipeline format shared with the web nodes.
+pub const SAMPLE_RATE: u32 = 48_000;
+pub const CHANNELS: usize = 2;
+pub const FRAME_MS: u32 = 20;
+/// Samples per channel in one frame.
+pub const FRAME_SAMPLES: usize = 960;
+
+#[derive(Debug, thiserror::Error, PartialEq, Clone)]
+pub enum CaptureError {
+    #[error("permission denied")]
+    PermissionDenied,
+    #[error("no capture device available")]
+    NoDevice,
+    #[error("unsupported on this OS version: {0}")]
+    Unsupported(String),
+    #[error("backend error: {0}")]
+    Backend(String),
+}
