@@ -15,6 +15,7 @@ pub mod latency;
 pub mod level;
 pub mod linux;
 pub mod mac;
+pub mod opus;
 pub mod packetizer;
 pub mod permission;
 pub mod session;
