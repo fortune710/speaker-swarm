@@ -21,6 +21,7 @@ export function SettingsView({
     support: TabCaptureSupport;
     state: LiveHostState;
     onStartTab: () => void;
+    onStartNative?: () => void;
     onStop: () => void;
     onDelay: (ms: number) => void;
   };

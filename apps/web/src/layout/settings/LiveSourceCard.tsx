@@ -7,12 +7,14 @@ export function LiveSourceCard({
   support,
   state,
   onStartTab,
+  onStartNative,
   onStop,
   onDelay,
 }: {
   support: TabCaptureSupport;
   state: LiveHostState;
   onStartTab: () => void;
+  onStartNative?: () => void;
   onStop: () => void;
   onDelay: (ms: number) => void;
 }) {
@@ -22,6 +24,35 @@ export function LiveSourceCard({
       <p className="mt-1 text-xs text-near-white">
         Stream a browser tab to every speaker, in sync.
       </p>
+
+      {state.nativeAvailable && onStartNative && !state.live && (
+        <div className="mt-3">
+          <Button size="sm" onClick={onStartNative}>
+            Capture system audio
+          </Button>
+        </div>
+      )}
+      {state.prompt && (
+        <div role="alert" className="mt-3 rounded bg-black p-3 text-xs text-ink">
+          <strong>{state.prompt.title}</strong>
+          <p className="mt-1">{state.prompt.body}</p>
+          {state.prompt.deepLink && (
+            <a className="mt-2 inline-block underline" href={state.prompt.deepLink}>
+              {state.prompt.actionLabel}
+            </a>
+          )}
+        </div>
+      )}
+      {state.captureState === "recovering" && (
+        <p role="status" className="mt-2 text-xs text-amber-300">
+          Audio device changed, reconnecting…
+        </p>
+      )}
+      {state.captureState === "no-device" && (
+        <p role="alert" className="mt-2 text-xs text-red-400">
+          No audio output device found.
+        </p>
+      )}
 
       {support.supported ? (
         <div className="mt-3 flex items-center gap-2">

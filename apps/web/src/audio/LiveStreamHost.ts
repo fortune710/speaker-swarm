@@ -42,7 +42,11 @@ export class LiveStreamHost {
     return this.delay;
   }
 
-  begin(kind: "system-audio" | "browser-tab", delayMs: number = DEFAULT_DELAY_MS): void {
+  begin(
+    kind: "system-audio" | "browser-tab",
+    delayMs: number = DEFAULT_DELAY_MS,
+    codec: "pcm" | "opus" = "pcm",
+  ): void {
     if (this.id) this.end("host-stopped");
     this.id = this.newId();
     this.delay = clampDelay(delayMs);
@@ -51,7 +55,7 @@ export class LiveStreamHost {
       type: "stream.start",
       streamId: this.id,
       sourceKind: kind,
-      codec: "pcm",
+      codec,
       frameMs: 20,
       sampleRate: 48000,
       channels: 2,
@@ -65,6 +69,11 @@ export class LiveStreamHost {
     for (const f of this.packetizer.push(samples, hostMs)) {
       this.deps.transport.sendBinary(encodeFramePacket(frameToPacket(f, this.deps.encoder)));
     }
+  }
+
+  /** Forward an already-framed wire packet (native capture encodes in Rust). */
+  relayFrame(bytes: Uint8Array): void {
+    if (this.id) this.deps.transport.sendBinary(bytes);
   }
 
   setDelay(ms: number): void {

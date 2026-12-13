@@ -1,5 +1,6 @@
 import { encodePcm16Payload } from "@swarm/core/stream";
 import { LiveStreamHost } from "./LiveStreamHost";
+import { NativeCapture, getTauri, type CapturePrompt, type CaptureState } from "./NativeCapture";
 import {
   TabAudioCapture,
   detectTabCaptureSupport,
@@ -10,7 +11,11 @@ import type { SignalingClient } from "../signaling/SignalingClient";
 
 export interface LiveHostState {
   live: boolean;
-  source: "browser-tab" | null;
+  source: "browser-tab" | "system-audio" | null;
+  /** Desktop app with a working capture backend. */
+  nativeAvailable?: boolean;
+  captureState?: CaptureState;
+  prompt?: CapturePrompt | null;
   playoutDelayMs: number;
   /** 0..1 peak level for the meter. */
   level: number;
@@ -30,6 +35,7 @@ export class LiveHostSession {
   /** context-time→host-time offset, refreshed per chunk. */
   hostNowMs: () => number = () => performance.now();
   private unsubs: Array<() => void> = [];
+  private native: NativeCapture | null = null;
 
   constructor(private readonly client: SignalingClient) {
     this.host = new LiveStreamHost({
@@ -48,6 +54,11 @@ export class LiveHostSession {
         this.set({ live: false, source: null, level: 0 });
       },
     });
+    const tauri = getTauri(window as unknown as { __TAURI__?: unknown });
+    if (tauri) {
+      this.native = new NativeCapture(tauri, () => this.hostNowMs());
+      void this.native.supported().then((ok) => this.set({ nativeAvailable: ok }));
+    }
     this.unsubs.push(
       client.onMessage((m) => {
         if (m.type === "stream.stats" && this.host.onNodeStats(m.recommendedDelayMs)) {
@@ -110,7 +121,35 @@ export class LiveHostSession {
     this.set({ live: true, source: "browser-tab", warning: res.warning });
   }
 
+  /** Desktop only: capture the system's audio output natively. */
+  async startNative(): Promise<void> {
+    if (!this.native) return;
+    this.set({ error: undefined, warning: undefined, prompt: null });
+    this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
+    try {
+      await this.native.start({
+        onFrame: (b) => this.host.relayFrame(b),
+        onLevel: (l) => {
+          const lin = Number.isFinite(l.peakDb) ? 10 ** (l.peakDb / 20) : 0;
+          this.set({ level: Math.min(1, lin) });
+        },
+        onState: (captureState) => this.set({ captureState }),
+        onPrompt: (prompt) => this.set({ prompt }),
+      });
+      this.set({ live: true, source: "system-audio" });
+    } catch (e) {
+      this.host.end("error");
+      this.set({ error: (e as Error).message, live: false, source: null });
+    }
+  }
+
   stop(): void {
+    if (this.state.source === "system-audio") {
+      void this.native?.stop();
+      this.host.end("host-stopped");
+      this.set({ live: false, source: null, level: 0, prompt: null });
+      return;
+    }
     this.capture.stop();
   }
 
@@ -127,6 +166,7 @@ export class LiveHostSession {
   }
 
   dispose(): void {
+    void this.native?.stop();
     this.capture.stop();
     this.teardownAudio();
     for (const u of this.unsubs) u();

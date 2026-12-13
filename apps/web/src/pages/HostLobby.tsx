@@ -662,6 +662,7 @@ export function HostLobby() {
                 support: liveRef.current?.support() ?? { supported: false, reason: "no-getdisplaymedia", message: "Checking browser support…" },
                 state: liveState,
                 onStartTab: () => void liveRef.current?.startTab(),
+                onStartNative: () => void liveRef.current?.startNative(),
                 onStop: () => liveRef.current?.stop(),
                 onDelay: (ms) => liveRef.current?.setDelay(ms),
               }}
