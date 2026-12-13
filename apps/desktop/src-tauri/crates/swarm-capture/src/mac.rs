@@ -53,7 +53,7 @@ pub fn choose_strategy(
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TccStatus {
     NotDetermined,
     Denied,
@@ -264,7 +264,7 @@ pub(crate) mod tests {
             self.driver
         }
         fn tcc_status(&self) -> TccStatus {
-            self.tcc.clone()
+            self.tcc
         }
         fn output_devices(&self) -> Vec<SourceInfo> {
             vec![SourceInfo {

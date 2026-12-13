@@ -9,6 +9,7 @@
 
 pub mod backend;
 pub mod device_watch;
+pub mod driver;
 pub mod exclusion;
 pub mod format;
 pub mod latency;
@@ -16,6 +17,8 @@ pub mod level;
 pub mod linux;
 pub mod linux_cli;
 pub mod mac;
+#[cfg(target_os = "macos")]
+pub mod mac_coreaudio;
 pub mod opus;
 pub mod packetizer;
 pub mod permission;
