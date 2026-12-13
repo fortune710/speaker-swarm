@@ -430,6 +430,8 @@ export function useRoom() {
   useEffect(() => {
     const client = clientRef.current;
     audioRef.current = new RoomAudioSession(client);
+    audioRef.current.onLiveNotice = (message) =>
+      setState((st) => ({ ...st, notice: message }));
     let lastStatsAt = 0;
     audioRef.current.onLiveStats = (st) => {
       const id = audioRef.current?.currentLiveStreamId;
