@@ -1,7 +1,7 @@
 # Mobile app (`apps/mobile`)
 
-Expo (React Native) app that joins a Swarm Speaker room as a speaker node (DEF-235, P3-02).
-See ADR 0003 for why Expo.
+Expo (React Native) app that joins a Swarm Speaker room as a speaker node and plays the room's
+audio in sync (DEF-235 P3-02, DEF-236 P3-03, DEF-237 P3-04). See ADR 0003 for why Expo.
 
 ## What the shell does
 
@@ -13,7 +13,57 @@ See ADR 0003 for why Expo.
   before the system prompt; native prompt text lives in `app.json`.
 - **Native bridge:** `modules/swarm-audio` (Swift/Kotlin Expo module) reads audio route and output
   latency. P3-03 to P3-07 build on it.
-- Not yet: playing room audio (P3-03/P3-05) and calibration capture (P3-06).
+- **Playback:** see "Synchronized playback" below.
+- Not yet: the low-latency native audio engine (P3-05) and calibration capture (P3-06).
+
+## Synchronized playback
+
+`src/playback` plays the host's audio on the shared timeline. Everything outside the audio engine
+is plain TypeScript with injected clocks and timers, so it is unit-tested without a device.
+
+| Piece | Job |
+| --- | --- |
+| `PlayerPort` (class) | What the app uses. Takes a `PlayerBackend` in its constructor; owns play/pause intent, status de-duplication, seek clamping and error containment. |
+| `PlayerBackend` | The method set an engine implements. `ExpoAudioBackend` today, `FakeBackend` in tests, native engines in P3-05. Swapping engines means passing a different class (`createPlayerPort({ backend: Other, fallback: ExpoAudioBackend })`). |
+| `ScheduleResolver` | Turns host-time `transport.*` commands into local-time plans (start, hold, wait for asset, wait for clock). Re-derived on every call, so late assets and clock changes land on the right position. |
+| `DriftLoop` | Every 250 ms: rate nudges (0.999 to 1.001) for small error, a rate-limited exact seek at 40 ms or more. |
+| `PlaybackSession` | Executes plans: pre-seek then start on time, switch asset, hold. Reports `idle / loading / ready / playing / interrupted / error` plus a skew readout about once a second. |
+| `AssetStore` | One player per asset, shared downloads, LRU cache of 3. Relative asset URLs from the server are resolved against the server origin. |
+| `InterruptionDetector` | expo-audio has no interruption event, so it infers one from status versus intent. After the OS resumes, the session re-seeks to the live position. |
+| `KeepAlive` | 20 s without any server message replaces the socket and rejoins with the resume token. |
+
+A node whose clock has fewer than 3 samples waits instead of guessing a position.
+
+### iOS (P3-03)
+
+Background playback uses expo-audio's `UIBackgroundModes: audio` and a `doNotMix` session with
+`keepAudioSessionActive`. Calls, Siri and other apps are handled as interruptions and re-synced.
+The lock screen shows "Swarm Speaker, Room XXXX" as a live stream; pressing pause there mutes this
+node only (nothing is sent to the room), and play re-syncs it. A true "Leave" on the lock screen
+needs a native `MPRemoteCommandCenter` command and is not built.
+
+#### App Review justification (background audio)
+
+> Swarm Speaker turns phones into synchronized speakers. A user joins a room and the app plays
+> the host's audio through that phone, which must continue with the screen locked or the app in
+> the background, as with any music or speaker app. The app uses the audio background mode only
+> while the user is in a room playing audio. The microphone is used only during room
+> calibration, with a prompt that says so, and is never used in the background.
+
+### Android (P3-04)
+
+- **Foreground service:** `setActiveForLockScreen` starts expo-audio's media foreground service
+  (a visible media notification). Without it Android stops background playback after about 3 minutes.
+- **Second notification:** a small ongoing "Connected to room XXXX" notification with a **Leave**
+  button (expo-audio's notification has no custom action). Needs notification permission; if denied,
+  playback still works.
+- **Wake and Wi-Fi locks:** `modules/swarm-audio` holds a partial wake lock and a Wi-Fi lock from
+  the first `playing` until idle, error, leave or room close.
+- **Battery:** a one-time card on the Room screen opens the system battery settings, with vendor
+  steps from `src/android/oemHints.ts` and `docs/android-oem-battery.md`. The app never requests the
+  exemption directly (Play policy).
+- **Audio focus:** a temporary loss pauses and the OS resumes it (the session re-syncs); a permanent
+  loss stays "interrupted" and the Room screen shows **Resume audio**.
 
 ## Running it
 
@@ -44,7 +94,7 @@ submissions. These need things that are not in the repo:
 | Credentials in EAS (`eas credentials`) and a Play service account key | Signing and Play submission |
 | Real server URLs in the `env` of `eas.json` profiles | The default signaling server |
 
-`app.json` uses the placeholder bundle id `app.swarmspeaker.mobile`.
+The iOS bundle id and Android package are both `app.speaker.swarm`.
 
 ## Pinning the Xcode version
 
