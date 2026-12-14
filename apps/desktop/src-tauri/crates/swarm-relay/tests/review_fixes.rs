@@ -242,11 +242,11 @@ async fn stop_does_not_wait_on_a_blocked_asset_lookup() {
 
 #[tokio::test]
 async fn stop_ends_a_websocket_whose_peer_stopped_reading() {
-    use futures_util::SinkExt;
+    use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
     let (h, _d) = start_relay(fast_cfg()).await;
     let mut host = create_room(&h).await;
-    let _stalled = join(&h, &host.code).await; // joins, then never reads
+    let mut stalled = join(&h, &host.code).await; // joins, then never reads
     for _ in 0..3_000 {
         let _ = host.ws.send(Message::binary(vec![0u8; 64 * 1024])).await;
     }
@@ -262,5 +262,20 @@ async fn stop_ends_a_websocket_whose_peer_stopped_reading() {
         h.open_connections(),
         0,
         "ws and writer tasks must have ended"
+    );
+    // The peer now reads: it must see the connection end, not hang on a
+    // socket the relay still holds open. (Buffered frames come first.)
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match stalled.ws.next().await {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(
+        ended.is_ok(),
+        "the stalled peer never saw the websocket close"
     );
 }
