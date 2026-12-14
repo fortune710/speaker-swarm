@@ -284,8 +284,7 @@ async fn accept_loop(
             _ = wait_stop(&mut shutdown) => break,
             res = listener.accept() => {
                 let Ok((stream, _)) = res else { continue };
-                sh.conns.fetch_add(1, Ordering::SeqCst);
-                let guard = ConnGuard(sh.clone());
+                let guard = ConnGuard::new(&sh);
                 let (acc, app) = (acceptor.clone(), app.clone());
                 let shutdown = sh.shutdown.subscribe();
                 let mut kill = sh.kill.subscribe();
@@ -312,10 +311,10 @@ async fn accept_loop(
         // handshake) is cut off now, so no task outlives `stop()`.
         if sh.conns.load(Ordering::SeqCst) > 0 {
             sh.kill.send_replace(true);
-            // Aborted tasks end at their next await; only a runaway one can
-            // outlast this safety cap.
-            let hard = Instant::now() + Duration::from_secs(5);
-            while sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < hard {
+            // Every tracked task (HTTP connection, upgraded WebSocket, its
+            // writer) selects on this signal, so they all end at their next
+            // await. `stopped` is only signalled once none is left.
+            while sh.conns.load(Ordering::SeqCst) > 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }
@@ -326,6 +325,13 @@ async fn accept_loop(
 
 /// Counts an accepted connection until its task ends.
 struct ConnGuard(Arc<Shared>);
+
+impl ConnGuard {
+    fn new(sh: &Arc<Shared>) -> Self {
+        sh.conns.fetch_add(1, Ordering::SeqCst);
+        ConnGuard(sh.clone())
+    }
+}
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
@@ -495,8 +501,13 @@ fn is_bundle_path(path: &str) -> bool {
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(sh): State<Arc<Shared>>) -> Response {
+    // The upgraded socket outlives the HTTP connection task: count it too.
+    let guard = ConnGuard::new(&sh);
     ws.max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |sock| handle_socket(sh, sock))
+        .on_upgrade(move |sock| async move {
+            let _guard = guard;
+            handle_socket(sh, sock).await;
+        })
 }
 
 // ───────────────────────── WebSocket protocol ─────────────────────────
@@ -512,16 +523,26 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
     let (mut sink, mut stream) = sock.split();
     let (tx, mut rx) = Tx::channel();
     // Writer outlives this function so queued `room.closed` + Close still flush.
-    // A peer that stops reading is cut off after `WRITE_TIMEOUT`.
+    // A peer that stops reading is cut off after `WRITE_TIMEOUT`, and the hard
+    // stop ends the flush, so `stop()` never waits on it for long.
+    let writer_guard = ConnGuard::new(&sh);
+    let mut kill = sh.kill.subscribe();
     tokio::spawn(async move {
-        while let Some(m) = rx.recv().await {
-            let close = matches!(m, Message::Close(_));
-            match tokio::time::timeout(WRITE_TIMEOUT, sink.send(m)).await {
-                Ok(Ok(())) if !close => {}
-                _ => break,
+        let _guard = writer_guard;
+        let flush = async {
+            while let Some(m) = rx.recv().await {
+                let close = matches!(m, Message::Close(_));
+                match tokio::time::timeout(WRITE_TIMEOUT, sink.send(m)).await {
+                    Ok(Ok(())) if !close => {}
+                    _ => break,
+                }
             }
+            let _ = tokio::time::timeout(WRITE_TIMEOUT, sink.close()).await;
+        };
+        tokio::select! {
+            _ = flush => {}
+            _ = wait_stop(&mut kill) => {}
         }
-        let _ = sink.close().await;
     });
 
     let mut me: Option<String> = None;

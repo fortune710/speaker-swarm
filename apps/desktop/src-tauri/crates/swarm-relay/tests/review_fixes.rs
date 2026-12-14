@@ -239,3 +239,28 @@ async fn stop_does_not_wait_on_a_blocked_asset_lookup() {
         "the connection task must have ended"
     );
 }
+
+#[tokio::test]
+async fn stop_ends_a_websocket_whose_peer_stopped_reading() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let (h, _d) = start_relay(fast_cfg()).await;
+    let mut host = create_room(&h).await;
+    let _stalled = join(&h, &host.code).await; // joins, then never reads
+    for _ in 0..3_000 {
+        let _ = host.ws.send(Message::binary(vec![0u8; 64 * 1024])).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        h.open_connections() >= 2,
+        "http connections plus ws tasks are tracked"
+    );
+    tokio::time::timeout(Duration::from_secs(8), h.stop())
+        .await
+        .expect("stop() must not hang on a stalled websocket");
+    assert_eq!(
+        h.open_connections(),
+        0,
+        "ws and writer tasks must have ended"
+    );
+}
