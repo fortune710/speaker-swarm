@@ -38,6 +38,8 @@ export interface NativeCaptureHandlers {
   onPrompt(p: CapturePrompt | null): void;
   /** Capture works with a limitation (e.g. own audio can't be excluded on this Windows build). */
   onWarning?(message: string): void;
+  /** Capture cannot run and retrying will not fix it: show the reason, not "reconnecting". */
+  onError?(message: string): void;
 }
 
 export function getTauri(g: { __TAURI__?: unknown }): TauriGlobal | null {
@@ -63,6 +65,9 @@ const isPrompt = (p: unknown): p is CapturePrompt =>
 export class NativeCapture {
   private unlisten: Array<() => void> = [];
   private isActive = false;
+  /** Bumped by every start() and stop(); a start that sees a newer value was cancelled. */
+  private gen = 0;
+  private pending = false;
 
   constructor(
     private readonly tauri: TauriGlobal,
@@ -84,11 +89,22 @@ export class NativeCapture {
 
   async start(h: NativeCaptureHandlers, device?: string): Promise<void> {
     await this.release();
+    const gen = ++this.gen;
+    this.pending = true;
+    try {
+      await this.startInner(h, device, gen);
+    } finally {
+      if (gen === this.gen) this.pending = false;
+    }
+  }
+
+  private async startInner(h: NativeCaptureHandlers, device: string | undefined, gen: number): Promise<void> {
     // Map the capture clock to the room clock: sample both ends of the round trip and
     // take the midpoint, so IPC latency (not its direction) is the only error.
     const t0 = this.perfNow();
     const rust = (await this.tauri.core.invoke("capture_clock")) as number;
     const t1 = this.perfNow();
+    if (gen !== this.gen) return; // stop() ran during the round trip: acquire nothing
     const offsetMs = this.hostNowMs() - (t1 - t0) / 2 - rust;
 
     const ev = this.tauri.event;
@@ -106,7 +122,14 @@ export class NativeCapture {
       ev.listen("capture://warning", (e) => {
         if (typeof e.payload === "string") h.onWarning?.(e.payload);
       }),
+      ev.listen("capture://error", (e) => {
+        if (typeof e.payload === "string") h.onError?.(e.payload);
+      }),
     ]);
+    if (gen !== this.gen) {
+      this.dropListeners();
+      return;
+    }
     const channel = new this.tauri.core.Channel();
     channel.onmessage = (d) => {
       const b = toBytes(d);
@@ -118,7 +141,18 @@ export class NativeCapture {
       this.dropListeners();
       throw new Error(typeof e === "string" ? e : (e as Error).message);
     }
+    if (gen !== this.gen) {
+      // stop() ran while capture_start was in flight: the capture exists now, so end it.
+      this.dropListeners();
+      await this.tauri.core.invoke("capture_stop");
+      return;
+    }
     this.isActive = true;
+  }
+
+  /** Ask again after the user changed an OS permission that this backend cannot observe. */
+  async retry(): Promise<void> {
+    if (this.isActive) await this.tauri.core.invoke("capture_retry");
   }
 
   async selectSource(id: string | null): Promise<void> {
@@ -126,7 +160,9 @@ export class NativeCapture {
   }
 
   async stop(): Promise<void> {
-    if (!this.isActive) return;
+    if (!this.isActive && !this.pending) return;
+    this.gen++;
+    this.pending = false;
     await this.release();
   }
 

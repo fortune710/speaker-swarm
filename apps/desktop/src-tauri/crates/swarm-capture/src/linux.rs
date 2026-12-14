@@ -49,6 +49,9 @@ pub trait LinuxApi {
     fn close(&mut self);
     fn poll(&mut self) -> Vec<LinuxEvent>;
     fn device_latency_ms(&self) -> f64;
+    /// The session ended: stop watching for source changes. (`close` alone must keep
+    /// watching, so a monitor that returns after removal can restart capture.)
+    fn stop_watching(&mut self) {}
 }
 
 pub struct LinuxBackend<A: LinuxApi> {
@@ -116,6 +119,13 @@ impl<A: LinuxApi> CaptureBackend for LinuxBackend<A> {
                 if !self.exclusion.allows(&Origin::Endpoint(id.clone())) {
                     return Err(CaptureError::Backend(format!(
                         "{id} carries Swarm Speaker's own output; capturing it would create a feedback loop"
+                    )));
+                }
+                // Only output monitors are system audio: an input device id would record a
+                // microphone, and an unknown id must fail instead of capturing something else.
+                if !self.list_sources().iter().any(|s| &s.id == id) {
+                    return Err(CaptureError::Backend(format!(
+                        "{id} is not an available output monitor"
                     )));
                 }
                 id.clone()
@@ -195,6 +205,10 @@ impl<A: LinuxApi> CaptureBackend for LinuxBackend<A> {
 
     fn device_latency_ms(&self) -> f64 {
         self.api.device_latency_ms()
+    }
+
+    fn release(&mut self) {
+        self.api.stop_watching();
     }
 }
 
@@ -349,6 +363,34 @@ pub(crate) mod tests {
             r => panic!("{r:?}"),
         }
         assert!(b.api().opened.is_empty());
+    }
+
+    #[test]
+    fn an_explicit_source_must_be_an_available_output_monitor() {
+        let mut b = backend(true, true);
+        for id in ["alsa_input.usb-mic.analog-stereo", "no-such.monitor"] {
+            match b.start(
+                &StartParams {
+                    device: Some(id.into()),
+                    ..params()
+                },
+                0.0,
+            ) {
+                Err(CaptureError::Backend(m)) => assert!(m.contains("not an available"), "{m}"),
+                r => panic!("{id}: {r:?}"),
+            }
+        }
+        assert!(b.api().opened.is_empty());
+        // a real monitor and the follow-the-default request still work
+        b.start(
+            &StartParams {
+                device: Some("hdmi.monitor".into()),
+                ..params()
+            },
+            0.0,
+        )
+        .unwrap();
+        b.start(&params(), 1.0).unwrap();
     }
 
     #[test]

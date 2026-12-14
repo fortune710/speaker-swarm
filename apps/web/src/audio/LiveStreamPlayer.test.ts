@@ -71,4 +71,22 @@ describe("LiveStreamPlayer start/stop races", () => {
     expect(FakeNode.created.filter((n) => n.connected)).toHaveLength(1);
     player.dispose();
   });
+
+  test("a delay change while unlock() is pending wins over the delay start() was called with", async () => {
+    let unlock!: () => void;
+    const gate = new Promise<void>((r) => (unlock = r));
+    const engine = {
+      unlock: () => gate,
+      gain: {},
+      ctx: { audioWorklet: { addModule: async () => {} }, currentTime: 0, baseLatency: 0 },
+    } as unknown as AudioEngine;
+    const player = new LiveStreamPlayer(engine);
+    const started = player.start(250);
+    await Promise.resolve();
+    player.setDelay(400);
+    unlock();
+    await started;
+    const delays = FakeNode.created.flatMap((n) => n.posted).filter((m) => m.t === "delay") as unknown as { ms: number }[];
+    expect(delays.at(-1)?.ms).toBe(400);
+  });
 });

@@ -238,7 +238,7 @@ impl MacApi for CoreAudioMac {
         self.destroy_capture();
         if strategy != Strategy::ProcessTap {
             return Err(CaptureError::Unsupported(
-                "only the CoreAudio process tap is implemented; on macOS 13 install BlackHole"
+                "only the CoreAudio process tap is implemented, so system audio capture needs macOS 14.2 or later (installing BlackHole will not help yet)"
                     .into(),
             ));
         }

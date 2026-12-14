@@ -1,7 +1,7 @@
 //! Real [`WinApi`] over WASAPI loopback (Windows only).
 //!
 //! Shared-mode loopback on a render endpoint; when own-process exclusion is
-//! requested (Windows 10 2004+) the process-loopback activation is used instead.
+//! requested (build 20348+) the process-loopback activation is used instead.
 //! Validated on real Windows 10/11 hardware (docs/capture-acceptance.md): CI only
 //! proves this compiles.
 #![cfg(windows)]
@@ -291,7 +291,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for ActivationDone_Impl {
     }
 }
 
-/// System-wide loopback that excludes `pid`'s process tree (Windows 10 2004+).
+/// System-wide loopback that excludes `pid`'s process tree (build 20348+).
 /// This path requires an explicit format, so 48 kHz stereo f32 is requested and
 /// the OS converts (AUTOCONVERTPCM).
 fn open_process_loopback_excluding(
@@ -312,7 +312,10 @@ fn open_process_loopback_excluding(
             },
         },
     };
-    let prop = PROPVARIANT {
+    // The blob points at stack-local `params`. `PROPVARIANT` owns its contents and its Drop
+    // calls `PropVariantClear`, which would try to free that stack memory: the whole variant
+    // must never be dropped (the inner ManuallyDrop alone does not suppress the outer Drop).
+    let prop = ManuallyDrop::new(PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
                 vt: VT_BLOB,
@@ -327,14 +330,14 @@ fn open_process_loopback_excluding(
                 },
             }),
         },
-    };
+    });
     let (tx, rx) = channel();
     let handler: IActivateAudioInterfaceCompletionHandler = ActivationDone(tx).into();
     let op = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&prop),
+            Some(&*prop),
             &handler,
         )
     }

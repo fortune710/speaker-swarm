@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "bun run build:worklet && vite",
     "build": "bun run build:worklet && tsc -p tsconfig.json --noEmit && vite build",
     "build:worklet": "bun build src/audio/worklets/chirpDetector.worklet.ts src/audio/worklets/livePlayout.worklet.ts src/audio/worklets/captureTap.worklet.ts --outdir public/worklets --target browser --format esm --minify",
     "preview": "vite preview",

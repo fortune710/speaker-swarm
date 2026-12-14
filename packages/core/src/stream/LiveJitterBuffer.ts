@@ -165,6 +165,12 @@ export class LiveJitterBuffer {
       this.anchor = { seq: ext, captureMs: p.captureHostMs };
       this._state = "filling";
     } else if (Math.abs(p.captureHostMs - this.predictedCapture(ext)) > this.jumpMs) {
+      // An already-expired packet must not re-anchor the timeline: that would discard the
+      // queued frames of the current one. Only a timely packet can establish a new timeline.
+      if (p.captureHostMs + this.frameMs + this.delayMs - this.outputOffsetMs <= arrivalMs) {
+        this.counters.stale++;
+        return "stale";
+      }
       this.restream(ext, p.captureHostMs, arrivalMs);
     }
 

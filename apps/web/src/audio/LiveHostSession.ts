@@ -36,6 +36,9 @@ export class LiveHostSession {
   hostNowMs: () => number = () => performance.now();
   private unsubs: Array<() => void> = [];
   private native: NativeCapture | null = null;
+  /** Bumped on dispose/end; a tab startup that sees a newer value was cancelled. */
+  private startToken = 0;
+  private starting = false;
 
   constructor(private readonly client: SignalingClient) {
     this.host = new LiveStreamHost({
@@ -49,7 +52,12 @@ export class LiveHostSession {
       mediaDevices: navigator.mediaDevices as never,
       env: this.env(),
       onEnded: (reason) => {
-        this.host.end(reason);
+        this.startToken++; // a startup still in flight is no longer wanted
+        try {
+          this.host.end(reason);
+        } catch {
+          // Socket already gone: the stop message cannot be sent, but local state must still reset.
+        }
         this.teardownAudio();
         this.set({ live: false, source: null, level: 0 });
       },
@@ -92,33 +100,60 @@ export class LiveHostSession {
   }
 
   async startTab(): Promise<void> {
-    this.set({ error: undefined, warning: undefined });
-    let res: TabCaptureResult;
+    if (this.starting) return; // concurrent starts must not overwrite graph ownership
+    this.starting = true;
+    const token = ++this.startToken;
+    const stale = () => token !== this.startToken;
     try {
-      res = await this.capture.start();
-    } catch (e) {
-      this.set({ error: (e as Error).message });
-      return;
+      this.set({ error: undefined, warning: undefined });
+      let res: TabCaptureResult;
+      try {
+        res = await this.capture.start();
+      } catch (e) {
+        this.set({ error: (e as Error).message });
+        return;
+      }
+      let ctx: AudioContext | null = null;
+      try {
+        if (stale()) {
+          this.capture.stop();
+          return;
+        }
+        // A dedicated 48 kHz context: the browser resamples for us, so frames are always 48 kHz.
+        ctx = new AudioContext({ sampleRate: 48_000 });
+        await ctx.audioWorklet.addModule("/worklets/captureTap.worklet.js");
+        if (stale()) {
+          void ctx.close();
+          this.capture.stop();
+          return;
+        }
+        const tap = new AudioWorkletNode(ctx, "capture-tap", { numberOfOutputs: 0, channelCount: 2 });
+        const src = ctx.createMediaStreamSource(res.stream);
+        src.connect(tap);
+        this.ctx = ctx;
+        this.tap = tap;
+        this.srcNode = src;
+        this.host.begin("browser-tab", this.state.playoutDelayMs);
+        const live = ctx;
+        tap.port.onmessage = (ev: MessageEvent<{ samples: Float32Array; contextTime: number }>) => {
+          // context time → host time: this tab's clock + (host offset applied by the room session)
+          const hostMs = this.hostNowMs() - (live.currentTime - ev.data.contextTime) * 1000;
+          this.host.pushSamples(ev.data.samples, hostMs);
+          let peak = 0;
+          for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
+          this.set({ level: Math.max(peak, this.state.level * 0.9) });
+        };
+        this.set({ live: true, source: "browser-tab", warning: res.warning });
+      } catch (e) {
+        // Audio setup failed after the user shared: release the capture and the context so the
+        // browser's sharing indicator goes away, and tell the user.
+        if (this.ctx !== ctx) void ctx?.close();
+        this.capture.stop();
+        this.set({ error: (e as Error).message, live: false, source: null });
+      }
+    } finally {
+      this.starting = false;
     }
-    // A dedicated 48 kHz context: the browser resamples for us, so frames are always 48 kHz.
-    const ctx = new AudioContext({ sampleRate: 48_000 });
-    await ctx.audioWorklet.addModule("/worklets/captureTap.worklet.js");
-    const tap = new AudioWorkletNode(ctx, "capture-tap", { numberOfOutputs: 0, channelCount: 2 });
-    const src = ctx.createMediaStreamSource(res.stream);
-    src.connect(tap);
-    this.ctx = ctx;
-    this.tap = tap;
-    this.srcNode = src;
-    this.host.begin("browser-tab", this.state.playoutDelayMs);
-    tap.port.onmessage = (ev: MessageEvent<{ samples: Float32Array; contextTime: number }>) => {
-      // context time → host time: this tab's clock + (host offset applied by the room session)
-      const hostMs = this.hostNowMs() - (ctx.currentTime - ev.data.contextTime) * 1000;
-      this.host.pushSamples(ev.data.samples, hostMs);
-      let peak = 0;
-      for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
-      this.set({ level: Math.max(peak, this.state.level * 0.9) });
-    };
-    this.set({ live: true, source: "browser-tab", warning: res.warning });
   }
 
   /** Desktop only: capture the system's audio output natively. */
@@ -136,6 +171,17 @@ export class LiveHostSession {
         onState: (captureState) => this.set({ captureState }),
         onPrompt: (prompt) => this.set({ prompt }),
         onWarning: (warning) => this.set({ warning }),
+        onError: (message) => {
+          // Terminal: the backend gave up. Say why and end the stream instead of leaving the
+          // host "live" on silence behind a reconnecting message.
+          void this.native?.stop();
+          try {
+            this.host.end("error");
+          } catch {
+            // socket already gone
+          }
+          this.set({ error: message, live: false, source: null, level: 0, prompt: null });
+        },
       });
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
@@ -154,6 +200,11 @@ export class LiveHostSession {
     this.capture.stop();
   }
 
+  /** Desktop only: re-attempt capture after the user changed an OS permission. */
+  retryNative(): void {
+    void this.native?.retry();
+  }
+
   setDelay(ms: number): void {
     this.host.setDelay(ms);
     this.set({ playoutDelayMs: this.host.playoutDelayMs });
@@ -167,6 +218,7 @@ export class LiveHostSession {
   }
 
   dispose(): void {
+    this.startToken++;
     void this.native?.stop();
     this.capture.stop();
     // Native capture has no ended callback, so announce the end here; otherwise the server

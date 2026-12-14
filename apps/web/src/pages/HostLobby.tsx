@@ -663,6 +663,7 @@ export function HostLobby() {
                 state: liveState,
                 onStartTab: () => void liveRef.current?.startTab(),
                 onStartNative: () => void liveRef.current?.startNative(),
+                onRetry: () => liveRef.current?.retryNative(),
                 onStop: () => liveRef.current?.stop(),
                 onDelay: (ms) => liveRef.current?.setDelay(ms),
               }}

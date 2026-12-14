@@ -82,9 +82,9 @@ export class Room {
     streamId: string;
     sourceKind: "system-audio" | "browser-tab";
     codec: "opus" | "pcm";
-    frameMs: number;
-    sampleRate: number;
-    channels: number;
+    frameMs: 20;
+    sampleRate: 48000;
+    channels: 2;
     playoutDelayMs: number;
   } | null = null;
 

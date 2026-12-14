@@ -37,7 +37,7 @@ export class LiveStreamPlayer {
     const prev = this.starting;
     const run = (async () => {
       await prev?.catch(() => {});
-      await this.startInner(this.delayMs);
+      await this.startInner();
     })();
     this.starting = run;
     try {
@@ -47,7 +47,7 @@ export class LiveStreamPlayer {
     }
   }
 
-  private async startInner(delayMs: number): Promise<void> {
+  private async startInner(): Promise<void> {
     const gen = this.generation;
     await this.engine.unlock();
     if (gen !== this.generation) return;
@@ -64,7 +64,8 @@ export class LiveStreamPlayer {
       this.node = node;
     }
     this.node.port.postMessage({ t: "reset" });
-    this.node.port.postMessage({ t: "delay", ms: delayMs });
+    // Read at post time: a setDelay() during unlock()/addModule() must win.
+    this.node.port.postMessage({ t: "delay", ms: this.delayMs });
     this.postClock();
     // Re-sync the context→host mapping so slow drift between the clocks is tracked.
     this.clockTimer ??= setInterval(() => this.postClock(), 1000);

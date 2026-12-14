@@ -30,6 +30,9 @@ pub enum Output {
     ClearPrompt,
     /// Non-fatal capability limitation to show next to the source.
     Warning(String),
+    /// Capture cannot run and retrying will not fix it (missing prerequisite, exhausted
+    /// retries): the host must see why instead of an endless "reconnecting".
+    Failure(String),
 }
 
 pub struct SessionConfig {
@@ -93,8 +96,18 @@ impl<B: CaptureBackend> CaptureSession<B> {
         self.wanted = true;
         let acts = self.perm.request_start(self.backend.permission());
         self.exec_perm(now, acts, &mut out);
+        out.append(&mut self.pending_outputs);
         self.sync_state(&mut out);
         out
+    }
+
+    /// Ask again after the user changed the OS permission. Backends that cannot observe a
+    /// grant (WASAPI) never publish one, so without this the session would wait forever.
+    pub fn retry(&mut self, now: f64) -> Vec<Output> {
+        if !self.wanted {
+            return Vec::new();
+        }
+        self.start(now)
     }
 
     pub fn stop(&mut self, _now: f64) -> Vec<Output> {
@@ -104,6 +117,7 @@ impl<B: CaptureBackend> CaptureSession<B> {
         self.perm.cancel();
         let acts = self.watch.stop();
         self.exec_watch(0.0, acts);
+        self.backend.release();
         self.sync_state(&mut out);
         out
     }
@@ -111,6 +125,10 @@ impl<B: CaptureBackend> CaptureSession<B> {
     /// Switch source without tearing the session down (DEF-220 "source switching without restart").
     pub fn select_source(&mut self, now: f64, id: Option<String>) -> Vec<Output> {
         self.cfg.device = id;
+        if self.wanted && self.needs_permission {
+            // Choosing a source is an explicit user action: treat it as "try again".
+            return self.start(now);
+        }
         let mut out = Vec::new();
         if self.wanted && !self.needs_permission {
             let stop = self.watch.stop();
@@ -134,6 +152,7 @@ impl<B: CaptureBackend> CaptureSession<B> {
         let acts = self.watch.tick(now);
         self.exec_watch(now, acts);
         self.fill_silence(now, &mut out);
+        out.append(&mut self.pending_outputs);
         self.sync_state(&mut out);
         out
     }
@@ -201,6 +220,10 @@ impl<B: CaptureBackend> CaptureSession<B> {
         for a in acts {
             match a {
                 Action::Stop => self.backend.stop(),
+                Action::Fail(msg) => {
+                    self.backend.stop();
+                    self.pending_outputs.push(Output::Failure(msg));
+                }
                 Action::Start { device } | Action::Restart { device } => {
                     self.backend.stop();
                     let params = StartParams {
@@ -221,6 +244,12 @@ impl<B: CaptureBackend> CaptureSession<B> {
                             let mut sink = Vec::new();
                             self.exec_perm(now, acts, &mut sink);
                             self.pending_outputs.extend(sink);
+                        }
+                        Err(e @ CaptureError::Unsupported(_)) => {
+                            // A missing prerequisite never fixes itself: say so once, now.
+                            let w = self.watch.stop();
+                            self.exec_watch(now, w);
+                            self.pending_outputs.push(Output::Failure(e.to_string()));
                         }
                         Err(e) => {
                             let more = self
@@ -414,6 +443,7 @@ mod tests {
         states: Vec<(f64, SessionState)>,
         prompts: Vec<Prompt>,
         clears: usize,
+        failures: Vec<String>,
     }
 
     fn collect(run: &mut Run, now: f64, out: Vec<Output>) {
@@ -425,6 +455,7 @@ mod tests {
                 Output::Prompt(p) => run.prompts.push(p),
                 Output::ClearPrompt => run.clears += 1,
                 Output::Warning(_) => {}
+                Output::Failure(m) => run.failures.push(m),
             }
         }
     }
@@ -447,6 +478,7 @@ mod tests {
             states: vec![],
             prompts: vec![],
             clears: 0,
+            failures: vec![],
         };
         let out = s.start(0.0);
         collect(&mut run, 0.0, out);
@@ -891,5 +923,70 @@ mod tests {
         );
         drive(&mut s, &mut run, 0.0, 500.0);
         assert_eq!(s.state(), SessionState::Capturing);
+    }
+
+    #[test]
+    fn an_unsupported_start_is_reported_once_and_not_retried() {
+        let mut b = FakeBackend::new();
+        b.start_error = Some(CaptureError::Unsupported(
+            "XDG_RUNTIME_DIR is not set".into(),
+        ));
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 5_000.0);
+        assert_eq!(run.failures.len(), 1, "{:?}", run.failures);
+        assert!(run.failures[0].contains("XDG_RUNTIME_DIR"));
+        assert_eq!(s.backend().start_calls.len(), 1, "must not retry");
+        assert_ne!(s.state(), SessionState::Recovering);
+    }
+
+    #[test]
+    fn a_start_that_keeps_failing_stops_retrying_and_says_why() {
+        let mut b = FakeBackend::new();
+        b.start_error = Some(CaptureError::Backend("could not start parec".into()));
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 10_000.0);
+        assert_eq!(run.failures.len(), 1, "{:?}", run.failures);
+        assert!(run.failures[0].contains("parec"));
+        // initial attempt + max_retries restarts, then it gives up
+        assert_eq!(s.backend().start_calls.len(), 4);
+        assert_ne!(s.state(), SessionState::Recovering);
+    }
+
+    #[test]
+    fn choosing_a_source_after_a_denial_retries_capture() {
+        let mut b = FakeBackend::new();
+        b.permission = PermissionState::Denied;
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 100.0);
+        assert!(!run.prompts.is_empty());
+        // the user fixes the OS setting; this backend never announces a grant
+        s.backend_mut().permission = PermissionState::Granted;
+        let out = s.select_source(200.0, None);
+        collect(&mut run, 200.0, out);
+        drive(&mut s, &mut run, 210.0, 600.0);
+        assert_eq!(s.state(), SessionState::Capturing);
+    }
+
+    #[test]
+    fn ending_the_session_releases_the_backend_but_recovery_stops_do_not() {
+        let (mut s, mut run) = started(FakeBackend::new());
+        drive(&mut s, &mut run, 0.0, 200.0);
+        s.backend_mut()
+            .script(300.0, BackendEvent::Removed("A".into()));
+        drive(&mut s, &mut run, 210.0, 2_000.0);
+        assert_eq!(
+            s.backend().release_calls,
+            0,
+            "watcher stops are not user stops"
+        );
+        s.stop(2_100.0);
+        assert_eq!(s.backend().release_calls, 1);
+    }
+
+    #[test]
+    fn retry_is_a_noop_unless_capture_was_requested() {
+        let (mut s, _) = started(FakeBackend::new());
+        s.stop(0.0);
+        assert!(s.retry(1.0).is_empty());
     }
 }

@@ -155,7 +155,7 @@ impl<A: MacApi> CaptureBackend for MacBackend<A> {
                     v.major, v.minor
                 )
             } else {
-                "macOS 13 cannot capture system audio natively here; install BlackHole (a free virtual audio driver) and set it as your output device".to_string()
+                "System audio capture needs macOS 14.2 or later: the macOS 13 fallbacks (ScreenCaptureKit, BlackHole) are not implemented yet, so update macOS to capture system audio".to_string()
             }));
         };
         self.strategy = Some(strategy);
@@ -402,12 +402,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn no_driver_and_no_sck_on_13_tells_the_user_what_to_install() {
+    fn no_driver_and_no_sck_on_13_says_which_macos_is_needed_instead_of_a_dead_end_install() {
         let mut m = MockMac::new(13, 0);
         m.sck = false;
         let mut b = MacBackend::new(m);
         match b.start(&params(), 0.0) {
-            Err(CaptureError::Unsupported(msg)) => assert!(msg.contains("BlackHole"), "{msg}"),
+            Err(CaptureError::Unsupported(msg)) => assert!(
+                msg.contains("14.2") && !msg.contains("install BlackHole"),
+                "{msg}"
+            ),
             r => panic!("{r:?}"),
         }
     }

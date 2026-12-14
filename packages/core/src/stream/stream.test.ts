@@ -422,6 +422,23 @@ describe("LiveJitterBuffer: outage and rebuffering", () => {
     expect(kinds(after(log, T0 + 9500).filter((l) => l.t < T0 + 13_000))).toEqual(new Set(["audio"]));
   });
 
+  test("an expired pre-step packet arriving late does not wipe the queued post-step frames", () => {
+    const { buf } = mk();
+    for (let q = 0; q < 3; q++) buf.push(makePacket(q, T0), T0 + q * FRAME_MS + 40);
+    // The host clock steps +500 ms from seq 5 onward: the first post-step packet re-anchors.
+    for (let q = 5; q < 15; q++) buf.push(makePacket(q, T0, { clockStepMs: 500 }), T0 + q * FRAME_MS + 40);
+    const resyncs = buf.stats().resyncs;
+    // seq 4 (pre-step) was delayed ~1 s: it is long past its playout window.
+    const out = buf.push(makePacket(4, T0), T0 + 4 * FRAME_MS + 1000);
+    expect(out).toBe("stale");
+    expect(buf.stats().resyncs).toBe(resyncs);
+    // The queued post-step frames survive: pulling later still yields audio, not a refill.
+    // seq 5 is stamped T0+600 after the step; it plays at +D.
+    const t = T0 + 5 * FRAME_MS + 500 + D;
+    const pulled = Array.from({ length: 8 }, (_, i) => buf.pull(t + i * FRAME_MS));
+    expect(pulled.some((r) => r.kind === "audio")).toBe(true);
+  });
+
   test("host clock step (+500 ms timestamps) triggers a resync and recovers", () => {
     const frames = 500;
     const unshifted = simulateNetwork(makeStream(frames, T0), { baseMs: 40 }, mulberry32(5));

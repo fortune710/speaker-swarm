@@ -16,6 +16,7 @@ pub fn run() {
             capture::capture_list_sources,
             capture::capture_start,
             capture::capture_select_source,
+            capture::capture_retry,
             capture::capture_stop,
         ])
         .run(tauri::generate_context!())

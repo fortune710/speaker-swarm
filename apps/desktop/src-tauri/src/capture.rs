@@ -135,6 +135,9 @@ fn spawn_driver(
             Output::Warning(m) => {
                 let _ = app.emit("capture://warning", m);
             }
+            Output::Failure(m) => {
+                let _ = app.emit("capture://error", m);
+            }
         },
     )
 }
@@ -164,6 +167,14 @@ pub fn capture_start(
 pub fn capture_select_source(state: State<'_, CaptureState>, id: Option<String>) {
     if let Some(d) = state.0.lock().unwrap().as_ref() {
         d.select_source(id);
+    }
+}
+
+/// "Try again" after the user changed the OS permission (some backends cannot observe a grant).
+#[tauri::command]
+pub fn capture_retry(state: State<'_, CaptureState>) {
+    if let Some(d) = state.0.lock().unwrap().as_ref() {
+        d.retry();
     }
 }
 

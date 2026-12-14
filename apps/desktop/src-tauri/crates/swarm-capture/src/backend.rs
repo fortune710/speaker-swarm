@@ -59,6 +59,9 @@ pub trait CaptureBackend {
     fn poll(&mut self, now_ms: f64) -> Vec<BackendEvent>;
     /// Device-side buffering in ms (period × periods).
     fn device_latency_ms(&self) -> f64;
+    /// The user ended the session. Unlike `stop()` (which the recovery logic also calls while
+    /// it still wants capture back), this is the cue to stop watching for device changes.
+    fn release(&mut self) {}
 }
 
 /// Scriptable in-memory backend.
@@ -68,6 +71,8 @@ pub struct FakeBackend {
     /// Every `start()` call, in order.
     pub start_calls: Vec<Option<String>>,
     pub stop_calls: usize,
+    /// Times the user ended the session (`release`).
+    pub release_calls: usize,
     /// Time from `start()` to the stream running (device re-open latency).
     pub restart_delay_ms: f64,
     /// False simulates a silent WASAPI loopback endpoint: running, but no buffers.
@@ -99,6 +104,7 @@ impl FakeBackend {
             permission: PermissionState::Granted,
             start_calls: Vec::new(),
             stop_calls: 0,
+            release_calls: 0,
             restart_delay_ms: 0.0,
             emit_audio: true,
             rate: 48_000,
@@ -158,6 +164,9 @@ impl CaptureBackend for FakeBackend {
         if self.running_since.take().is_some() {
             self.stop_calls += 1;
         }
+    }
+    fn release(&mut self) {
+        self.release_calls += 1;
     }
     fn poll(&mut self, now_ms: f64) -> Vec<BackendEvent> {
         let mut out = Vec::new();
