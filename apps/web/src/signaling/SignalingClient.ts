@@ -41,6 +41,8 @@ export class SignalingClient {
     reject: (err: Error) => void;
   }> = [];
   connected = false;
+  /** A resume `room.join` was sent and has not been answered yet. */
+  private resumeInFlight = false;
 
   constructor(opts: SignalingClientOptions = {}) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -97,6 +99,10 @@ export class SignalingClient {
         const raw = JSON.parse(String(ev.data));
         const parsed = safeParseMessage(raw);
         if (!parsed.success) return;
+        const t = (parsed.data as { type?: string }).type;
+        if (t === "room.joined" || t === "error" || t === "room.closed") {
+          this.resumeInFlight = false;
+        }
         for (const h of this.handlers) h(parsed.data);
       } catch {
         // ignore
@@ -106,6 +112,7 @@ export class SignalingClient {
       if (!current()) return;
       const wasConnected = this.connected;
       this.connected = false;
+      this.resumeInFlight = false;
       for (const h of this.connectionHandlers) h(false);
       if (!this.intentionalClose) {
         if (!wasConnected && this.openWaiters.length > 0 && this.attempt >= 5) {
@@ -168,6 +175,19 @@ export class SignalingClient {
       throw new Error("WebSocket not connected");
     }
     this.ws.send(JSON.stringify(payload));
+  }
+
+  /**
+   * Send a resume `room.join` at most once until it is answered. Both the
+   * room hook (on reconnect) and the host page (on load) want to resume; a
+   * second request would be rejected by the relay and surface as an error.
+   * Returns false when one is already in flight.
+   */
+  sendResume(msg: OutboundMessage): boolean {
+    if (this.resumeInFlight) return false;
+    this.send(msg);
+    this.resumeInFlight = true;
+    return true;
   }
 
   async sendWhenOpen(msg: OutboundMessage): Promise<void> {

@@ -171,7 +171,7 @@ export function HostLobby() {
       // After a reload, point signaling back at a still-running relay first.
       void localModeReady().then(() => client.connect()).then(() => {
         if (cancelled) return;
-        client.send({
+        client.sendResume({
           type: "room.join",
           code: parsed.code,
           resumeToken: parsed.resumeToken,

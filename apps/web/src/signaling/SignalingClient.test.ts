@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { SignalingClient } from "./SignalingClient";
 
-type Listener = () => void;
+type Listener = (e?: unknown) => void;
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   static OPEN = 1;
@@ -18,7 +18,13 @@ class FakeWebSocket {
   close() {
     this.readyState = 3;
   }
-  send() {}
+  sent: string[] = [];
+  send(d: string) {
+    this.sent.push(d);
+  }
+  receive(obj: unknown) {
+    for (const fn of this.listeners.get("message") ?? []) (fn as (e: unknown) => void)({ data: JSON.stringify(obj) });
+  }
   fire(type: string) {
     if (type === "open") this.readyState = 1;
     for (const fn of this.listeners.get(type) ?? []) fn();
@@ -67,6 +73,24 @@ describe("SignalingClient socket replacement", () => {
     fresh.fire("close"); // the relay drops: must schedule a retry
     await new Promise((r) => setTimeout(r, 400));
     expect(FakeWebSocket.instances.length).toBeGreaterThan(before);
+    c.close();
+  });
+
+  test("a resume join is sent once even if two callers ask after a retry", async () => {
+    const c = new SignalingClient({ url: "ws://relay/ws", maxBackoffMs: 10 });
+    void c.connect().catch(() => undefined);
+    FakeWebSocket.instances[0]!.fire("close"); // first attempt fails before opening
+    await new Promise((r) => setTimeout(r, 400)); // retry socket appears
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.fire("open");
+    const join = { type: "room.join", code: "ABCD", resumeToken: "r" } as const;
+    // useRoom's reconnect handler and HostLobby both want to resume.
+    expect(c.sendResume(join)).toBe(true);
+    expect(c.sendResume(join)).toBe(false);
+    expect(ws.sent.filter((m) => m.includes("room.join")).length).toBe(1);
+    // Once the relay answers, a later resume (after another drop) may go out.
+    ws.receive({ v: 1, type: "room.joined", code: "ABCD", nodeId: "n", resumeToken: "r2", role: "host", nodes: [], serverTimeMs: 0 });
+    expect(c.sendResume(join)).toBe(true);
     c.close();
   });
 });

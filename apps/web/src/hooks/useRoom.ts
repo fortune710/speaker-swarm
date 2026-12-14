@@ -498,7 +498,7 @@ export function useRoom() {
       const resume = loadResume() ?? sessionRef.current;
       if (!resume) return;
       try {
-        client.send({
+        client.sendResume({
           type: "room.join",
           code: resume.code,
           resumeToken: resume.resumeToken,
