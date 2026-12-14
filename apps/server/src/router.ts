@@ -1,6 +1,7 @@
 import {
   PROTOCOL_VERSION,
   can,
+  decodeFramePacket,
   safeParseMessage,
   type AnyMessage,
   type ClientMessage,
@@ -31,6 +32,9 @@ function errorMsg(
     refId,
   };
 }
+
+/** ~32 frames of raw PCM; beyond this a node is too far behind for live audio. */
+const MAX_CLIENT_BUFFERED_BYTES = 256 * 1024;
 
 interface SocketMeta {
   badFrames: number;
@@ -65,6 +69,11 @@ export class MessageRouter {
 
     if (typeof raw !== "string" && !(raw instanceof Buffer)) {
       this.noteBad(ws, meta, "Unsupported payload");
+      return;
+    }
+    // Binary live-audio frame ("SW" magic): host → nodes fast path, no JSON.
+    if (typeof raw !== "string" && raw.length >= 2 && raw[0] === 0x53 && raw[1] === 0x57) {
+      this.onAudioFrame(ws, meta, raw);
       return;
     }
     const text = typeof raw === "string" ? raw : raw.toString("utf8");
@@ -118,6 +127,26 @@ export class MessageRouter {
 
     const msg = parsed.data as ClientMessage;
     void this.dispatch(ws, msg);
+  }
+
+  /** Host-only, only while a stream is active, only well-formed frames. */
+  private onAudioFrame(ws: ServerWebSocketLike, meta: SocketMeta, raw: Buffer): void {
+    const room = ws.data.roomCode ? this.registry.get(ws.data.roomCode) : undefined;
+    const client = ws.data.nodeId ? room?.get(ws.data.nodeId) : undefined;
+    if (!room || !client || client.role !== "host" || !room.stream) return;
+    if (raw.length > this.config.maxMessageBytes) {
+      this.noteBad(ws, meta, "Frame too large");
+      return;
+    }
+    try {
+      decodeFramePacket(raw);
+    } catch {
+      this.noteBad(ws, meta, "Invalid audio frame");
+      return;
+    }
+    client.lastSeenMs = serverNowMs();
+    room.touch();
+    room.relayBinary(raw, client.nodeId, MAX_CLIENT_BUFFERED_BYTES);
   }
 
   private noteBad(
@@ -314,6 +343,35 @@ export class MessageRouter {
           msg.hostTimeMs,
         );
         break;
+      case "stream.start":
+        room.stream = {
+          streamId: msg.streamId,
+          sourceKind: msg.sourceKind,
+          codec: msg.codec,
+          frameMs: msg.frameMs,
+          sampleRate: msg.sampleRate,
+          channels: msg.channels,
+          playoutDelayMs: msg.playoutDelayMs,
+        };
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        break;
+      case "stream.config":
+        if (room.stream?.streamId === msg.streamId) {
+          room.stream.playoutDelayMs = msg.playoutDelayMs;
+          room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        }
+        break;
+      case "stream.stop":
+        if (room.stream?.streamId === msg.streamId) room.stream = null;
+        room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        break;
+      case "stream.stats": {
+        const hostId = room.getHostId();
+        if (hostId && hostId !== client.nodeId) {
+          room.send(hostId, { ...msg, v: PROTOCOL_VERSION } as AnyMessage);
+        }
+        break;
+      }
       case "node.health":
         room.broadcast(
           {
@@ -490,6 +548,14 @@ export class MessageRouter {
           hostTimeMs: room.transportAnchorHostMs,
         });
       }
+    }
+
+    if (room.stream) {
+      room.send(client.nodeId, {
+        v: PROTOCOL_VERSION,
+        type: "stream.start",
+        ...room.stream,
+      });
     }
 
     // Catch-up durable layout / latency / surround for late joiners

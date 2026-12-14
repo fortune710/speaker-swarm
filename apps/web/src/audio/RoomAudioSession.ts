@@ -3,6 +3,9 @@ import { AssetCache } from "./AssetCache";
 import { AudioEngine } from "./AudioEngine";
 import { PlaybackEngine } from "./PlaybackEngine";
 import { buildSoundboardWav, type SoundboardId, SOUNDBOARD_IDS } from "./demoAssets";
+import { decodeFramePacket, encodeFramePacket } from "@swarm/core/stream";
+import { LiveStreamPlayer, type PlayerStats } from "./LiveStreamPlayer";
+import { OpusTranscoder, opusPlaybackSupported } from "./OpusTranscoder";
 import type { SignalingClient } from "../signaling/SignalingClient";
 
 /**
@@ -37,7 +40,86 @@ export class RoomAudioSession {
   private hostOffsetMs = 0;
   private currentMixGain = 1;
 
-  constructor(private readonly client: SignalingClient) {}
+  private readonly live = new LiveStreamPlayer(this.engine);
+  private liveStreamId: string | null = null;
+
+  constructor(private readonly client: SignalingClient) {
+    this.live.onStats = (s) => this.onLiveStats?.(s);
+  }
+
+  /** Node-side live stream stats (jitter buffer state, recommended delay). */
+  onLiveStats: ((s: PlayerStats) => void) | null = null;
+
+  /** Shown to the user when a live stream cannot be played here. */
+  onLiveNotice: ((message: string) => void) | null = null;
+  private transcoder: OpusTranscoder | null = null;
+
+  async onStreamStart(msg: { streamId: string; playoutDelayMs: number; codec?: "opus" | "pcm" }): Promise<void> {
+    this.transcoder?.close();
+    this.transcoder = null;
+    if (msg.codec === "opus") {
+      const g = globalThis as unknown as {
+        AudioDecoder?: new (init: unknown) => never;
+        EncodedAudioChunk?: new (init: unknown) => unknown;
+      };
+      if (!opusPlaybackSupported(g)) {
+        this.liveStreamId = null;
+        this.onLiveNotice?.(
+          "This browser can't play the live stream (it needs Opus support). Update your browser, or ask the host to use a Chrome/Edge host.",
+        );
+        return;
+      }
+      this.transcoder = new OpusTranscoder(
+        {
+          createDecoder: (init) => new g.AudioDecoder!(init) as never,
+          createChunk: (init) => new g.EncodedAudioChunk!(init),
+        },
+        (p) => {
+          const b = encodeFramePacket(p);
+          this.live.pushFrame(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer);
+        },
+      );
+    }
+    this.liveStreamId = msg.streamId;
+    await this.live.start(msg.playoutDelayMs);
+  }
+
+  onStreamConfig(msg: { streamId: string; playoutDelayMs: number }): void {
+    if (msg.streamId === this.liveStreamId) this.live.setDelay(msg.playoutDelayMs);
+  }
+
+  onStreamStop(msg: { streamId: string }): void {
+    if (msg.streamId !== this.liveStreamId) return;
+    this.endLive();
+  }
+
+  private endLive(): void {
+    this.liveStreamId = null;
+    this.transcoder?.close();
+    this.transcoder = null;
+    this.live.stop();
+  }
+
+  onLiveFrame(bytes: ArrayBuffer): void {
+    if (!this.liveStreamId) return;
+    if (!this.transcoder) {
+      this.live.pushFrame(bytes);
+      return;
+    }
+    try {
+      this.transcoder.push(decodeFramePacket(new Uint8Array(bytes)));
+    } catch {
+      // malformed frame: dropped, the jitter buffer conceals it
+    }
+  }
+
+  get currentLiveStreamId(): string | null {
+    return this.liveStreamId;
+  }
+
+  get liveStreamActive(): boolean {
+    return this.liveStreamId !== null;
+  }
 
   setLocalNodeId(nodeId: string | null): void {
     this.localNodeId = nodeId;
@@ -46,6 +128,7 @@ export class RoomAudioSession {
   setHostOffsetMs(offsetMs: number): void {
     this.hostOffsetMs = offsetMs;
     this.playback.setHostOffsetMs(offsetMs);
+    this.live.setHostOffsetMs(offsetMs);
   }
 
   async ensureUnlocked(): Promise<void> {
@@ -279,6 +362,8 @@ export class RoomAudioSession {
     this.pendingStart = null;
     this.transportAssetId = null;
     this.playback.stop();
+    // A node that left the room must stop reporting stats for a stream it no longer belongs to.
+    this.endLive();
     const now = this.engine.ctx.currentTime;
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(1, now);
@@ -287,6 +372,8 @@ export class RoomAudioSession {
 
   dispose(): void {
     this.stopAll();
+    this.transcoder?.close();
+    this.live.dispose();
     this.playback.dispose();
     this.throwBus?.disconnect();
     this.throwBus = null;

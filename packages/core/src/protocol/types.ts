@@ -57,6 +57,10 @@ export type MessageType =
   | "throw.state"
   | "node.health"
   | "demo.play"
+  | "stream.start"
+  | "stream.stop"
+  | "stream.config"
+  | "stream.stats"
   | "ping"
   | "pong";
 

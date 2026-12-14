@@ -409,6 +409,47 @@ export const demoPlaySchema = envelopeBase.extend({
   soundId: z.string().optional(),
 });
 
+// ───────── Live streaming (DEF-221/222) ─────────
+
+export const streamSourceKindSchema = z.enum(["system-audio", "browser-tab"]);
+
+export const streamStartSchema = envelopeBase.extend({
+  type: z.literal("stream.start"),
+  streamId: z.string().min(1),
+  sourceKind: streamSourceKindSchema,
+  codec: z.enum(["opus", "pcm"]),
+  // The receiver decodes exactly this format (20 ms, 48 kHz, stereo); anything else would turn
+  // every frame into concealment, so it is rejected at the door instead of announced.
+  frameMs: z.literal(20).default(20),
+  sampleRate: z.literal(48000).default(48000),
+  channels: z.literal(2).default(2),
+  /** Shared playout delay; every node plays capture time + this. 150–500 ms. */
+  playoutDelayMs: z.number().min(150).max(500).default(250),
+});
+
+export const streamStopSchema = envelopeBase.extend({
+  type: z.literal("stream.stop"),
+  streamId: z.string().min(1),
+  reason: z.enum(["host-stopped", "source-ended", "error"]),
+});
+
+export const streamConfigSchema = envelopeBase.extend({
+  type: z.literal("stream.config"),
+  streamId: z.string().min(1),
+  playoutDelayMs: z.number().min(150).max(500),
+});
+
+/** Node → host: what this node's jitter buffer recommends and how it is coping. */
+export const streamStatsSchema = envelopeBase.extend({
+  type: z.literal("stream.stats"),
+  streamId: z.string().min(1),
+  recommendedDelayMs: z.number().min(0).max(5000),
+  jitterMs: z.number().min(0),
+  concealed: z.number().int().min(0),
+  rebuffers: z.number().int().min(0),
+  queueFrames: z.number().int().min(0),
+});
+
 export const pingSchema = envelopeBase.extend({
   type: z.literal("ping"),
 });
@@ -447,6 +488,10 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   throwIntentSchema,
   nodeHealthSchema,
   demoPlaySchema,
+  streamStartSchema,
+  streamStopSchema,
+  streamConfigSchema,
+  streamStatsSchema,
   pingSchema,
 ]);
 
@@ -479,6 +524,10 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   spatialFrameSchema,
   throwStateSchema,
   demoPlaySchema,
+  streamStartSchema,
+  streamStopSchema,
+  streamConfigSchema,
+  streamStatsSchema,
   pongSchema,
 ]);
 
