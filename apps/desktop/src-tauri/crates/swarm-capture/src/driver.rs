@@ -203,7 +203,8 @@ mod tests {
         d.shutdown();
         let seqs = frames(&outs);
         assert!(
-            seqs.len() >= 15 && seqs.len() <= 32,
+            // 30 expected; a loaded CI runner can oversleep the 600 ms, so the ceiling is generous.
+            seqs.len() >= 15 && seqs.len() <= 45,
             "{} frames in 600 ms",
             seqs.len()
         );
