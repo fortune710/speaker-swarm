@@ -28,6 +28,11 @@ pub enum Output {
     State(SessionState),
     Prompt(Prompt),
     ClearPrompt,
+    /// Non-fatal capability limitation to show next to the source.
+    Warning(String),
+    /// Capture cannot run and retrying will not fix it (missing prerequisite, exhausted
+    /// retries): the host must see why instead of an endless "reconnecting".
+    Failure(String),
 }
 
 pub struct SessionConfig {
@@ -91,8 +96,18 @@ impl<B: CaptureBackend> CaptureSession<B> {
         self.wanted = true;
         let acts = self.perm.request_start(self.backend.permission());
         self.exec_perm(now, acts, &mut out);
+        out.append(&mut self.pending_outputs);
         self.sync_state(&mut out);
         out
+    }
+
+    /// Ask again after the user changed the OS permission. Backends that cannot observe a
+    /// grant (WASAPI) never publish one, so without this the session would wait forever.
+    pub fn retry(&mut self, now: f64) -> Vec<Output> {
+        if !self.wanted {
+            return Vec::new();
+        }
+        self.start(now)
     }
 
     pub fn stop(&mut self, _now: f64) -> Vec<Output> {
@@ -102,6 +117,7 @@ impl<B: CaptureBackend> CaptureSession<B> {
         self.perm.cancel();
         let acts = self.watch.stop();
         self.exec_watch(0.0, acts);
+        self.backend.release();
         self.sync_state(&mut out);
         out
     }
@@ -109,6 +125,10 @@ impl<B: CaptureBackend> CaptureSession<B> {
     /// Switch source without tearing the session down (DEF-220 "source switching without restart").
     pub fn select_source(&mut self, now: f64, id: Option<String>) -> Vec<Output> {
         self.cfg.device = id;
+        if self.wanted && self.needs_permission {
+            // Choosing a source is an explicit user action: treat it as "try again".
+            return self.start(now);
+        }
         let mut out = Vec::new();
         if self.wanted && !self.needs_permission {
             let stop = self.watch.stop();
@@ -122,11 +142,17 @@ impl<B: CaptureBackend> CaptureSession<B> {
     pub fn tick(&mut self, now: f64) -> Vec<Output> {
         let mut out = Vec::new();
         for ev in self.backend.poll(now) {
+            // Stopping the backend cannot retract buffers it already returned in this
+            // batch; once permission has stopped capture they must not become audio.
+            if self.needs_permission && matches!(ev, BackendEvent::Buffer(_)) {
+                continue;
+            }
             self.on_backend_event(now, ev, &mut out);
         }
         let acts = self.watch.tick(now);
         self.exec_watch(now, acts);
         self.fill_silence(now, &mut out);
+        out.append(&mut self.pending_outputs);
         self.sync_state(&mut out);
         out
     }
@@ -194,6 +220,10 @@ impl<B: CaptureBackend> CaptureSession<B> {
         for a in acts {
             match a {
                 Action::Stop => self.backend.stop(),
+                Action::Fail(msg) => {
+                    self.backend.stop();
+                    self.pending_outputs.push(Output::Failure(msg));
+                }
                 Action::Start { device } | Action::Restart { device } => {
                     self.backend.stop();
                     let params = StartParams {
@@ -214,6 +244,12 @@ impl<B: CaptureBackend> CaptureSession<B> {
                             let mut sink = Vec::new();
                             self.exec_perm(now, acts, &mut sink);
                             self.pending_outputs.extend(sink);
+                        }
+                        Err(e @ CaptureError::Unsupported(_)) => {
+                            // A missing prerequisite never fixes itself: say so once, now.
+                            let w = self.watch.stop();
+                            self.exec_watch(now, w);
+                            self.pending_outputs.push(Output::Failure(e.to_string()));
                         }
                         Err(e) => {
                             let more = self
@@ -247,6 +283,7 @@ impl<B: CaptureBackend> CaptureSession<B> {
                 self.watch_event(now, DeviceEvent::FormatChanged { rate, channels })
             }
             BackendEvent::Error(e) => self.watch_event(now, DeviceEvent::StreamError(e)),
+            BackendEvent::Warning(m) => out.push(Output::Warning(m)),
             BackendEvent::PermissionChanged(p) => {
                 let acts = self.perm.on_state(p);
                 self.exec_perm(now, acts, out);
@@ -291,9 +328,16 @@ impl<B: CaptureBackend> CaptureSession<B> {
         if let Some(next) = self.packetizer.next_capture_ms() {
             let gap = raw.host_ms - next;
             if (FRAME_MS as f64..=MAX_CATCH_UP_MS).contains(&gap) {
-                let frames = self
-                    .packetizer
-                    .push_silence((gap / FRAME_MS as f64) as usize);
+                let frame_ms = FRAME_MS as f64;
+                let n = if self.packetizer.buffered_samples() == 0 {
+                    (gap / frame_ms) as usize
+                } else {
+                    // push_silence discards the partial frame, so the padding must be
+                    // measured from the cursor that survives it (the last emitted frame).
+                    let from = self.packetizer.emitted_capture_ms().unwrap_or(next);
+                    ((raw.host_ms - from) / frame_ms).round().max(0.0) as usize
+                };
+                let frames = self.packetizer.push_silence(n);
                 self.emit(frames, out);
             }
         }
@@ -332,6 +376,13 @@ impl<B: CaptureBackend> CaptureSession<B> {
             return;
         }
         self.packetizer.ensure_anchor(now);
+        // A long stall (suspended thread, laptop sleep) must not be papered over frame by
+        // frame: that would build a huge backlog and starve Stop. Jump to live time instead.
+        if let Some(next) = self.packetizer.next_capture_ms() {
+            if now - FILL_HOLD_MS - next > MAX_CATCH_UP_MS {
+                self.packetizer.resync(now - FILL_HOLD_MS);
+            }
+        }
         let mut frames = Vec::new();
         while let Some(next) = self.packetizer.next_capture_ms() {
             if next + FRAME_MS as f64 > now - FILL_HOLD_MS {
@@ -392,6 +443,7 @@ mod tests {
         states: Vec<(f64, SessionState)>,
         prompts: Vec<Prompt>,
         clears: usize,
+        failures: Vec<String>,
     }
 
     fn collect(run: &mut Run, now: f64, out: Vec<Output>) {
@@ -402,6 +454,8 @@ mod tests {
                 Output::State(s) => run.states.push((now, s)),
                 Output::Prompt(p) => run.prompts.push(p),
                 Output::ClearPrompt => run.clears += 1,
+                Output::Warning(_) => {}
+                Output::Failure(m) => run.failures.push(m),
             }
         }
     }
@@ -424,6 +478,7 @@ mod tests {
             states: vec![],
             prompts: vec![],
             clears: 0,
+            failures: vec![],
         };
         let out = s.start(0.0);
         collect(&mut run, 0.0, out);
@@ -643,6 +698,144 @@ mod tests {
     }
 
     #[test]
+    fn an_undetermined_permission_still_reaches_the_os_so_a_granted_user_just_captures() {
+        let mut b = FakeBackend::new();
+        b.permission = PermissionState::NotDetermined;
+        b.grant_on_first_attempt = true;
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 500.0);
+        assert_eq!(s.state(), SessionState::Capturing);
+        assert!(
+            run.prompts.is_empty(),
+            "no app prompt before the OS has refused"
+        );
+        assert!(run.frames.iter().any(|f| !f.silence));
+    }
+
+    #[test]
+    fn after_a_refusal_starting_again_retries_without_an_app_restart() {
+        let mut b = FakeBackend::new();
+        b.permission = PermissionState::NotDetermined; // OS refuses the first attempt
+        let (mut s, mut run) = started(b);
+        assert_eq!(s.state(), SessionState::NeedsPermission);
+        assert_eq!(run.prompts.len(), 1);
+        // user flips the switch in System Settings, then presses Start again
+        s.backend_mut().permission = PermissionState::Granted;
+        let out = s.start(100.0);
+        collect(&mut run, 100.0, out);
+        drive(&mut s, &mut run, 110.0, 800.0);
+        assert_eq!(s.state(), SessionState::Capturing);
+        assert!(run.frames.iter().any(|f| !f.silence));
+    }
+
+    #[test]
+    fn a_long_capture_thread_pause_resyncs_instead_of_building_an_hour_of_silence() {
+        let mut b = FakeBackend::new();
+        b.emit_audio = false; // silent endpoint: the session anchors and fills with DTX silence
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 500.0);
+        let before = run.frames.len();
+        // the thread cannot tick for an hour
+        let out = s.tick(3_600_000.0);
+        collect(&mut run, 3_600_000.0, out);
+        // the next ticks continue from live time
+        for t in [3_600_050.0, 3_600_100.0, 3_600_150.0] {
+            let out = s.tick(t);
+            collect(&mut run, t, out);
+        }
+        let built = run.frames.len() - before;
+        assert!(built < 80, "built {built} frames for a 1 h pause");
+        let last = run.frames.last().unwrap();
+        assert!(
+            (3_600_000.0 - last.capture_host_ms).abs() < 200.0,
+            "resynced to live time"
+        );
+        assert!(
+            run.frames[before..].iter().any(|f| f.discontinuity),
+            "the jump is flagged so nodes resync"
+        );
+    }
+
+    #[test]
+    fn buffers_after_a_permission_stop_in_the_same_poll_batch_are_discarded() {
+        for revoke_at in [1000.0, 1010.0] {
+            let mut b = FakeBackend::new();
+            b.script(
+                revoke_at,
+                BackendEvent::PermissionChanged(PermissionState::Revoked),
+            );
+            let (mut s, mut run) = started(b);
+            drive(&mut s, &mut run, 0.0, revoke_at - 10.0);
+            let before = run.frames.len();
+            // one poll returns [Revoked, buffer, buffer]
+            let out = s.tick(revoke_at + 10.0);
+            collect(&mut run, revoke_at + 10.0, out);
+            assert_eq!(s.state(), SessionState::NeedsPermission);
+            assert_eq!(
+                run.frames.len(),
+                before,
+                "revoke at {revoke_at}: audio leaked after the stop"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gap_that_discards_a_partial_frame_pads_from_the_emitted_cursor() {
+        let mut s = CaptureSession::new(FakeBackend::new(), cfg());
+        let mut out = Vec::new();
+        // 19 ms of audio leaves a partial frame pending; the next buffer starts 39 ms later
+        let mk = |ms: f64, n: usize| RawBuffer {
+            host_ms: ms,
+            data: vec![0.25; n * 2],
+            rate: 48_000,
+            channels: 2,
+            origin: Origin::System,
+        };
+        s.on_buffer(0.0, mk(0.0, 912), &mut out);
+        s.on_buffer(58.0, mk(58.0, 960), &mut out);
+        let frames: Vec<&Frame> = out
+            .iter()
+            .filter_map(|o| {
+                if let Output::Frame(f) = o {
+                    Some(f)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let audio = frames
+            .iter()
+            .find(|f| !f.silence)
+            .expect("the resumed audio is emitted");
+        assert!(
+            (audio.capture_host_ms - 58.0).abs() <= 10.0,
+            "resumed audio stamped {} instead of ~58",
+            audio.capture_host_ms
+        );
+    }
+
+    #[test]
+    fn backend_warnings_reach_the_ui_without_disturbing_capture() {
+        let mut b = FakeBackend::new();
+        b.script(
+            100.0,
+            BackendEvent::Warning("own output cannot be excluded".into()),
+        );
+        let (mut s, mut run) = started(b);
+        let mut warned = Vec::new();
+        for t in (0..=500).step_by(10) {
+            let out = s.tick(f64::from(t));
+            warned.extend(out.iter().filter_map(|o| match o {
+                Output::Warning(m) => Some(m.clone()),
+                _ => None,
+            }));
+            collect(&mut run, f64::from(t), out);
+        }
+        assert_eq!(warned, vec!["own output cannot be excluded".to_string()]);
+        assert_eq!(s.state(), SessionState::Capturing);
+    }
+
+    #[test]
     fn start_failing_with_permission_denied_is_treated_as_a_prompt_not_a_crash() {
         let mut b = FakeBackend::new();
         b.start_error = Some(CaptureError::PermissionDenied);
@@ -730,5 +923,70 @@ mod tests {
         );
         drive(&mut s, &mut run, 0.0, 500.0);
         assert_eq!(s.state(), SessionState::Capturing);
+    }
+
+    #[test]
+    fn an_unsupported_start_is_reported_once_and_not_retried() {
+        let mut b = FakeBackend::new();
+        b.start_error = Some(CaptureError::Unsupported(
+            "XDG_RUNTIME_DIR is not set".into(),
+        ));
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 5_000.0);
+        assert_eq!(run.failures.len(), 1, "{:?}", run.failures);
+        assert!(run.failures[0].contains("XDG_RUNTIME_DIR"));
+        assert_eq!(s.backend().start_calls.len(), 1, "must not retry");
+        assert_ne!(s.state(), SessionState::Recovering);
+    }
+
+    #[test]
+    fn a_start_that_keeps_failing_stops_retrying_and_says_why() {
+        let mut b = FakeBackend::new();
+        b.start_error = Some(CaptureError::Backend("could not start parec".into()));
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 10_000.0);
+        assert_eq!(run.failures.len(), 1, "{:?}", run.failures);
+        assert!(run.failures[0].contains("parec"));
+        // initial attempt + max_retries restarts, then it gives up
+        assert_eq!(s.backend().start_calls.len(), 4);
+        assert_ne!(s.state(), SessionState::Recovering);
+    }
+
+    #[test]
+    fn choosing_a_source_after_a_denial_retries_capture() {
+        let mut b = FakeBackend::new();
+        b.permission = PermissionState::Denied;
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 100.0);
+        assert!(!run.prompts.is_empty());
+        // the user fixes the OS setting; this backend never announces a grant
+        s.backend_mut().permission = PermissionState::Granted;
+        let out = s.select_source(200.0, None);
+        collect(&mut run, 200.0, out);
+        drive(&mut s, &mut run, 210.0, 600.0);
+        assert_eq!(s.state(), SessionState::Capturing);
+    }
+
+    #[test]
+    fn ending_the_session_releases_the_backend_but_recovery_stops_do_not() {
+        let (mut s, mut run) = started(FakeBackend::new());
+        drive(&mut s, &mut run, 0.0, 200.0);
+        s.backend_mut()
+            .script(300.0, BackendEvent::Removed("A".into()));
+        drive(&mut s, &mut run, 210.0, 2_000.0);
+        assert_eq!(
+            s.backend().release_calls,
+            0,
+            "watcher stops are not user stops"
+        );
+        s.stop(2_100.0);
+        assert_eq!(s.backend().release_calls, 1);
+    }
+
+    #[test]
+    fn retry_is_a_noop_unless_capture_was_requested() {
+        let (mut s, _) = started(FakeBackend::new());
+        s.stop(0.0);
+        assert!(s.retry(1.0).is_empty());
     }
 }

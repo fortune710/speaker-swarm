@@ -32,6 +32,21 @@ fn session_config(device: Option<String>) -> SessionConfig {
     }
 }
 
+/// Silence is -inf dB, which JSON cannot carry (it becomes `null` and the UI drops the
+/// whole event, freezing the meter). Floor it to a finite value instead.
+const LEVEL_FLOOR_DB: f32 = -120.0;
+
+fn level_payload(l: &swarm_capture::level::Level) -> serde_json::Value {
+    let f = |db: f32| {
+        if db.is_finite() {
+            db.max(LEVEL_FLOOR_DB)
+        } else {
+            LEVEL_FLOOR_DB
+        }
+    };
+    json!({ "rmsDb": f(l.rms_db), "peakDb": f(l.peak_db), "clipping": l.clipping })
+}
+
 fn state_name(s: SessionState) -> &'static str {
     match s {
         SessionState::Idle => "idle",
@@ -103,10 +118,7 @@ fn spawn_driver(
                 }
             }
             Output::Level(l) => {
-                let _ = app.emit(
-                    "capture://level",
-                    json!({ "rmsDb": l.rms_db, "peakDb": l.peak_db, "clipping": l.clipping }),
-                );
+                let _ = app.emit("capture://level", level_payload(&l));
             }
             Output::State(s) => {
                 let _ = app.emit("capture://state", state_name(s));
@@ -119,6 +131,12 @@ fn spawn_driver(
             }
             Output::ClearPrompt => {
                 let _ = app.emit("capture://prompt", serde_json::Value::Null);
+            }
+            Output::Warning(m) => {
+                let _ = app.emit("capture://warning", m);
+            }
+            Output::Failure(m) => {
+                let _ = app.emit("capture://error", m);
             }
         },
     )
@@ -152,8 +170,43 @@ pub fn capture_select_source(state: State<'_, CaptureState>, id: Option<String>)
     }
 }
 
+/// "Try again" after the user changed the OS permission (some backends cannot observe a grant).
+#[tauri::command]
+pub fn capture_retry(state: State<'_, CaptureState>) {
+    if let Some(d) = state.0.lock().unwrap().as_ref() {
+        d.retry();
+    }
+}
+
 #[tauri::command]
 pub fn capture_stop(state: State<'_, CaptureState>) {
     // Dropping the driver stops capture and joins its thread.
     *state.0.lock().unwrap() = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use swarm_capture::level::Level;
+
+    #[test]
+    fn silent_levels_serialise_as_finite_numbers_the_ui_accepts() {
+        let silent = Level {
+            rms_db: f32::NEG_INFINITY,
+            peak_db: f32::NEG_INFINITY,
+            clipping: false,
+        };
+        let v = level_payload(&silent);
+        // serde_json turns -inf into null, which NativeCapture rejects; the meter must decay.
+        assert!(v["rmsDb"].is_number(), "{v}");
+        assert!(v["peakDb"].is_number(), "{v}");
+        assert!(v["rmsDb"].as_f64().unwrap() <= -100.0);
+        let loud = level_payload(&Level {
+            rms_db: -6.0,
+            peak_db: -3.0,
+            clipping: true,
+        });
+        assert_eq!(loud["peakDb"].as_f64().unwrap(), -3.0);
+        assert_eq!(loud["clipping"], true);
+    }
 }

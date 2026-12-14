@@ -82,13 +82,17 @@ export class LiveStreamHost {
       if (!this.id) this.delay = next;
       return;
     }
-    this.delay = next;
+    // Commit only once the send succeeds: a failed send must not leave the UI showing a
+    // delay the room never received, and the retry must not hit the equality guard above.
     this.deps.transport.sendJson({ type: "stream.config", streamId: this.id, playoutDelayMs: next });
+    this.delay = next;
   }
 
   /** A node's recommendation (stream.stats). Returns true if the host delay was raised. */
-  onNodeStats(recommendedDelayMs: number): boolean {
+  onNodeStats(recommendedDelayMs: number, streamId?: string): boolean {
     if (!this.id || !Number.isFinite(recommendedDelayMs)) return false;
+    // Stats can arrive late from a previous stream; never apply them to the current one.
+    if (streamId !== undefined && streamId !== this.id) return false;
     const want = clampDelay(Math.ceil(recommendedDelayMs));
     if (want <= this.delay) return false;
     this.setDelay(want);

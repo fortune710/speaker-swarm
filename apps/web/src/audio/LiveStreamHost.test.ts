@@ -105,4 +105,39 @@ describe("LiveStreamHost with an external (native) frame source", () => {
     host.relayFrame(new Uint8Array([1]));
     expect(bin.length).toBe(1);
   });
+
+  test("a stats recommendation for an earlier stream is ignored by the current one", () => {
+    const { host, json } = setup();
+    host.begin("browser-tab");
+    host.end("host-stopped");
+    host.begin("browser-tab"); // s2
+    json.length = 0;
+    expect(host.onNodeStats(400, "s1")).toBe(false);
+    expect(host.playoutDelayMs).toBe(250);
+    expect(json).toEqual([]);
+    expect(host.onNodeStats(400, "s2")).toBe(true);
+    expect(host.playoutDelayMs).toBe(400);
+  });
+
+  test("a delay change that fails to send is not committed, so the retry is sent", () => {
+    const json: Record<string, unknown>[] = [];
+    let down = true;
+    const t: HostTransport = {
+      sendJson: (m) => {
+        if (down && m.type === "stream.config") throw new Error("socket closed");
+        json.push(m);
+      },
+      sendBinary: () => {},
+    };
+    const host = new LiveStreamHost({ transport: t, encoder: { encode: encodePcm16Payload }, newId: () => "s1" });
+    host.begin("browser-tab");
+    expect(() => host.setDelay(350)).toThrow("socket closed");
+    expect(host.playoutDelayMs).toBe(250);
+    down = false;
+    host.setDelay(350);
+    expect(host.playoutDelayMs).toBe(350);
+    expect(json.filter((m) => m.type === "stream.config")).toEqual([
+      expect.objectContaining({ streamId: "s1", playoutDelayMs: 350 }),
+    ]);
+  });
 });

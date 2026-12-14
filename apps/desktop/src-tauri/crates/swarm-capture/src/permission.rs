@@ -75,11 +75,38 @@ impl PermissionFlow {
     }
 
     /// The user (or app) asked to start capturing.
+    ///
+    /// `NotDetermined` still attempts capture: some OSes (macOS audio taps) can only learn
+    /// the permission from the attempt, which also makes the OS show its own dialog. A
+    /// refusal then arrives through `on_state(Denied)` and only that shows our prompt. A
+    /// repeat request after a refusal re-attempts too, since the user may have just
+    /// changed Settings and the cached state is stale.
     pub fn request_start(&mut self, current: PermissionState) -> Vec<PermAction> {
+        let retry = self.prompt_shown
+            && matches!(
+                self.state,
+                PermissionState::Denied | PermissionState::Revoked
+            );
         self.want = true;
         self.state = current;
         match current {
-            PermissionState::Granted => vec![PermAction::StartCapture],
+            PermissionState::Granted => {
+                let mut out = Vec::new();
+                if std::mem::take(&mut self.prompt_shown) {
+                    out.push(PermAction::ClearPrompt);
+                }
+                out.push(PermAction::StartCapture);
+                out
+            }
+            PermissionState::NotDetermined => vec![PermAction::StartCapture],
+            _ if retry => {
+                // forget the cached refusal so a repeat refusal re-prompts
+                // The attempt may succeed without any grant event (the OS only reveals it
+                // through the attempt), so the old prompt goes now; a failure re-shows it.
+                self.state = PermissionState::NotDetermined;
+                self.prompt_shown = false;
+                vec![PermAction::ClearPrompt, PermAction::StartCapture]
+            }
             other => {
                 self.prompt_shown = true;
                 vec![PermAction::ShowPrompt(self.prompt(other))]
@@ -189,12 +216,46 @@ mod tests {
     }
 
     #[test]
-    fn not_determined_asks_the_user_without_claiming_denial() {
+    fn not_determined_lets_the_first_attempt_reach_the_os_which_decides() {
+        // macOS cannot be queried for audio-capture permission: only creating the tap
+        // tells us (and makes the OS show its own dialog). Prompting here would never start.
         let mut f = flow();
-        let p = prompt_of(&f.request_start(PermissionState::NotDetermined))
-            .cloned()
-            .expect("prompt");
-        assert!(!p.title.to_lowercase().contains("denied"));
+        assert_eq!(
+            f.request_start(PermissionState::NotDetermined),
+            vec![PermAction::StartCapture]
+        );
+        // the attempt came back refused: only now is it an actual denial
+        let a = f.on_state(PermissionState::Denied);
+        assert!(a.contains(&PermAction::StopCapture));
+        let p = prompt_of(&a).expect("prompt on actual denial");
+        assert!(p.body.contains(SETTINGS));
+    }
+
+    #[test]
+    fn asking_again_after_a_denial_retries_the_attempt_and_re_prompts_if_still_refused() {
+        let mut f = flow();
+        assert!(prompt_of(&f.request_start(PermissionState::Denied)).is_some());
+        // user changed Settings and presses Start again: the cached "denied" may be stale
+        assert_eq!(
+            f.request_start(PermissionState::Denied),
+            vec![PermAction::ClearPrompt, PermAction::StartCapture],
+            "the attempt may succeed with no grant event, so the old prompt goes first"
+        );
+        let again = f.on_state(PermissionState::Denied);
+        assert!(prompt_of(&again).is_some(), "still refused → prompt again");
+    }
+
+    #[test]
+    fn a_direct_grant_after_a_denied_prompt_clears_that_prompt() {
+        let mut f = flow();
+        f.request_start(PermissionState::Denied);
+        f.cancel();
+        assert_eq!(
+            f.request_start(PermissionState::Granted),
+            vec![PermAction::ClearPrompt, PermAction::StartCapture]
+        );
+        // and the later state event does not clear twice
+        assert!(f.on_state(PermissionState::Granted).is_empty());
     }
 
     #[test]

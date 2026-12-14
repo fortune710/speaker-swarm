@@ -49,4 +49,13 @@ describe("protocol", () => {
     });
     expect(ok.success).toBe(true);
   });
+
+  test("stream.start only announces the format the receiver can decode", () => {
+    const base = { v: PROTOCOL_VERSION, type: "stream.start", streamId: "s1", sourceKind: "browser-tab", codec: "pcm" };
+    const good = safeParseMessage({ ...base });
+    expect(good.success).toBe(true);
+    for (const bad of [{ channels: 1 }, { frameMs: 10 }, { sampleRate: 44100 }]) {
+      expect(safeParseMessage({ ...base, ...bad }).success).toBe(false);
+    }
+  });
 });

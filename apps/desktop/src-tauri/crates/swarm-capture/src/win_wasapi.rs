@@ -1,7 +1,7 @@
 //! Real [`WinApi`] over WASAPI loopback (Windows only).
 //!
 //! Shared-mode loopback on a render endpoint; when own-process exclusion is
-//! requested (Windows 10 2004+) the process-loopback activation is used instead.
+//! requested (build 20348+) the process-loopback activation is used instead.
 //! Validated on real Windows 10/11 hardware (docs/capture-acceptance.md): CI only
 //! proves this compiles.
 #![cfg(windows)]
@@ -67,21 +67,36 @@ fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
     }
 }
 
-fn device_id(d: &IMMDevice) -> Option<String> {
-    unsafe { d.GetId().ok().and_then(|p| p.to_string().ok()) }
+/// Copy a COM-allocated wide string out, then free it. `GetId` and
+/// `PropVariantToStringAlloc` both require the caller to `CoTaskMemFree` the result;
+/// `PWSTR::to_string` only copies. Frees even when the conversion fails.
+///
+/// # Safety
+/// `p` must be null or a live `CoTaskMemAlloc` allocation owned by the caller.
+unsafe fn take_pwstr(p: windows::core::PWSTR) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    let s = unsafe { p.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+    s
 }
 
+fn device_id(d: &IMMDevice) -> Option<String> {
+    unsafe { d.GetId().ok().and_then(|p| take_pwstr(p)) }
+}
+
+// The pure mapping in `win.rs` is tested everywhere; pin its literals to the SDK here.
+const _: () = {
+    assert!(crate::win::AUDCLNT_E_EXCLUSIVE_MODE_ONLY == AUDCLNT_E_EXCLUSIVE_MODE_ONLY.0);
+    assert!(crate::win::AUDCLNT_E_DEVICE_IN_USE == AUDCLNT_E_DEVICE_IN_USE.0);
+    assert!(crate::win::AUDCLNT_E_DEVICE_INVALIDATED == AUDCLNT_E_DEVICE_INVALIDATED.0);
+};
+
 fn map_err(e: &windows::core::Error) -> WinError {
-    // AUDCLNT_E_DEVICE_IN_USE / EXCLUSIVE_MODE_ONLY
-    const IN_USE: i32 = 0x8889_000Au32 as i32;
-    const EXCLUSIVE_ONLY: i32 = 0x8889_0009u32 as i32;
-    const INVALIDATED: i32 = 0x8889_0004u32 as i32;
-    const E_ACCESSDENIED: i32 = 0x8007_0005u32 as i32;
-    match e.code().0 {
-        IN_USE | EXCLUSIVE_ONLY => WinError::ExclusiveMode,
-        INVALIDATED => WinError::DeviceInvalidated,
-        E_ACCESSDENIED => WinError::AccessDenied,
-        _ => WinError::Other(format!("WASAPI error {e}")),
+    match crate::win::classify_hresult(e.code().0) {
+        Some(known) => known,
+        None => WinError::Other(format!("WASAPI error {e}")),
     }
 }
 
@@ -141,25 +156,33 @@ impl WinApi for Wasapi {
             Some(pid) => open_process_loopback_excluding(pid)?,
             None => open_endpoint_loopback(endpoint)?,
         };
-        let capture: IAudioCaptureClient =
-            unsafe { client.GetService() }.map_err(|e| map_err(&e))?;
         unsafe { client.Start() }.map_err(|e| map_err(&e))?;
 
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         self.stop = stop.clone();
         // COM interface pointers are apartment-bound; the worker owns them via its own MTA.
-        let sendable = SendPtr((client, capture));
+        let sendable = SendPtr(client);
         self.worker = Some(std::thread::spawn(move || {
-            let (client, capture) = sendable.into_inner();
+            let client = sendable.into_inner();
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            run_capture(&client, &capture, fmt, rate, &stop, &tx);
-            unsafe {
-                let _ = client.Stop();
-                CoUninitialize();
+            {
+                // IAudioCaptureClient must be released on the thread that called GetService,
+                // and before this thread's COM apartment goes away: scope it here.
+                match unsafe { client.GetService::<IAudioCaptureClient>() } {
+                    Ok(capture) => run_capture(&client, &capture, fmt, rate, &stop, &tx),
+                    Err(e) => {
+                        let _ = tx.send(Msg::Fatal(format!("WASAPI error {e}")));
+                    }
+                }
+                unsafe {
+                    let _ = client.Stop();
+                }
             }
+            drop(client);
+            unsafe { CoUninitialize() };
         }));
         self.rx = Some(rx);
         self.endpoint = endpoint.to_string();
@@ -268,7 +291,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for ActivationDone_Impl {
     }
 }
 
-/// System-wide loopback that excludes `pid`'s process tree (Windows 10 2004+).
+/// System-wide loopback that excludes `pid`'s process tree (build 20348+).
 /// This path requires an explicit format, so 48 kHz stereo f32 is requested and
 /// the OS converts (AUTOCONVERTPCM).
 fn open_process_loopback_excluding(
@@ -289,7 +312,10 @@ fn open_process_loopback_excluding(
             },
         },
     };
-    let prop = PROPVARIANT {
+    // The blob points at stack-local `params`. `PROPVARIANT` owns its contents and its Drop
+    // calls `PropVariantClear`, which would try to free that stack memory: the whole variant
+    // must never be dropped (the inner ManuallyDrop alone does not suppress the outer Drop).
+    let prop = ManuallyDrop::new(PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
                 vt: VT_BLOB,
@@ -304,14 +330,14 @@ fn open_process_loopback_excluding(
                 },
             }),
         },
-    };
+    });
     let (tx, rx) = channel();
     let handler: IActivateAudioInterfaceCompletionHandler = ActivationDone(tx).into();
     let op = unsafe {
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&prop),
+            Some(&*prop),
             &handler,
         )
     }
@@ -453,6 +479,6 @@ fn friendly_name(d: &IMMDevice) -> Option<String> {
     unsafe {
         let store = d.OpenPropertyStore(STGM_READ).ok()?;
         let v = store.GetValue(&KEY).ok()?;
-        PropVariantToStringAlloc(&v).ok()?.to_string().ok()
+        take_pwstr(PropVariantToStringAlloc(&v).ok()?)
     }
 }

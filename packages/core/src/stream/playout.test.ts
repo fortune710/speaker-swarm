@@ -23,7 +23,7 @@ function run(opts: { frames: number; net?: Parameters<typeof simulateNetwork>[1]
     core.render([l, r], t);
     out.push({ hostMs: t, l, r });
   }
-  return { out, buf };
+  return { out, buf, core };
 }
 
 describe("LivePlayoutCore (128-sample render quanta)", () => {
@@ -76,6 +76,19 @@ describe("LivePlayoutCore (128-sample render quanta)", () => {
     const q = after[5]!;
     const idx = Math.round(((q.hostMs - D - T0) * SR) / 1000);
     expect(Math.abs(q.l[0]! - toneSample(idx))).toBeLessThan(0.02);
+  });
+
+  test("reset discards the partially consumed frame instead of playing the old stream out", () => {
+    const { buf, core, t } = (() => {
+      const r = run({ frames: 300, seconds: 2 });
+      return { buf: r.buf, core: r.core, t: T0 + 2000 };
+    })();
+    buf.reset();
+    core.reset();
+    const l = new Float32Array(Q);
+    const r = new Float32Array(Q);
+    core.render([l, r], t);
+    expect(l.every((v) => v === 0) && r.every((v) => v === 0)).toBe(true);
   });
 
   test("tolerates other quantum sizes and a mono output", () => {

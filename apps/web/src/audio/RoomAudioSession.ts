@@ -90,6 +90,10 @@ export class RoomAudioSession {
 
   onStreamStop(msg: { streamId: string }): void {
     if (msg.streamId !== this.liveStreamId) return;
+    this.endLive();
+  }
+
+  private endLive(): void {
     this.liveStreamId = null;
     this.transcoder?.close();
     this.transcoder = null;
@@ -358,6 +362,8 @@ export class RoomAudioSession {
     this.pendingStart = null;
     this.transportAssetId = null;
     this.playback.stop();
+    // A node that left the room must stop reporting stats for a stream it no longer belongs to.
+    this.endLive();
     const now = this.engine.ctx.currentTime;
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(1, now);

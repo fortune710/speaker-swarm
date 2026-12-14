@@ -66,6 +66,8 @@ fn main() {
                 Output::State(st) => s.3.push(format!("{st:?}")),
                 Output::Prompt(p) => s.3.push(format!("PROMPT: {} — {}", p.title, p.body)),
                 Output::ClearPrompt => {}
+                Output::Warning(m) => s.3.push(format!("WARNING: {m}")),
+                Output::Failure(m) => s.3.push(format!("FAILED: {m}")),
             }
         },
     );

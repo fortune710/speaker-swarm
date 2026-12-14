@@ -23,9 +23,16 @@ pub enum DeviceEvent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Start { device: Option<String> },
-    Restart { device: Option<String> },
+    Start {
+        device: Option<String>,
+    },
+    Restart {
+        device: Option<String>,
+    },
     Stop,
+    /// Capture cannot start and retrying will not help; carries the backend's reason so the
+    /// host sees the prerequisite to fix instead of an endless "reconnecting".
+    Fail(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +75,8 @@ impl Default for WatchConfig {
 struct Pending {
     due: f64,
     device: Option<String>,
+    /// A stream-error retry: it keeps spending the shared retry budget instead of refilling it.
+    retry: bool,
 }
 
 pub struct DeviceWatch {
@@ -127,7 +136,11 @@ impl DeviceWatch {
     }
 
     fn schedule(&mut self, due: f64, device: Option<String>) {
-        self.pending = Some(Pending { due, device });
+        self.pending = Some(Pending {
+            due,
+            device,
+            retry: false,
+        });
     }
 
     fn mark_recovering(&mut self, now: f64) {
@@ -185,10 +198,21 @@ impl DeviceWatch {
                 }
                 Vec::new()
             }
-            DeviceEvent::StreamError(_) => {
+            DeviceEvent::StreamError(msg) => {
+                if self.retries >= self.cfg.max_retries {
+                    self.state = WatchState::NoDevice;
+                    self.backend_up = false;
+                    self.pending = None;
+                    self.awaiting_since = None;
+                    return vec![Action::Stop, Action::Fail(msg)];
+                }
+                self.retries += 1;
                 self.mark_recovering(now);
                 if self.pending.is_none() {
                     self.schedule(now + self.cfg.error_retry_ms, self.target.clone());
+                    if let Some(p) = self.pending.as_mut() {
+                        p.retry = true;
+                    }
                 }
                 Vec::new()
             }
@@ -224,6 +248,7 @@ impl DeviceWatch {
         }
         if self.pending.as_ref().is_some_and(|p| now >= p.due) {
             let p = self.pending.take().unwrap();
+            let is_retry = p.retry;
             if p.device.is_some() || !self.pinned {
                 self.target = p.device.or(self.target.take());
             }
@@ -240,7 +265,9 @@ impl DeviceWatch {
             self.state = WatchState::Recovering;
             self.recovery_started.get_or_insert(now);
             self.awaiting_since = Some(now);
-            self.retries = 0;
+            if !is_retry {
+                self.retries = 0;
+            }
             return vec![action];
         }
         if self.state == WatchState::Recovering {
@@ -443,6 +470,43 @@ mod tests {
         w.on_event(1000.0, DeviceEvent::StreamError("xrun".into()));
         assert!(w.tick(1400.0).is_empty());
         assert_eq!(w.tick(1500.0), vec![Action::Restart { device: None }]);
+    }
+
+    #[test]
+    fn start_failures_spend_the_same_budget_as_no_data_timeouts() {
+        // A start that fails synchronously every time (e.g. parec missing) must not retry
+        // forever: the error retry may not refill the budget.
+        let mut w = DeviceWatch::new(WatchConfig::default());
+        w.begin(0.0, None);
+        let mut t = 0.0;
+        for _ in 0..3 {
+            assert!(w
+                .on_event(t, DeviceEvent::StreamError("no parec".into()))
+                .is_empty());
+            t += 500.0;
+            assert_eq!(w.tick(t), vec![Action::Restart { device: None }]);
+        }
+        let end = w.on_event(t, DeviceEvent::StreamError("no parec".into()));
+        assert_eq!(end, vec![Action::Stop, Action::Fail("no parec".into())]);
+        assert_eq!(w.state(), WatchState::NoDevice);
+        assert!(w.tick(t + 10_000.0).is_empty());
+    }
+
+    #[test]
+    fn flowing_audio_refills_the_error_budget() {
+        let mut w = DeviceWatch::new(WatchConfig::default());
+        w.begin(0.0, None);
+        w.on_event(0.0, DeviceEvent::StreamError("x".into()));
+        assert_eq!(w.tick(500.0), vec![Action::Restart { device: None }]);
+        w.on_event(600.0, DeviceEvent::DataFlowing);
+        assert_eq!(w.state(), WatchState::Capturing);
+        for i in 0..3 {
+            let t = 1000.0 + i as f64 * 1000.0;
+            assert!(w
+                .on_event(t, DeviceEvent::StreamError("x".into()))
+                .is_empty());
+            assert_eq!(w.tick(t + 500.0), vec![Action::Restart { device: None }]);
+        }
     }
 
     #[test]

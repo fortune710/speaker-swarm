@@ -113,6 +113,19 @@ impl Packetizer {
         f
     }
 
+    /// Host time at the end of the last *emitted* frame (excludes any partial frame).
+    pub fn emitted_capture_ms(&self) -> Option<f64> {
+        self.anchor_ms.map(|a| self.ms_at(a, self.emitted))
+    }
+
+    /// Jump the timeline to `host_ms` (long stall): drops the partial frame and flags the
+    /// next frame as a discontinuity so nodes resync instead of playing a backlog.
+    pub fn resync(&mut self, host_ms: f64) {
+        self.buf.clear();
+        self.anchor_ms = Some(host_ms - self.emitted as f64 / SAMPLE_RATE_MS);
+        self.pending_discontinuity = true;
+    }
+
     pub fn next_capture_ms(&self) -> Option<f64> {
         self.anchor_ms.map(|a| self.ms_at(a, self.position()))
     }
@@ -166,6 +179,10 @@ const WIRE_VERSION: u8 = 1;
 pub fn encode_wire(p: &WirePacket) -> Result<Vec<u8>, WireError> {
     if p.payload.len() > u16::MAX as usize {
         return Err(WireError::TooLarge);
+    }
+    // The decoders (Rust and TypeScript) reject these, so never produce them.
+    if !p.capture_host_ms.is_finite() || !p.sample_index.is_finite() {
+        return Err(WireError::NonFinite);
     }
     let mut out = Vec::with_capacity(WIRE_HEADER_BYTES + p.payload.len());
     out.extend_from_slice(&WIRE_MAGIC.to_le_bytes());
@@ -404,5 +421,23 @@ mod tests {
         assert_eq!(b.len(), 8);
         assert_eq!(f32::from_le_bytes(b[0..4].try_into().unwrap()), 0.5);
         assert_eq!(f32::from_le_bytes(b[4..8].try_into().unwrap()), -0.25);
+    }
+
+    #[test]
+    fn encoding_rejects_non_finite_timestamps_like_the_decoders_do() {
+        for (ms, idx) in [
+            (f64::NAN, 0.0),
+            (0.0, f64::INFINITY),
+            (f64::NEG_INFINITY, 1.0),
+        ] {
+            let p = WirePacket {
+                seq: 1,
+                capture_host_ms: ms,
+                sample_index: idx,
+                silence: true,
+                payload: vec![],
+            };
+            assert_eq!(encode_wire(&p), Err(WireError::NonFinite));
+        }
     }
 }

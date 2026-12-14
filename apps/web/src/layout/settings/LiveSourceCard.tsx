@@ -8,6 +8,7 @@ export function LiveSourceCard({
   state,
   onStartTab,
   onStartNative,
+  onRetry,
   onStop,
   onDelay,
 }: {
@@ -15,6 +16,7 @@ export function LiveSourceCard({
   state: LiveHostState;
   onStartTab: () => void;
   onStartNative?: () => void;
+  onRetry?: () => void;
   onStop: () => void;
   onDelay: (ms: number) => void;
 }) {
@@ -41,6 +43,11 @@ export function LiveSourceCard({
               {state.prompt.actionLabel}
             </a>
           )}
+          {onRetry && (
+            <Button size="sm" variant="ghost" className="mt-2 ml-2" onClick={onRetry}>
+              Try again
+            </Button>
+          )}
         </div>
       )}
       {state.captureState === "recovering" && (
@@ -54,7 +61,7 @@ export function LiveSourceCard({
         </p>
       )}
 
-      {support.supported ? (
+      {state.live || support.supported ? (
         <div className="mt-3 flex items-center gap-2">
           {state.live ? (
             <Button size="sm" variant="ghost" onClick={onStop}>

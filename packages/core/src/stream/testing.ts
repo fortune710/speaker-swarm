@@ -98,6 +98,8 @@ export interface PullLog {
   errorMs: number;
 }
 
+const NO_SAMPLES = new Float32Array(0);
+
 export interface RunOpts {
   startMs: number;
   endMs: number;
@@ -106,6 +108,8 @@ export interface RunOpts {
   /** [from,to) host ms during which the node is suspended (no push, no pull). */
   suspend?: [number, number];
   onTick?: (t: number, buf: LiveJitterBuffer) => void;
+  /** Keep each pull's samples in the log (default true). Aggregate-only runs pass false. */
+  retainSamples?: boolean;
 }
 
 export function runNode(
@@ -128,7 +132,11 @@ export function runNode(
     }
     o.onTick?.(t, buf);
     const res = buf.pull(t);
-    log.push({ t, res, errorMs: buf.stats().playheadErrorMs });
+    log.push({
+      t,
+      res: o.retainSamples === false ? { ...res, samples: NO_SAMPLES } : res,
+      errorMs: buf.stats().playheadErrorMs,
+    });
   }
   return log;
 }

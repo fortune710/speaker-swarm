@@ -373,6 +373,16 @@ describe("LiveJitterBuffer: outage and rebuffering", () => {
     expect(first.t).toBeLessThanOrEqual(T0 + 15 * FRAME_MS + D + 2 * FRAME_MS);
   });
 
+  test("a packet lost right after a silence run is concealed as silence, not as pre-silence audio", () => {
+    // frames 10..12 are host silence markers, frame 13 is lost, the rest are loud.
+    const { log } = playNode(60, { baseMs: 40, dropRanges: [[13, 14]] }, {}, {}, (k) => ({ silence: k >= 10 && k < 13 }));
+    const lost = log.find((l) => l.res.kind === "concealed");
+    expect(lost).toBeDefined();
+    // the first concealed window straddles silence (frame 12) and the lost frame 13
+    expect(lost!.res.positionMs).toBeLessThan(T0 + 14 * FRAME_MS);
+    expect(Math.max(...Array.from(lost!.res.samples, Math.abs))).toBe(0);
+  });
+
   test("host-side silence (DTX heartbeat packets) is not an outage", () => {
     const { buf, log } = playNode(400, { baseMs: 40 }, {}, {}, (k) => ({ silence: k >= 100 && k < 250 }));
     expect(buf.stats().concealed).toBe(0);
@@ -410,6 +420,23 @@ describe("LiveJitterBuffer: outage and rebuffering", () => {
     const resumed = after(log, T0 + 8000);
     expect(aligned(resumed)).toBe(true); // never plays a stale frame
     expect(kinds(after(log, T0 + 9500).filter((l) => l.t < T0 + 13_000))).toEqual(new Set(["audio"]));
+  });
+
+  test("an expired pre-step packet arriving late does not wipe the queued post-step frames", () => {
+    const { buf } = mk();
+    for (let q = 0; q < 3; q++) buf.push(makePacket(q, T0), T0 + q * FRAME_MS + 40);
+    // The host clock steps +500 ms from seq 5 onward: the first post-step packet re-anchors.
+    for (let q = 5; q < 15; q++) buf.push(makePacket(q, T0, { clockStepMs: 500 }), T0 + q * FRAME_MS + 40);
+    const resyncs = buf.stats().resyncs;
+    // seq 4 (pre-step) was delayed ~1 s: it is long past its playout window.
+    const out = buf.push(makePacket(4, T0), T0 + 4 * FRAME_MS + 1000);
+    expect(out).toBe("stale");
+    expect(buf.stats().resyncs).toBe(resyncs);
+    // The queued post-step frames survive: pulling later still yields audio, not a refill.
+    // seq 5 is stamped T0+600 after the step; it plays at +D.
+    const t = T0 + 5 * FRAME_MS + 500 + D;
+    const pulled = Array.from({ length: 8 }, (_, i) => buf.pull(t + i * FRAME_MS));
+    expect(pulled.some((r) => r.kind === "audio")).toBe(true);
   });
 
   test("host clock step (+500 ms timestamps) triggers a resync and recovers", () => {
@@ -543,6 +570,7 @@ describe("LiveJitterBuffer: drift and sync", () => {
           startMs: T0,
           endMs: T0 + frames * FRAME_MS,
           ppm,
+          retainSamples: false,
           onTick: () => {
             const s = buf.stats();
             if (s.played > 500) {
@@ -553,6 +581,7 @@ describe("LiveJitterBuffer: drift and sync", () => {
           },
         });
         expect(log.length).toBeGreaterThan(89_000);
+        expect(log[1_000]!.res.samples.length).toBe(0); // aggregate-only: no per-pull arrays retained
         expect(minRate).toBeGreaterThanOrEqual(0.999 - 1e-12);
         expect(maxRate).toBeLessThanOrEqual(1.001 + 1e-12);
         expect(maxErr).toBeLessThan(3);

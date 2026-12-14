@@ -22,6 +22,7 @@ export function SettingsView({
     state: LiveHostState;
     onStartTab: () => void;
     onStartNative?: () => void;
+    onRetry?: () => void;
     onStop: () => void;
     onDelay: (ms: number) => void;
   };

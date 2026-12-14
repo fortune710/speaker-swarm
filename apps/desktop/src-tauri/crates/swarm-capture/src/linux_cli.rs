@@ -62,16 +62,40 @@ pub fn detect_servers(runtime_dir: Option<&Path>, exists: &dyn Fn(&Path) -> bool
     )
 }
 
-/// Reassembles little-endian f32 samples from arbitrary read sizes.
-#[derive(Default)]
+/// Which sink the watcher should treat as "current" after opening `source`: the one the
+/// source belongs to. Using the scan taken inside `open_monitor` would silently swallow a
+/// default-output switch that happened between choosing the source and opening it.
+pub fn baseline_sink(source: &str, scanned: Option<String>) -> Option<String> {
+    source
+        .strip_suffix(".monitor")
+        .map(str::to_string)
+        .or(scanned)
+}
+
+/// Reassembles little-endian f32 samples from arbitrary read sizes, emitting only whole
+/// frames (all channels) so a short read never splits a stereo pair.
 pub struct F32Reader {
     rem: Vec<u8>,
+    frame_bytes: usize,
+}
+
+impl Default for F32Reader {
+    fn default() -> Self {
+        Self::with_channels(1)
+    }
 }
 
 impl F32Reader {
+    pub fn with_channels(channels: usize) -> Self {
+        Self {
+            rem: Vec::new(),
+            frame_bytes: 4 * channels.max(1),
+        }
+    }
+
     pub fn push(&mut self, bytes: &[u8]) -> Vec<f32> {
         self.rem.extend_from_slice(bytes);
-        let whole = self.rem.len() - self.rem.len() % 4;
+        let whole = self.rem.len() - self.rem.len() % self.frame_bytes;
         let out = self.rem[..whole]
             .as_chunks::<4>()
             .0
@@ -104,6 +128,53 @@ pub fn parec_args(source: &str, latency_ms: u32) -> Vec<String> {
 }
 
 const LATENCY_MS: u32 = 10;
+/// A stalled sound-server query must not hold the capture thread (and so Stop) hostage.
+const PACTL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Run `cmd`, returning its stdout only if it exits successfully within `timeout`.
+/// A command that overruns is killed and reaped before this returns.
+fn run_bounded(mut cmd: Command, timeout: std::time::Duration) -> Option<String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = channel();
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        let _ = tx.send(s);
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(5))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    // Killing the child closes the pipe, so the reader always finishes.
+    let _ = reader.join();
+    if ok {
+        rx.try_recv().ok()
+    } else {
+        None
+    }
+}
+
+/// Whether a rescan is due: while capturing, and also after the watcher stopped capture
+/// but the session still wants it back (a monitor that returns must restart capture).
+fn scan_due(now: f64, last_scan: f64, capturing: bool, watching: bool) -> bool {
+    (capturing || watching) && now - last_scan >= RESCAN_MS
+}
 const RESCAN_MS: f64 = 1000.0;
 
 enum Chunk {
@@ -120,6 +191,8 @@ pub struct LinuxCli {
     known: Vec<String>,
     default_sink: Option<String>,
     last_scan: f64,
+    /// The session wants capture, even if `parec` is not running right now.
+    watching: bool,
 }
 
 impl Default for LinuxCli {
@@ -138,25 +211,22 @@ impl LinuxCli {
             known: vec![],
             default_sink: None,
             last_scan: f64::MIN,
+            watching: false,
         }
     }
 
     fn pactl(args: &[&str]) -> Option<String> {
-        let out = Command::new("pactl")
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        let mut cmd = Command::new("pactl");
+        cmd.args(args);
+        run_bounded(cmd, PACTL_TIMEOUT)
     }
 
-    fn scan(&self) -> (Vec<SourceInfo>, Option<String>) {
+    /// `None` when the source query itself failed (distinct from an empty list), so a
+    /// transient `pactl` failure is never mistaken for "every monitor was removed".
+    fn scan(&self) -> Option<(Vec<SourceInfo>, Option<String>)> {
         let sink = Self::pactl(&["get-default-sink"]).and_then(|o| parse_default_sink(&o));
-        let list = Self::pactl(&["list", "short", "sources"]).unwrap_or_default();
-        (parse_monitor_sources(&list, sink.as_deref()), sink)
+        let list = Self::pactl(&["list", "short", "sources"])?;
+        Some((parse_monitor_sources(&list, sink.as_deref()), sink))
     }
 }
 
@@ -176,7 +246,11 @@ impl LinuxApi for LinuxCli {
     }
 
     fn monitor_sources(&self) -> Vec<SourceInfo> {
-        self.scan().0
+        self.scan().map(|(s, _)| s).unwrap_or_default()
+    }
+
+    fn stop_watching(&mut self) {
+        self.watching = false;
     }
 
     fn open_monitor(&mut self, _server: Server, source: &str) -> Result<(), LinuxError> {
@@ -198,7 +272,7 @@ impl LinuxApi for LinuxCli {
             .ok_or_else(|| LinuxError::Other("parec has no stdout".into()))?;
         let (tx, rx) = channel();
         let handle = std::thread::spawn(move || {
-            let mut r = F32Reader::default();
+            let mut r = F32Reader::with_channels(2);
             let mut buf = [0u8; 3840]; // 10 ms of stereo f32
             loop {
                 match stdout.read(&mut buf) {
@@ -217,9 +291,10 @@ impl LinuxApi for LinuxCli {
                 }
             }
         });
-        let (srcs, sink) = self.scan();
+        let (srcs, sink) = self.scan().unwrap_or_default();
         self.known = srcs.into_iter().map(|s| s.id).collect();
-        self.default_sink = sink;
+        self.default_sink = baseline_sink(source, sink);
+        self.watching = true;
         self.child = Some(child);
         self.reader = Some(handle);
         self.rx = Some(rx);
@@ -261,11 +336,14 @@ impl LinuxApi for LinuxCli {
             out.push(LinuxEvent::DaemonRestarted);
             return out;
         }
-        if self.child.is_some() {
-            let now = crate::now_ms();
-            if now - self.last_scan >= RESCAN_MS {
+        let now = crate::now_ms();
+        if scan_due(now, self.last_scan, self.child.is_some(), self.watching) {
+            {
                 self.last_scan = now;
-                let (srcs, sink) = self.scan();
+                // A failed query keeps the last known topology: no removals are invented.
+                let Some((srcs, sink)) = self.scan() else {
+                    return out;
+                };
                 let ids: Vec<String> = srcs.into_iter().map(|s| s.id).collect();
                 out.extend(diff_sources(&self.known, &ids));
                 self.known = ids;
@@ -406,5 +484,80 @@ mod tests {
         // The source id is one argv entry, never shell-interpolated.
         let evil = parec_args("a; rm -rf /", 10);
         assert!(evil.contains(&"--device=a; rm -rf /".to_string()));
+    }
+
+    #[test]
+    fn a_stereo_reader_never_splits_a_frame_across_reads() {
+        let mut r = F32Reader::with_channels(2);
+        let l = 0.5f32.to_le_bytes();
+        let rr = (-0.25f32).to_le_bytes();
+        assert!(r.push(&l).is_empty(), "half a stereo frame is held back");
+        assert_eq!(r.push(&rr), vec![0.5, -0.25]);
+        // misaligned bursts still emit whole frames only
+        let bytes: Vec<u8> = [1.0f32, 2.0, 3.0, 4.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let out: Vec<f32> = bytes.chunks(5).flat_map(|c| r.push(c)).collect();
+        assert_eq!(out, vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(out.len() % 2, 0);
+    }
+
+    #[test]
+    fn the_default_baseline_is_the_sink_we_chose_so_a_switch_during_open_is_noticed() {
+        // we chose A.monitor, but by the time we scanned the default was already B
+        assert_eq!(
+            baseline_sink("A.monitor", Some("B".into())),
+            Some("A".into())
+        );
+        // nothing changed: same answer as the scan
+        assert_eq!(
+            baseline_sink("A.monitor", Some("A".into())),
+            Some("A".into())
+        );
+        // a non-monitor source id gives no information: keep the scan
+        assert_eq!(baseline_sink("mic", Some("B".into())), Some("B".into()));
+        assert_eq!(baseline_sink("mic", None), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_stalled_query_is_killed_at_the_deadline_so_stop_can_finish() {
+        let mut c = Command::new("sleep");
+        c.arg("30");
+        let t = std::time::Instant::now();
+        assert_eq!(run_bounded(c, std::time::Duration::from_millis(200)), None);
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_quick_successful_query_returns_its_output() {
+        let mut c = Command::new("echo");
+        c.arg("hello");
+        assert_eq!(
+            run_bounded(c, std::time::Duration::from_secs(5)).as_deref(),
+            Some("hello\n")
+        );
+        let c = Command::new("false");
+        assert_eq!(run_bounded(c, std::time::Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn rescans_continue_while_the_session_wants_capture_even_without_a_running_child() {
+        assert!(scan_due(2000.0, 0.0, true, true));
+        assert!(
+            scan_due(2000.0, 0.0, false, true),
+            "watcher stopped capture, session still wants it"
+        );
+        assert!(
+            !scan_due(2000.0, 0.0, false, false),
+            "user ended the session"
+        );
+        assert!(!scan_due(500.0, 0.0, true, true), "not due yet");
     }
 }

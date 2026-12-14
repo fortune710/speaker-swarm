@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { NativeCapture, getTauri, type NativeCaptureHandlers, type TauriGlobal } from "./NativeCapture";
 
-function fakeTauri(opts: { rustClock?: number; failStart?: string; supported?: boolean } = {}) {
+function fakeTauri(
+  opts: { rustClock?: number; failStart?: string; supported?: boolean; clockGate?: Promise<void>; startGate?: Promise<void> } = {},
+) {
   const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
   const listeners = new Map<string, (e: { payload: unknown }) => void>();
   const unlistened: string[] = [];
@@ -10,9 +12,13 @@ function fakeTauri(opts: { rustClock?: number; failStart?: string; supported?: b
     core: {
       invoke: async (cmd, args) => {
         calls.push({ cmd, args });
-        if (cmd === "capture_clock") return opts.rustClock ?? 1000;
+        if (cmd === "capture_clock") {
+          await opts.clockGate;
+          return opts.rustClock ?? 1000;
+        }
         if (cmd === "capture_supported") return opts.supported ?? true;
         if (cmd === "capture_list_sources") return [{ id: "system", name: "System audio", isDefault: true }];
+        if (cmd === "capture_start") await opts.startGate;
         if (cmd === "capture_start" && opts.failStart) throw opts.failStart;
         if (cmd === "capture_start") channel = args!.onFrame as typeof channel;
         return undefined;
@@ -37,12 +43,14 @@ function fakeTauri(opts: { rustClock?: number; failStart?: string; supported?: b
 }
 
 function handlers() {
-  const got = { frames: [] as Uint8Array[], levels: [] as unknown[], states: [] as string[], prompts: [] as unknown[] };
+  const got = { frames: [] as Uint8Array[], levels: [] as unknown[], states: [] as string[], prompts: [] as unknown[], warnings: [] as string[], errors: [] as string[] };
   const h: NativeCaptureHandlers = {
     onFrame: (b) => got.frames.push(b),
     onLevel: (l) => got.levels.push(l),
     onState: (s) => got.states.push(s),
     onPrompt: (p) => got.prompts.push(p),
+    onWarning: (m) => got.warnings.push(m),
+    onError: (m) => got.errors.push(m),
   };
   return { h, got };
 }
@@ -95,9 +103,12 @@ describe("NativeCapture", () => {
     expect(got.states).toEqual(["capturing"]);
     expect(got.prompts.length).toBe(2);
     expect(got.prompts[1]).toBeNull();
+    f.listeners.get("capture://warning")!({ payload: "can't exclude own audio" });
+    f.listeners.get("capture://warning")!({ payload: 42 }); // malformed: ignored
+    expect(got.warnings).toEqual(["can't exclude own audio"]);
     expect(cap.active).toBe(true);
     await cap.stop();
-    expect(f.unlistened.sort()).toEqual(["capture://level", "capture://prompt", "capture://state"]);
+    expect(f.unlistened.sort()).toEqual(["capture://error", "capture://level", "capture://prompt", "capture://state", "capture://warning"]);
     expect(f.calls.at(-1)!.cmd).toBe("capture_stop");
     expect(cap.active).toBe(false);
   });
@@ -127,8 +138,8 @@ describe("NativeCapture", () => {
     const cap = new NativeCapture(f.t, () => 0);
     await cap.start(handlers().h);
     await cap.start(handlers().h);
-    expect(f.unlistened.length).toBe(3);
-    expect(f.listeners.size).toBe(3);
+    expect(f.unlistened.length).toBe(5); // level, state, prompt, warning, error
+    expect(f.listeners.size).toBe(5);
   });
 
   test("stop is idempotent and safe when never started", async () => {
@@ -151,5 +162,70 @@ describe("NativeCapture", () => {
     expect(f.calls.at(-1)).toEqual({ cmd: "capture_select_source", args: { id: "hdmi.monitor" } });
     await cap.selectSource(null);
     expect(f.calls.at(-1)).toEqual({ cmd: "capture_select_source", args: { id: null } });
+  });
+
+  test("stop() while the clock round trip is pending cancels the start: no listeners, no capture_start", async () => {
+    let open!: () => void;
+    const f = fakeTauri({ clockGate: new Promise<void>((r) => (open = r)) });
+    const cap = new NativeCapture(f.t, () => 0);
+    const { h } = handlers();
+    const started = cap.start(h);
+    await Promise.resolve();
+    await cap.stop();
+    open();
+    await started;
+    expect(f.calls.some((c) => c.cmd === "capture_start")).toBe(false);
+    expect(f.listeners.size).toBe(0);
+    expect(cap.active).toBe(false);
+  });
+
+  test("stop() while capture_start is in flight stops the capture that then began", async () => {
+    let open!: () => void;
+    const f = fakeTauri({ startGate: new Promise<void>((r) => (open = r)) });
+    const cap = new NativeCapture(f.t, () => 0);
+    const { h } = handlers();
+    const started = cap.start(h);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(f.calls.some((c) => c.cmd === "capture_start")).toBe(true);
+    await cap.stop();
+    open();
+    await started;
+    expect(f.calls.filter((c) => c.cmd === "capture_stop")).toHaveLength(1);
+    expect(f.listeners.size).toBe(0);
+    expect(cap.active).toBe(false);
+  });
+
+  test("a terminal capture error from the backend reaches the host, and retry() re-asks the backend", async () => {
+    const f = fakeTauri();
+    const cap = new NativeCapture(f.t, () => 0);
+    const { h, got } = handlers();
+    await cap.start(h);
+    f.listeners.get("capture://error")!({ payload: "could not start parec (install pulseaudio-utils)" });
+    f.listeners.get("capture://error")!({ payload: 42 }); // junk ignored
+    expect(got.errors).toEqual(["could not start parec (install pulseaudio-utils)"]);
+    await cap.retry();
+    expect(f.calls.at(-1)!.cmd).toBe("capture_retry");
+  });
+
+  test("stop() on a settled, stopped capture stays a no-op", async () => {
+    const f = fakeTauri();
+    const cap = new NativeCapture(f.t, () => 0);
+    await cap.start(handlers().h);
+    await cap.stop();
+    await cap.stop();
+    expect(f.calls.filter((c) => c.cmd === "capture_stop")).toHaveLength(1);
+  });
+
+  test("overlapping starts leave exactly one listener set, and the older start reports cancelled", async () => {
+    const f = fakeTauri();
+    const cap = new NativeCapture(f.t, () => 0);
+    const a = cap.start(handlers().h);
+    const b = cap.start(handlers().h);
+    expect(await a).toBe(false);
+    expect(await b).toBe(true);
+    expect(f.listeners.size).toBe(5);
+    await cap.stop();
+    expect(f.listeners.size).toBe(0);
+    expect(f.calls.filter((c) => c.cmd === "capture_start")).toHaveLength(1);
   });
 });

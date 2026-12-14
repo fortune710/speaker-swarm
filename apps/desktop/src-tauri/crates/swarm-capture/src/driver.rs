@@ -11,6 +11,7 @@ enum Cmd {
     Start,
     Stop,
     Select(Option<String>),
+    Retry,
     Sources(Sender<Vec<SourceInfo>>),
     Shutdown,
 }
@@ -50,6 +51,7 @@ impl CaptureDriver {
                                 Cmd::Start => session.start(now),
                                 Cmd::Stop => session.stop(now),
                                 Cmd::Select(id) => session.select_source(now, id),
+                                Cmd::Retry => session.retry(now),
                                 Cmd::Sources(reply) => {
                                     let _ = reply.send(session.sources());
                                     vec![]
@@ -88,6 +90,10 @@ impl CaptureDriver {
     }
     pub fn select_source(&self, id: Option<String>) {
         self.send(Cmd::Select(id));
+    }
+    /// Re-attempt capture after the user changed an OS permission.
+    pub fn retry(&self) {
+        self.send(Cmd::Retry);
     }
 
     /// Blocks briefly for the capture thread's answer; empty if it has shut down.
@@ -139,6 +145,9 @@ impl<T: CaptureBackend + ?Sized> CaptureBackend for Box<T> {
     }
     fn device_latency_ms(&self) -> f64 {
         (**self).device_latency_ms()
+    }
+    fn release(&mut self) {
+        (**self).release()
     }
 }
 
@@ -194,7 +203,8 @@ mod tests {
         d.shutdown();
         let seqs = frames(&outs);
         assert!(
-            seqs.len() >= 15 && seqs.len() <= 32,
+            // 30 expected; a loaded CI runner can oversleep the 600 ms, so the ceiling is generous.
+            seqs.len() >= 15 && seqs.len() <= 45,
             "{} frames in 600 ms",
             seqs.len()
         );

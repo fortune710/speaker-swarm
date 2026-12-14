@@ -418,9 +418,11 @@ export const streamStartSchema = envelopeBase.extend({
   streamId: z.string().min(1),
   sourceKind: streamSourceKindSchema,
   codec: z.enum(["opus", "pcm"]),
-  frameMs: z.number().int().min(5).max(60).default(20),
-  sampleRate: z.number().int().default(48000),
-  channels: z.number().int().min(1).max(2).default(2),
+  // The receiver decodes exactly this format (20 ms, 48 kHz, stereo); anything else would turn
+  // every frame into concealment, so it is rejected at the door instead of announced.
+  frameMs: z.literal(20).default(20),
+  sampleRate: z.literal(48000).default(48000),
+  channels: z.literal(2).default(2),
   /** Shared playout delay; every node plays capture time + this. 150–500 ms. */
   playoutDelayMs: z.number().min(150).max(500).default(250),
 });

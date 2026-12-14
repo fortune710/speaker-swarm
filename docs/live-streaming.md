@@ -58,8 +58,8 @@ hard resync at ≥40 ms error.
 ## Sources
 
 * **Desktop system audio** — `swarm-capture` (Rust). See `docs/capture-latency.md`
-  and ADR 0003. macOS 14.2+ Process Tap; macOS 13 ScreenCaptureKit (BlackHole
-  as documented alternative); Windows WASAPI loopback; Linux PipeWire with a
+  and ADR 0003. macOS 14.2+ Process Tap (macOS 13 fallbacks are designed in ADR 0003 but
+  **not implemented**: macOS 13 shows an "update to 14.2" message); Windows WASAPI loopback; Linux PipeWire with a
   PulseAudio fallback.
 * **Browser tab** (Chrome/Edge host) — `getDisplayMedia` audio. The option is
   hidden with an explanation in Safari, Firefox and phones. Stopping sharing
@@ -74,8 +74,8 @@ hard resync at ≥40 ms error.
 | Wire format, jitter buffer, playout core (incl. 44.1/96/32 kHz output), server relay | Implemented, tested in CI |
 | Opus (20 ms, 128 kbps, PLC) | Implemented: Rust encoder/decoder is the pure-Rust `opus-pure` crate (no cmake). Nodes decode with WebCodecs. Chrome's decoder was checked against its packets once by hand (25 frames, no errors); not yet in CI. Browsers without WebCodecs `AudioDecoder` get a notice instead of audio. Browser-tab hosts still send 16-bit PCM. |
 | Linux backend | `pactl`/`parec` subprocesses (PipeWire via `pipewire-pulse`, and PulseAudio). Parsing/framing unit-tested; process handling needs a real session. |
-| Windows backend | WASAPI shared-mode loopback, plus process-loopback to exclude our own process tree (build ≥19041). Type-checks and lints for `x86_64-pc-windows-msvc`; **never run on Windows**. |
-| macOS backend | CoreAudio process tap (14.2+) on a private aggregate device. Compiles and its probe-only paths run on macOS; **real capture has not been run** (needs the audio-capture permission). macOS 13 ScreenCaptureKit is **not implemented**: `sck_available()` is false so macOS 13 gets BlackHole guidance. |
+| Windows backend | WASAPI shared-mode loopback, plus process-loopback to exclude our own process tree (build ≥20348). Type-checks and lints for `x86_64-pc-windows-msvc`; **never run on Windows**. |
+| macOS backend | CoreAudio process tap (14.2+) on a private aggregate device. Compiles and its probe-only paths run on macOS; **real capture has not been run** (needs the audio-capture permission). macOS 13 ScreenCaptureKit and BlackHole capture are **not implemented**: `sck_available()` is false and the VirtualDevice strategy is rejected, so macOS 13 is told to update to 14.2 instead of being sent to install a driver that would not help. |
 | Tauri commands | `capture_clock/supported/list_sources/start/select_source/stop`; frames go to the UI as finished binary wire packets, level/state/prompt as events. `cargo check` passes; not exercised in a running app. |
 | UI | Host "Capture system audio" (desktop app only), tab share, delay slider, level meter, permission prompt, recovery status. Not exercised in a running app. |
 
@@ -90,6 +90,7 @@ hard resync at ≥40 ms error.
 * The CoreAudio IO callback and WASAPI worker allocate per buffer; fine at 10 ms
   buffers, worth revisiting if glitches appear under load.
 
-Run `cargo run -p swarm-capture --example capture_smoke -- --probe` (no audio, no
+From `apps/desktop/src-tauri` (the Rust workspace), run
+`cargo run -p swarm-capture --example capture_smoke -- --probe` (no audio, no
 prompts) or `-- 5` (capture 5 s) on each OS. Real-hardware acceptance is in
 `docs/capture-acceptance.md`.

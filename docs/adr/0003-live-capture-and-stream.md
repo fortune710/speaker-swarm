@@ -47,6 +47,6 @@ Native libpipewire bindings remain an option if that proves too coarse.
 
 * Windows loopback delivers no packets when nothing plays; the session
   synthesizes silence so a quiet endpoint is not mistaken for an outage.
-* Own-process exclusion on Windows needs build ≥19041 (10 2004); earlier builds
+* Own-process exclusion on Windows needs build ≥20348; earlier builds
   report the limitation.
 * Exclusive-mode endpoints cannot be captured; the error says how to fix it.
