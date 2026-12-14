@@ -185,7 +185,7 @@ describe("NativeCapture", () => {
     const cap = new NativeCapture(f.t, () => 0);
     const { h } = handlers();
     const started = cap.start(h);
-    for (let i = 0; i < 5; i++) await Promise.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
     expect(f.calls.some((c) => c.cmd === "capture_start")).toBe(true);
     await cap.stop();
     open();
@@ -214,5 +214,18 @@ describe("NativeCapture", () => {
     await cap.stop();
     await cap.stop();
     expect(f.calls.filter((c) => c.cmd === "capture_stop")).toHaveLength(1);
+  });
+
+  test("overlapping starts leave exactly one listener set, and the older start reports cancelled", async () => {
+    const f = fakeTauri();
+    const cap = new NativeCapture(f.t, () => 0);
+    const a = cap.start(handlers().h);
+    const b = cap.start(handlers().h);
+    expect(await a).toBe(false);
+    expect(await b).toBe(true);
+    expect(f.listeners.size).toBe(5);
+    await cap.stop();
+    expect(f.listeners.size).toBe(0);
+    expect(f.calls.filter((c) => c.cmd === "capture_start")).toHaveLength(1);
   });
 });

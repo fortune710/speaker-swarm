@@ -19,13 +19,25 @@ class FakeNode {
 
 function setup() {
   let release!: () => void;
+  let enter!: () => void;
   const gate = new Promise<void>((r) => (release = r));
+  /** Resolves once the player is inside addModule(): the point cancellation must still win. */
+  const entered = new Promise<void>((r) => (enter = r));
   const engine = {
     unlock: async () => {},
     gain: {},
-    ctx: { audioWorklet: { addModule: () => gate }, currentTime: 0, baseLatency: 0 },
+    ctx: {
+      audioWorklet: {
+        addModule: () => {
+          enter();
+          return gate;
+        },
+      },
+      currentTime: 0,
+      baseLatency: 0,
+    },
   } as unknown as AudioEngine;
-  return { player: new LiveStreamPlayer(engine), release };
+  return { player: new LiveStreamPlayer(engine), release, entered };
 }
 
 const g = globalThis as Record<string, unknown>;
@@ -41,9 +53,9 @@ afterEach(() => {
 
 describe("LiveStreamPlayer start/stop races", () => {
   test("stop() while the worklet module loads leaves no node and no clock timer", async () => {
-    const { player, release } = setup();
+    const { player, release, entered } = setup();
     const started = player.start(250);
-    await Promise.resolve();
+    await entered;
     player.stop();
     release();
     await started;
@@ -52,9 +64,9 @@ describe("LiveStreamPlayer start/stop races", () => {
   });
 
   test("dispose() while loading leaves no connected node", async () => {
-    const { player, release } = setup();
+    const { player, release, entered } = setup();
     const started = player.start(250);
-    await Promise.resolve();
+    await entered;
     player.dispose();
     release();
     await started;
@@ -70,6 +82,29 @@ describe("LiveStreamPlayer start/stop races", () => {
     await Promise.all([a, b]);
     expect(FakeNode.created.filter((n) => n.connected)).toHaveLength(1);
     player.dispose();
+  });
+
+  test("a start queued behind a slow one is cancelled by dispose() too", async () => {
+    const { player, release, entered } = setup();
+    const a = player.start(250);
+    await entered;
+    const b = player.start(300); // queues behind a
+    player.dispose();
+    release();
+    await Promise.all([a, b]);
+    expect(FakeNode.created.filter((n) => n.connected)).toHaveLength(0);
+  });
+
+  test("a start requested after stop() still works", async () => {
+    const { player, release, entered } = setup();
+    const a = player.start(250);
+    await entered;
+    player.stop();
+    const b = player.start(250);
+    release();
+    await Promise.all([a, b]);
+    expect(FakeNode.created.filter((n) => n.connected)).toHaveLength(1);
+    player.stop();
   });
 
   test("a delay change while unlock() is pending wins over the delay start() was called with", async () => {

@@ -33,11 +33,14 @@ export class LiveStreamPlayer {
 
   async start(delayMs: number): Promise<void> {
     this.delayMs = delayMs;
+    // Captured now: work queued behind a slower start must still be cancelled by a stop()
+    // that happens while it waits, yet a start requested after stop() gets the new value.
+    const gen = this.generation;
     // Serialize: an overlapping start waits for the one in flight, then reuses its node.
     const prev = this.starting;
     const run = (async () => {
       await prev?.catch(() => {});
-      await this.startInner();
+      await this.startInner(gen);
     })();
     this.starting = run;
     try {
@@ -47,8 +50,8 @@ export class LiveStreamPlayer {
     }
   }
 
-  private async startInner(): Promise<void> {
-    const gen = this.generation;
+  private async startInner(gen: number): Promise<void> {
+    if (gen !== this.generation) return;
     await this.engine.unlock();
     if (gen !== this.generation) return;
     if (!this.node) {

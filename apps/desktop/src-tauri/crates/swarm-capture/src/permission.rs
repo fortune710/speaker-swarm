@@ -101,8 +101,11 @@ impl PermissionFlow {
             PermissionState::NotDetermined => vec![PermAction::StartCapture],
             _ if retry => {
                 // forget the cached refusal so a repeat refusal re-prompts
+                // The attempt may succeed without any grant event (the OS only reveals it
+                // through the attempt), so the old prompt goes now; a failure re-shows it.
                 self.state = PermissionState::NotDetermined;
-                vec![PermAction::StartCapture]
+                self.prompt_shown = false;
+                vec![PermAction::ClearPrompt, PermAction::StartCapture]
             }
             other => {
                 self.prompt_shown = true;
@@ -235,7 +238,8 @@ mod tests {
         // user changed Settings and presses Start again: the cached "denied" may be stale
         assert_eq!(
             f.request_start(PermissionState::Denied),
-            vec![PermAction::StartCapture]
+            vec![PermAction::ClearPrompt, PermAction::StartCapture],
+            "the attempt may succeed with no grant event, so the old prompt goes first"
         );
         let again = f.on_state(PermissionState::Denied);
         assert!(prompt_of(&again).is_some(), "still refused → prompt again");

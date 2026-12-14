@@ -136,4 +136,27 @@ describe("LiveHostSession tab startup", () => {
     expect(st.live).toBe(false);
     expect(FakeCtx.all.every((c) => c.closed)).toBe(true);
   });
+
+  test("dispose() while native startup is pending publishes nothing live", async () => {
+    chromeUa();
+    const { session } = setup();
+    const calls: string[] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    (session as unknown as { native: unknown }).native = {
+      start: async () => {
+        await gate;
+        return false; // NativeCapture reports cancelled once stop() ran
+      },
+      stop: async () => void calls.push("stop"),
+    };
+    let st: { live: boolean } = { live: false };
+    session.subscribe((s) => (st = s));
+    const started = session.startNative();
+    session.dispose();
+    open();
+    await started;
+    expect(st.live).toBe(false);
+    expect(calls).toContain("stop");
+  });
 });

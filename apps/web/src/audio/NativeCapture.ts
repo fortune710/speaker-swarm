@@ -87,12 +87,24 @@ export class NativeCapture {
     return ((await this.tauri.core.invoke("capture_list_sources")) as CaptureSource[]) ?? [];
   }
 
-  async start(h: NativeCaptureHandlers, device?: string): Promise<void> {
-    await this.release();
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** Resolves true if this start ran to completion; false if stop() or a newer start cancelled it. */
+  async start(h: NativeCaptureHandlers, device?: string): Promise<boolean> {
+    // The newer start cancels the older one, then runs only after it has unwound, so two
+    // starts can never hold competing listener sets.
     const gen = ++this.gen;
     this.pending = true;
-    try {
+    const run = this.queue.catch(() => {}).then(async () => {
+      if (gen !== this.gen) return false;
+      await this.release();
+      if (gen !== this.gen) return false;
       await this.startInner(h, device, gen);
+      return gen === this.gen;
+    });
+    this.queue = run;
+    try {
+      return await run;
     } finally {
       if (gen === this.gen) this.pending = false;
     }

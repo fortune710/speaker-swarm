@@ -160,9 +160,11 @@ export class LiveHostSession {
   async startNative(): Promise<void> {
     if (!this.native) return;
     this.set({ error: undefined, warning: undefined, prompt: null });
+    const token = ++this.startToken;
+    // Announced before capture starts so the first frames are not dropped.
     this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
     try {
-      await this.native.start({
+      const ran = await this.native.start({
         onFrame: (b) => this.host.relayFrame(b),
         onLevel: (l) => {
           const lin = Number.isFinite(l.peakDb) ? 10 ** (l.peakDb / 20) : 0;
@@ -183,8 +185,19 @@ export class LiveHostSession {
           this.set({ error: message, live: false, source: null, level: 0, prompt: null });
         },
       });
+      // dispose()/stop()/a newer start cancelled this one: publish nothing.
+      if (!ran || token !== this.startToken) {
+        void this.native.stop();
+        try {
+          this.host.end("host-stopped");
+        } catch {
+          // socket already gone
+        }
+        return;
+      }
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
+      if (token !== this.startToken) return;
       this.host.end("error");
       this.set({ error: (e as Error).message, live: false, source: null });
     }
