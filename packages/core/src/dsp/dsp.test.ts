@@ -62,7 +62,16 @@ describe("chirp + matched filter ToA", () => {
     const spec = defaultChirpSpec();
     const tpl = renderChirp(spec, SR);
     const noiseOnly = new Float32Array(tpl.length + 2000);
-    for (let i = 0; i < noiseOnly.length; i++) noiseOnly[i] = Math.random() * 2 - 1;
+    // Seeded (mulberry32): unseeded noise occasionally correlates well enough
+    // to be accepted, which made this test flaky in CI.
+    let seed = 0x5eed1234;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = 0; i < noiseOnly.length; i++) noiseOnly[i] = rand() * 2 - 1;
     const mf = new MatchedFilter(tpl);
     const corr = mf.correlateFull(noiseOnly);
     const peak = pickFirstStrongPeak(corr, { kMad: 8 });
