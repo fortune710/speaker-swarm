@@ -93,4 +93,19 @@ describe("SignalingClient socket replacement", () => {
     expect(c.sendResume(join)).toBe(true);
     c.close();
   });
+
+  test("switching servers forgets an unanswered resume so the next one is sent", async () => {
+    const c = new SignalingClient({ url: "ws://old/ws" });
+    const first = c.connect();
+    FakeWebSocket.instances[0]!.fire("open");
+    await first;
+    const join = { type: "room.join", code: "ABCD", resumeToken: "r" } as const;
+    expect(c.sendResume(join)).toBe(true);
+    c.setUrl("ws://relay/ws"); // closes the socket before any reply
+    const second = c.connect();
+    FakeWebSocket.instances.at(-1)!.fire("open");
+    await second;
+    expect(c.sendResume(join)).toBe(true);
+    c.close();
+  });
 });

@@ -200,6 +200,7 @@ export class SignalingClient {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     // Forget the timer, or every later scheduleReconnect() would bail out.
     this.reconnectTimer = null;
+    this.resumeInFlight = false; // a reply on the old socket will never come
     const ws = this.ws;
     this.ws = null;
     ws?.close();

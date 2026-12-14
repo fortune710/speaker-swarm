@@ -209,3 +209,33 @@ async fn stop_ends_connections_even_when_a_peer_stops_reading() {
         "no connection task may outlive stop()"
     );
 }
+
+struct Blocked;
+impl AssetProvider for Blocked {
+    fn get(&self, _path: &str) -> Option<(String, Vec<u8>)> {
+        std::thread::sleep(Duration::from_secs(3)); // a stuck disk read
+        None
+    }
+}
+
+#[tokio::test]
+async fn stop_does_not_wait_on_a_blocked_asset_lookup() {
+    let disc = Arc::new(InMemoryDiscovery::new(Duration::from_secs(10)));
+    let h = start(RelayConfig::default(), Arc::new(Blocked), disc)
+        .await
+        .unwrap();
+    let mut s = TcpStream::connect(h.addr()).await.unwrap();
+    s.write_all(b"GET /x HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(h.open_connections(), 1);
+    tokio::time::timeout(Duration::from_secs(5), h.stop())
+        .await
+        .expect("stop() hung on the blocked lookup");
+    assert_eq!(
+        h.open_connections(),
+        0,
+        "the connection task must have ended"
+    );
+}

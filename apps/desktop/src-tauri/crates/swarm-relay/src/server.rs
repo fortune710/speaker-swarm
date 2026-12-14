@@ -312,7 +312,9 @@ async fn accept_loop(
         // handshake) is cut off now, so no task outlives `stop()`.
         if sh.conns.load(Ordering::SeqCst) > 0 {
             sh.kill.send_replace(true);
-            let hard = Instant::now() + Duration::from_millis(500);
+            // Aborted tasks end at their next await; only a runaway one can
+            // outlast this safety cap.
+            let hard = Instant::now() + Duration::from_secs(5);
             while sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < hard {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -454,13 +456,22 @@ async fn static_handler(State(sh): State<Arc<Shared>>, uri: Uri) -> Response {
     if !is_bundle_path(path) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let wanted = if path.is_empty() { "index.html" } else { path };
-    let hit = sh.assets.get(wanted).or_else(|| {
-        // SPA routes (/join, /host/XXXX) fall back to index.html.
-        (!wanted.contains('.'))
-            .then(|| sh.assets.get("index.html"))
-            .flatten()
-    });
+    let wanted = if path.is_empty() { "index.html" } else { path }.to_owned();
+    // The provider is synchronous (it may read from disk). Run it off the
+    // async workers so a slow lookup never stops this task from being
+    // cancelled when the relay shuts down.
+    let assets = sh.assets.clone();
+    let hit = tokio::task::spawn_blocking(move || {
+        assets.get(&wanted).or_else(|| {
+            // SPA routes (/join, /host/XXXX) fall back to index.html.
+            (!wanted.contains('.'))
+                .then(|| assets.get("index.html"))
+                .flatten()
+        })
+    })
+    .await
+    .ok()
+    .flatten();
     match hit {
         Some((mime, body)) => ([(header::CONTENT_TYPE, mime)], body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
