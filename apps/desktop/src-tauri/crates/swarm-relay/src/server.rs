@@ -1,6 +1,6 @@
 use crate::discovery::{Discovery, LanRoom};
 use crate::local_only::is_private_addr;
-use crate::rooms::{rand_hex, text, Client, Room, Tx};
+use crate::rooms::{rand_hex, text, Client, Room, StreamMeta, Tx};
 use crate::tls::generate_cert;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::{self, ServerConfig};
@@ -29,6 +29,11 @@ use tower::Service;
 const PROTOCOL_VERSION: u64 = 1;
 const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 const ADVERT_REFRESH: Duration = Duration::from_secs(2);
+/// A peer that stops reading is cut off after this long.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long `stop()` waits for accepted connections to wind down.
+const CONN_DRAIN: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
@@ -96,6 +101,10 @@ struct Shared {
     room: Mutex<Option<Room>>,
     cert_der: Option<Vec<u8>>,
     running: AtomicBool,
+    /// Set under the room lock once shutdown begins: no new room may start.
+    stopping: AtomicBool,
+    /// Accepted connections still being served.
+    conns: AtomicUsize,
     next_conn: AtomicU64,
     started: Instant,
     shutdown: watch::Sender<bool>,
@@ -195,6 +204,8 @@ pub async fn start(
         room: Mutex::new(None),
         cert_der,
         running: AtomicBool::new(true),
+        stopping: AtomicBool::new(false),
+        conns: AtomicUsize::new(0),
         next_conn: AtomicU64::new(1),
         started: Instant::now(),
         shutdown,
@@ -265,15 +276,36 @@ async fn accept_loop(
             _ = wait_stop(&mut shutdown) => break,
             res = listener.accept() => {
                 let Ok((stream, _)) = res else { continue };
-                tokio::spawn(serve_conn(stream, acceptor.clone(), app.clone(), sh.shutdown.subscribe()));
+                sh.conns.fetch_add(1, Ordering::SeqCst);
+                let guard = ConnGuard(sh.clone());
+                let (acc, app) = (acceptor.clone(), app.clone());
+                let shutdown = sh.shutdown.subscribe();
+                tokio::spawn(async move {
+                    let _guard = guard;
+                    serve_conn(stream, acc, app, shutdown).await;
+                });
             }
         }
     }
     // Dropping the listener frees the port before `stopped` is signalled.
     drop(listener);
     if sh.listeners.fetch_sub(1, Ordering::SeqCst) == 1 {
+        // Let accepted connections wind down (bounded) so none outlives `stop()`.
+        let deadline = Instant::now() + CONN_DRAIN;
+        while sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         sh.running.store(false, Ordering::SeqCst);
         sh.stopped.send_replace(true);
+    }
+}
+
+/// Counts an accepted connection until its task ends.
+struct ConnGuard(Arc<Shared>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.conns.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -286,8 +318,14 @@ async fn serve_conn(
     let _ = stream.set_nodelay(true);
     match acceptor {
         Some(a) => {
-            let Ok(tls) = a.accept(stream).await else {
-                return;
+            // A client that never sends a ClientHello must not hold this task.
+            let mut stop = shutdown.clone();
+            let tls = tokio::select! {
+                _ = wait_stop(&mut stop) => return,
+                r = tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, a.accept(stream)) => match r {
+                    Ok(Ok(tls)) => tls,
+                    _ => return,
+                },
             };
             serve_io(TokioIo::new(tls), app, shutdown).await;
         }
@@ -323,24 +361,25 @@ async fn supervisor(sh: Arc<Shared>) {
             _ = wait_stop(&mut shutdown) => return,
             _ = tokio::time::sleep(tick) => {}
         }
-        let (idle, refresh) = {
+        let idle = {
+            // Refresh under the room lock so it cannot interleave with
+            // `close_room` removing the room and withdrawing the advert.
             let guard = sh.room.lock().unwrap();
             match guard.as_ref() {
-                Some(r) => (
-                    r.last_activity.elapsed() > sh.cfg.idle_timeout,
-                    Some(advert_for(&sh, r)),
-                ),
-                None => (false, None),
+                Some(r) => {
+                    if last_refresh.elapsed() >= ADVERT_REFRESH {
+                        sh.discovery.advertise(advert_for(&sh, r));
+                        last_refresh = Instant::now();
+                    }
+                    r.last_activity.elapsed() > sh.cfg.idle_timeout
+                }
+                None => false,
             }
         };
         if idle {
             close_room(&sh, "idle");
             sh.shutdown.send_replace(true);
             return;
-        }
-        if let (Some(advert), true) = (refresh, last_refresh.elapsed() >= ADVERT_REFRESH) {
-            sh.discovery.advertise(advert);
-            last_refresh = Instant::now();
         }
     }
 }
@@ -362,7 +401,14 @@ fn advert_for(sh: &Shared, room: &Room) -> LanRoom {
 
 /// Tell everyone the room is gone, close their sockets and withdraw the advert.
 fn close_room(sh: &Arc<Shared>, reason: &str) {
-    let Some(room) = sh.room.lock().unwrap().take() else {
+    // Every room close ends the relay, so refuse new rooms in the same
+    // critical section that removes this one.
+    let room = {
+        let mut guard = sh.room.lock().unwrap();
+        sh.stopping.store(true, Ordering::SeqCst);
+        guard.take()
+    };
+    let Some(room) = room else {
         return;
     };
     let msg = text(
@@ -383,6 +429,9 @@ async fn healthz() -> Json<Value> {
 
 async fn static_handler(State(sh): State<Arc<Shared>>, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
+    if !is_bundle_path(path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let wanted = if path.is_empty() { "index.html" } else { path };
     let hit = sh.assets.get(wanted).or_else(|| {
         // SPA routes (/join, /host/XXXX) fall back to index.html.
@@ -394,6 +443,22 @@ async fn static_handler(State(sh): State<Arc<Shared>>, uri: Uri) -> Response {
         Some((mime, body)) => ([(header::CONTENT_TYPE, mime)], body).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// A request path may only name a file inside the bundle: no `..`, absolute
+/// or backslash tricks, even percent-encoded, before it reaches the provider.
+fn is_bundle_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || path.contains('\\')
+    {
+        return false;
+    }
+    std::path::Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(sh): State<Arc<Shared>>) -> Response {
@@ -412,13 +477,15 @@ fn err(code: &str, message: &str, id: Option<&Value>) -> Message {
 async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
     let conn_id = sh.next_conn.fetch_add(1, Ordering::SeqCst);
     let (mut sink, mut stream) = sock.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+    let (tx, mut rx) = Tx::channel();
     // Writer outlives this function so queued `room.closed` + Close still flush.
+    // A peer that stops reading is cut off after `WRITE_TIMEOUT`.
     tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
             let close = matches!(m, Message::Close(_));
-            if sink.send(m).await.is_err() || close {
-                break;
+            match tokio::time::timeout(WRITE_TIMEOUT, sink.send(m)).await {
+                Ok(Ok(())) if !close => {}
+                _ => break,
             }
         }
         let _ = sink.close().await;
@@ -429,9 +496,10 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
     loop {
         tokio::select! {
             _ = wait_stop(&mut shutdown) => break,
+            _ = tx.overflowed() => break, // receiver too slow: cut it loose
             msg = stream.next() => match msg {
                 Some(Ok(Message::Text(t))) => on_text(&sh, conn_id, &tx, &mut me, &t),
-                Some(Ok(Message::Binary(b))) => on_binary(&sh, me.as_deref(), &b),
+                Some(Ok(Message::Binary(b))) => on_binary(&sh, conn_id, me.as_deref(), &b),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 _ => break,
             }
@@ -440,11 +508,12 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
     on_disconnect(&sh, conn_id, me.as_deref());
 }
 
-fn on_binary(sh: &Shared, me: Option<&str>, data: &[u8]) {
+fn on_binary(sh: &Shared, conn_id: u64, me: Option<&str>, data: &[u8]) {
     let mut guard = sh.room.lock().unwrap();
     let Some(room) = guard.as_mut() else { return };
-    // Live audio frames come from the host and fan out to everyone else.
-    if me == Some(room.host_id.as_str()) {
+    // Live audio frames come from the host and fan out to everyone else. A
+    // replaced socket (the node resumed on a new one) no longer owns the host.
+    if me == Some(room.host_id.as_str()) && room.owns(me.unwrap_or(""), conn_id) {
         room.touch();
         room.broadcast_binary(data, me);
     }
@@ -477,8 +546,8 @@ fn on_text(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, raw
         }
         "room.create" => on_create(sh, conn_id, tx, me, &v),
         "room.join" => on_join(sh, conn_id, tx, me, &v),
-        "room.leave" => on_leave(sh, tx, me),
-        _ => on_in_room(sh, tx, me.as_deref(), kind, &v),
+        "room.leave" => on_leave(sh, conn_id, tx, me),
+        _ => on_in_room(sh, conn_id, tx, me.as_deref(), kind, &v),
     }
 }
 
@@ -493,6 +562,10 @@ fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v
         .and_then(Value::as_str)
         .map(str::to_owned);
     let mut guard = sh.room.lock().unwrap();
+    if sh.stopping.load(Ordering::SeqCst) {
+        let _ = tx.send(err("FORBIDDEN", "This relay is shutting down", id));
+        return;
+    }
     if guard.is_some() {
         let _ = tx.send(err("FORBIDDEN", "This relay already hosts a room", id));
         return;
@@ -547,10 +620,14 @@ fn on_join(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: 
             return;
         }
     }
-    let resumed = v
-        .get("resumeToken")
-        .and_then(Value::as_str)
-        .and_then(|t| room.take_resume(t));
+    let resume_token = v.get("resumeToken").and_then(Value::as_str);
+    // A parked client's slot may have been taken meanwhile: enforce capacity
+    // before consuming its token so it can retry once someone leaves.
+    if resume_token.is_some_and(|t| room.is_parked(t)) && room.clients.len() >= sh.cfg.max_nodes {
+        let _ = tx.send(err("ROOM_FULL", "Room is full", id));
+        return;
+    }
+    let resumed = resume_token.and_then(|t| room.take_resume(t));
     let display = v
         .get("displayName")
         .and_then(Value::as_str)
@@ -586,17 +663,27 @@ fn on_join(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: 
         "resumeToken": resume_token, "role": role, "nodes": room.presence(),
         "throwAllowed": false, "serverTimeMs": sh.started.elapsed().as_secs_f64() * 1000.0, "id": id,
     })));
+    // Capture may have started before this node arrived: tell it which stream
+    // (and with what config) the binary frames belong to.
+    for frame in room.stream_replay() {
+        let _ = tx.send(text(&frame));
+    }
     room.broadcast(
         &json!({"v": PROTOCOL_VERSION, "type": "presence.delta", "added": [presence]}),
         Some(&node_id),
     );
 }
 
-fn on_leave(sh: &Arc<Shared>, tx: &Tx, me: &mut Option<String>) {
-    let Some(node_id) = me.take() else { return };
+fn on_leave(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>) {
+    let Some(node_id) = me.clone() else { return };
     let host_left = {
         let mut guard = sh.room.lock().unwrap();
         let Some(room) = guard.as_mut() else { return };
+        // A socket that was replaced by a resume must not remove the node.
+        if !room.owns(&node_id, conn_id) {
+            return;
+        }
+        *me = None;
         if room.host_id == node_id {
             true
         } else {
@@ -618,7 +705,7 @@ fn on_leave(sh: &Arc<Shared>, tx: &Tx, me: &mut Option<String>) {
     }
 }
 
-fn on_in_room(sh: &Arc<Shared>, tx: &Tx, me: Option<&str>, kind: &str, v: &Value) {
+fn on_in_room(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: Option<&str>, kind: &str, v: &Value) {
     let id = v.get("id");
     let mut guard = sh.room.lock().unwrap();
     let (Some(me), Some(room)) = (me, guard.as_mut()) else {
@@ -629,6 +716,10 @@ fn on_in_room(sh: &Arc<Shared>, tx: &Tx, me: Option<&str>, kind: &str, v: &Value
         let _ = tx.send(err("FORBIDDEN", "Unknown node", id));
         return;
     };
+    // This socket was replaced by a resume: the node's new socket speaks for it.
+    if !room.owns(me, conn_id) {
+        return;
+    }
     room.touch();
     let is_host = role == "host";
     let forbid = |what: &str| {
@@ -671,10 +762,24 @@ fn on_in_room(sh: &Arc<Shared>, tx: &Tx, me: Option<&str>, kind: &str, v: &Value
             }
             if let Some(sid) = v.get("streamId").and_then(Value::as_str) {
                 match kind {
-                    "stream.start" => room.streams.insert(sid.to_owned()),
-                    "stream.stop" => room.streams.remove(sid),
-                    _ => false,
-                };
+                    "stream.start" => {
+                        room.streams.insert(
+                            sid.to_owned(),
+                            StreamMeta {
+                                start: out.clone(),
+                                config: None,
+                            },
+                        );
+                    }
+                    "stream.stop" => {
+                        room.streams.remove(sid);
+                    }
+                    _ => {
+                        if let Some(m) = room.streams.get_mut(sid) {
+                            m.config = Some(out.clone());
+                        }
+                    }
+                }
             }
             room.broadcast(&out, Some(me));
         }

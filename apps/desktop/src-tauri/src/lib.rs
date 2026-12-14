@@ -22,6 +22,14 @@ struct TauriAssets<R: tauri::Runtime>(tauri::AssetResolver<R>);
 
 impl<R: tauri::Runtime> AssetProvider for TauriAssets<R> {
     fn get(&self, path: &str) -> Option<(String, Vec<u8>)> {
+        // In `tauri dev` the resolver joins the path onto the dist directory
+        // without normalising it, so `..` would read files outside the bundle.
+        let in_bundle = std::path::Path::new(path)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !in_bundle {
+            return None;
+        }
         self.0.get(path.to_string()).map(|a| (a.mime_type, a.bytes))
     }
 }

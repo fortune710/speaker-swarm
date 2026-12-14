@@ -47,3 +47,28 @@ fn mdns_second_instance_sees_room_within_3s_and_it_disappears_within_10s() {
     });
     assert!(gone.is_some(), "room still listed 10 s after withdraw");
 }
+
+#[test]
+#[ignore = "needs multicast; takes ~15 s"]
+fn mdns_live_room_stays_listed_past_the_stale_window_and_long_names_are_safe() {
+    let a = MdnsDiscovery::new().expect("daemon a");
+    let b = MdnsDiscovery::new().expect("daemon b");
+    let mut r = room("WXYZ");
+    r.name = "n".repeat(400); // would overflow a TXT entry if sent as is
+    let t = Instant::now();
+    a.advertise(r.clone());
+    assert!(wait_until(Duration::from_secs(3), || b
+        .rooms()
+        .iter()
+        .any(|x| x.code == "WXYZ"))
+    .is_some());
+    // The host's supervisor re-advertises every 2 s; the room must stay live.
+    while t.elapsed() < Duration::from_secs(15) {
+        a.advertise(r.clone());
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(
+        b.rooms().iter().any(|x| x.code == "WXYZ"),
+        "a live room dropped out of the list after the stale window"
+    );
+}

@@ -42,8 +42,9 @@ Automated: the relay refuses to bind a non-private interface and `NetworkGuard` 
 dials (`tests/discovery_local_only.rs`). Manual capture:
 
 ```bash
-# macOS/Linux: any non-private destination while hosting means a leak
-sudo tcpdump -n -i any 'not (dst net 10.0.0.0/8 or dst net 172.16.0.0/12 or dst net 192.168.0.0/16 or dst net 169.254.0.0/16 or dst net 224.0.0.0/4 or dst host 127.0.0.1)'
+# macOS/Linux: any non-private IPv4 destination while hosting means a leak.
+# `ip and` skips IPv6, so link-local fe80::/ff02:: LAN chatter is not a false positive.
+sudo tcpdump -n -i any 'ip and not (dst net 10.0.0.0/8 or dst net 172.16.0.0/12 or dst net 192.168.0.0/16 or dst net 169.254.0.0/16 or dst net 224.0.0.0/4 or dst host 127.0.0.1)'
 ```
 
 Turn Wi-Fi internet off (hotspot without data), enable *Use local network*, create a room, join from
