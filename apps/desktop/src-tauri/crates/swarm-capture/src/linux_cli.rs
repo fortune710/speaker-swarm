@@ -62,16 +62,40 @@ pub fn detect_servers(runtime_dir: Option<&Path>, exists: &dyn Fn(&Path) -> bool
     )
 }
 
-/// Reassembles little-endian f32 samples from arbitrary read sizes.
-#[derive(Default)]
+/// Which sink the watcher should treat as "current" after opening `source`: the one the
+/// source belongs to. Using the scan taken inside `open_monitor` would silently swallow a
+/// default-output switch that happened between choosing the source and opening it.
+pub fn baseline_sink(source: &str, scanned: Option<String>) -> Option<String> {
+    source
+        .strip_suffix(".monitor")
+        .map(str::to_string)
+        .or(scanned)
+}
+
+/// Reassembles little-endian f32 samples from arbitrary read sizes, emitting only whole
+/// frames (all channels) so a short read never splits a stereo pair.
 pub struct F32Reader {
     rem: Vec<u8>,
+    frame_bytes: usize,
+}
+
+impl Default for F32Reader {
+    fn default() -> Self {
+        Self::with_channels(1)
+    }
 }
 
 impl F32Reader {
+    pub fn with_channels(channels: usize) -> Self {
+        Self {
+            rem: Vec::new(),
+            frame_bytes: 4 * channels.max(1),
+        }
+    }
+
     pub fn push(&mut self, bytes: &[u8]) -> Vec<f32> {
         self.rem.extend_from_slice(bytes);
-        let whole = self.rem.len() - self.rem.len() % 4;
+        let whole = self.rem.len() - self.rem.len() % self.frame_bytes;
         let out = self.rem[..whole]
             .as_chunks::<4>()
             .0
@@ -198,7 +222,7 @@ impl LinuxApi for LinuxCli {
             .ok_or_else(|| LinuxError::Other("parec has no stdout".into()))?;
         let (tx, rx) = channel();
         let handle = std::thread::spawn(move || {
-            let mut r = F32Reader::default();
+            let mut r = F32Reader::with_channels(2);
             let mut buf = [0u8; 3840]; // 10 ms of stereo f32
             loop {
                 match stdout.read(&mut buf) {
@@ -219,7 +243,7 @@ impl LinuxApi for LinuxCli {
         });
         let (srcs, sink) = self.scan();
         self.known = srcs.into_iter().map(|s| s.id).collect();
-        self.default_sink = sink;
+        self.default_sink = baseline_sink(source, sink);
         self.child = Some(child);
         self.reader = Some(handle);
         self.rx = Some(rx);
@@ -406,5 +430,39 @@ mod tests {
         // The source id is one argv entry, never shell-interpolated.
         let evil = parec_args("a; rm -rf /", 10);
         assert!(evil.contains(&"--device=a; rm -rf /".to_string()));
+    }
+
+    #[test]
+    fn a_stereo_reader_never_splits_a_frame_across_reads() {
+        let mut r = F32Reader::with_channels(2);
+        let l = 0.5f32.to_le_bytes();
+        let rr = (-0.25f32).to_le_bytes();
+        assert!(r.push(&l).is_empty(), "half a stereo frame is held back");
+        assert_eq!(r.push(&rr), vec![0.5, -0.25]);
+        // misaligned bursts still emit whole frames only
+        let bytes: Vec<u8> = [1.0f32, 2.0, 3.0, 4.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let out: Vec<f32> = bytes.chunks(5).flat_map(|c| r.push(c)).collect();
+        assert_eq!(out, vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(out.len() % 2, 0);
+    }
+
+    #[test]
+    fn the_default_baseline_is_the_sink_we_chose_so_a_switch_during_open_is_noticed() {
+        // we chose A.monitor, but by the time we scanned the default was already B
+        assert_eq!(
+            baseline_sink("A.monitor", Some("B".into())),
+            Some("A".into())
+        );
+        // nothing changed: same answer as the scan
+        assert_eq!(
+            baseline_sink("A.monitor", Some("A".into())),
+            Some("A".into())
+        );
+        // a non-monitor source id gives no information: keep the scan
+        assert_eq!(baseline_sink("mic", Some("B".into())), Some("B".into()));
+        assert_eq!(baseline_sink("mic", None), None);
     }
 }

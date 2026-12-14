@@ -373,6 +373,16 @@ describe("LiveJitterBuffer: outage and rebuffering", () => {
     expect(first.t).toBeLessThanOrEqual(T0 + 15 * FRAME_MS + D + 2 * FRAME_MS);
   });
 
+  test("a packet lost right after a silence run is concealed as silence, not as pre-silence audio", () => {
+    // frames 10..12 are host silence markers, frame 13 is lost, the rest are loud.
+    const { log } = playNode(60, { baseMs: 40, dropRanges: [[13, 14]] }, {}, {}, (k) => ({ silence: k >= 10 && k < 13 }));
+    const lost = log.find((l) => l.res.kind === "concealed");
+    expect(lost).toBeDefined();
+    // the first concealed window straddles silence (frame 12) and the lost frame 13
+    expect(lost!.res.positionMs).toBeLessThan(T0 + 14 * FRAME_MS);
+    expect(Math.max(...Array.from(lost!.res.samples, Math.abs))).toBe(0);
+  });
+
   test("host-side silence (DTX heartbeat packets) is not an outage", () => {
     const { buf, log } = playNode(400, { baseMs: 40 }, {}, {}, (k) => ({ silence: k >= 100 && k < 250 }));
     expect(buf.stats().concealed).toBe(0);
@@ -543,6 +553,7 @@ describe("LiveJitterBuffer: drift and sync", () => {
           startMs: T0,
           endMs: T0 + frames * FRAME_MS,
           ppm,
+          retainSamples: false,
           onTick: () => {
             const s = buf.stats();
             if (s.played > 500) {
@@ -553,6 +564,7 @@ describe("LiveJitterBuffer: drift and sync", () => {
           },
         });
         expect(log.length).toBeGreaterThan(89_000);
+        expect(log[1_000]!.res.samples.length).toBe(0); // aggregate-only: no per-pull arrays retained
         expect(minRate).toBeGreaterThanOrEqual(0.999 - 1e-12);
         expect(maxRate).toBeLessThanOrEqual(1.001 + 1e-12);
         expect(maxErr).toBeLessThan(3);

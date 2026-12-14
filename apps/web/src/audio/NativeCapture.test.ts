@@ -37,12 +37,13 @@ function fakeTauri(opts: { rustClock?: number; failStart?: string; supported?: b
 }
 
 function handlers() {
-  const got = { frames: [] as Uint8Array[], levels: [] as unknown[], states: [] as string[], prompts: [] as unknown[] };
+  const got = { frames: [] as Uint8Array[], levels: [] as unknown[], states: [] as string[], prompts: [] as unknown[], warnings: [] as string[] };
   const h: NativeCaptureHandlers = {
     onFrame: (b) => got.frames.push(b),
     onLevel: (l) => got.levels.push(l),
     onState: (s) => got.states.push(s),
     onPrompt: (p) => got.prompts.push(p),
+    onWarning: (m) => got.warnings.push(m),
   };
   return { h, got };
 }
@@ -95,9 +96,12 @@ describe("NativeCapture", () => {
     expect(got.states).toEqual(["capturing"]);
     expect(got.prompts.length).toBe(2);
     expect(got.prompts[1]).toBeNull();
+    f.listeners.get("capture://warning")!({ payload: "can't exclude own audio" });
+    f.listeners.get("capture://warning")!({ payload: 42 }); // malformed: ignored
+    expect(got.warnings).toEqual(["can't exclude own audio"]);
     expect(cap.active).toBe(true);
     await cap.stop();
-    expect(f.unlistened.sort()).toEqual(["capture://level", "capture://prompt", "capture://state"]);
+    expect(f.unlistened.sort()).toEqual(["capture://level", "capture://prompt", "capture://state", "capture://warning"]);
     expect(f.calls.at(-1)!.cmd).toBe("capture_stop");
     expect(cap.active).toBe(false);
   });
@@ -127,8 +131,8 @@ describe("NativeCapture", () => {
     const cap = new NativeCapture(f.t, () => 0);
     await cap.start(handlers().h);
     await cap.start(handlers().h);
-    expect(f.unlistened.length).toBe(3);
-    expect(f.listeners.size).toBe(3);
+    expect(f.unlistened.length).toBe(4); // level, state, prompt, warning
+    expect(f.listeners.size).toBe(4);
   });
 
   test("stop is idempotent and safe when never started", async () => {

@@ -38,6 +38,22 @@ pub enum WinEvent {
     AudioServiceRestarted,
 }
 
+/// HRESULTs from the Audio Client APIs that need a specific reaction. Pure so the
+/// mapping is tested on every OS (the WASAPI adapter asserts these against the SDK).
+pub const AUDCLNT_E_DEVICE_INVALIDATED: i32 = 0x8889_0004u32 as i32;
+pub const AUDCLNT_E_DEVICE_IN_USE: i32 = 0x8889_000Au32 as i32;
+pub const AUDCLNT_E_EXCLUSIVE_MODE_ONLY: i32 = 0x8889_0012u32 as i32;
+pub const E_ACCESSDENIED: i32 = 0x8007_0005u32 as i32;
+
+pub fn classify_hresult(code: i32) -> Option<WinError> {
+    match code {
+        AUDCLNT_E_DEVICE_IN_USE | AUDCLNT_E_EXCLUSIVE_MODE_ONLY => Some(WinError::ExclusiveMode),
+        AUDCLNT_E_DEVICE_INVALIDATED => Some(WinError::DeviceInvalidated),
+        E_ACCESSDENIED => Some(WinError::AccessDenied),
+        _ => None,
+    }
+}
+
 pub trait WinApi {
     fn build_number(&self) -> u32;
     /// COM must be initialised once per capture thread.
@@ -55,6 +71,8 @@ pub struct WinBackend<A: WinApi> {
     api: A,
     com: bool,
     open: bool,
+    /// Delivered once by the next `poll` after a start that had to degrade.
+    warning: Option<String>,
 }
 
 impl<A: WinApi> WinBackend<A> {
@@ -63,6 +81,7 @@ impl<A: WinApi> WinBackend<A> {
             api,
             com: false,
             open: false,
+            warning: None,
         }
     }
     pub fn api(&self) -> &A {
@@ -113,6 +132,14 @@ impl<A: WinApi> CaptureBackend for WinBackend<A> {
             .or_else(|| self.api.default_endpoint())
             .ok_or(CaptureError::NoDevice)?;
         let exclude = (p.exclude_own && self.exclusion_supported()).then_some(p.own_pid);
+        self.warning = (p.exclude_own && exclude.is_none()).then(|| {
+            format!(
+                "This version of Windows (build {}) can't exclude Swarm Speaker's own audio from capture; \
+                 use headphones or a separate output device to avoid a feedback loop. \
+                 Windows 10 version 2004 (build {PROCESS_LOOPBACK_MIN_BUILD}) or later supports exclusion.",
+                self.api.build_number()
+            )
+        });
         match self.api.open_loopback(&endpoint, exclude) {
             Ok(()) => {
                 self.open = true;
@@ -134,10 +161,10 @@ impl<A: WinApi> CaptureBackend for WinBackend<A> {
     }
 
     fn poll(&mut self, _now_ms: f64) -> Vec<BackendEvent> {
-        self.api
-            .poll()
+        let warning = self.warning.take().map(BackendEvent::Warning);
+        warning
             .into_iter()
-            .map(|e| match e {
+            .chain(self.api.poll().into_iter().map(|e| match e {
                 WinEvent::Packet {
                     host_ms,
                     data,
@@ -158,7 +185,7 @@ impl<A: WinApi> CaptureBackend for WinBackend<A> {
                 WinEvent::AudioServiceRestarted => {
                     BackendEvent::Error("Windows audio service restarted".into())
                 }
-            })
+            }))
             .collect()
     }
 
@@ -423,5 +450,59 @@ pub(crate) mod tests {
         assert_eq!(b.permission(), PermissionState::Granted);
         assert_eq!(b.list_sources().len(), 2);
         assert_eq!(b.device_latency_ms(), 10.0);
+    }
+
+    #[test]
+    fn hresults_map_to_the_right_errors() {
+        // AUDCLNT_E_EXCLUSIVE_MODE_ONLY is 0x88890012; 0x88890009 is AUDCLNT_E_INVALID_SIZE
+        assert_eq!(
+            classify_hresult(0x8889_0012u32 as i32),
+            Some(WinError::ExclusiveMode)
+        );
+        assert_eq!(
+            classify_hresult(0x8889_000Au32 as i32),
+            Some(WinError::ExclusiveMode)
+        ); // device in use
+        assert_eq!(classify_hresult(0x8889_0009u32 as i32), None);
+        assert_eq!(
+            classify_hresult(0x8889_0004u32 as i32),
+            Some(WinError::DeviceInvalidated)
+        );
+        assert_eq!(
+            classify_hresult(0x8007_0005u32 as i32),
+            Some(WinError::AccessDenied)
+        );
+        assert_eq!(classify_hresult(0), None);
+    }
+
+    #[test]
+    fn when_own_output_cannot_be_excluded_the_user_is_told_once_and_capture_still_runs() {
+        let mut b = WinBackend::new(MockWin::new(18_363));
+        b.start(&params(), 0.0).unwrap();
+        let warnings = |ev: &[BackendEvent]| {
+            ev.iter()
+                .filter(|e| matches!(e, BackendEvent::Warning(m) if m.contains("19041") || m.to_lowercase().contains("own")))
+                .count()
+        };
+        assert_eq!(warnings(&b.poll(1.0)), 1);
+        assert_eq!(
+            warnings(&b.poll(2.0)),
+            0,
+            "reported once per start, not every poll"
+        );
+        // supported builds and exclusion-off sessions have nothing to warn about
+        let mut ok = WinBackend::new(MockWin::new(22_631));
+        ok.start(&params(), 0.0).unwrap();
+        assert_eq!(warnings(&ok.poll(1.0)), 0);
+        let mut off = WinBackend::new(MockWin::new(18_363));
+        off.start(
+            &StartParams {
+                exclude_own: false,
+                ..params()
+            },
+            0.0,
+        )
+        .unwrap();
+        assert_eq!(warnings(&off.poll(1.0)), 0);
     }
 }

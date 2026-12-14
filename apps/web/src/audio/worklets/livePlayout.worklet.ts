@@ -49,6 +49,7 @@ class LivePlayoutProcessor extends AudioWorkletProcessor {
       else if (m.t === "output-offset") this.buffer.setOutputOffsetMs(m.ms);
       else if (m.t === "reset") {
         this.buffer.reset();
+        this.core.reset();
       }
     };
   }

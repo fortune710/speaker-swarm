@@ -403,6 +403,9 @@ export class LiveJitterBuffer {
     const pkt = this.queue.get(e);
     if (pkt) {
       try {
+        // A silence marker also clears concealment history, so a packet lost right after it
+        // is concealed as silence rather than replaying pre-silence audio.
+        if (pkt.silence) this.decoder.reset();
         const data = pkt.silence ? new Float32Array(this.n * this.ch) : this.decoder.decode(pkt.payload);
         this.cache.set(e, { data, concealed: false });
         this.consecutiveMissing = 0;

@@ -29,6 +29,13 @@ export class LivePlayoutCore {
     this.tail = new Array<number>(this.channels).fill(0);
   }
 
+  /** Drop the partially consumed frame and interpolation tail (call with the buffer's reset). */
+  reset(): void {
+    this.current = null;
+    this.pos = 0;
+    this.tail.fill(0);
+  }
+
   push(p: FramePacket, arrivalHostMs: number): void {
     this.buffer.push(p, arrivalHostMs);
   }

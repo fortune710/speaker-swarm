@@ -45,6 +45,9 @@ pub enum BackendEvent {
     },
     PermissionChanged(PermissionState),
     Error(String),
+    /// Capture works but with a limitation the user should know about
+    /// (e.g. own output cannot be excluded on this Windows build).
+    Warning(String),
 }
 
 pub trait CaptureBackend {
@@ -76,6 +79,8 @@ pub struct FakeBackend {
     pub latency_ms: f64,
     /// When set, `start()` fails with this error.
     pub start_error: Option<CaptureError>,
+    /// Simulates macOS: permission is unknowable until the first attempt, which the OS grants.
+    pub grant_on_first_attempt: bool,
     scripted: Vec<(f64, BackendEvent)>,
     running_since: Option<f64>,
     started_emitted: bool,
@@ -102,6 +107,7 @@ impl FakeBackend {
             origin: Origin::System,
             latency_ms: 10.0,
             start_error: None,
+            grant_on_first_attempt: false,
             scripted: Vec::new(),
             running_since: None,
             started_emitted: false,
@@ -136,6 +142,9 @@ impl CaptureBackend for FakeBackend {
         self.start_calls.push(params.device.clone());
         if let Some(e) = self.start_error.clone() {
             return Err(e);
+        }
+        if self.permission == PermissionState::NotDetermined && self.grant_on_first_attempt {
+            self.permission = PermissionState::Granted;
         }
         if self.permission != PermissionState::Granted {
             return Err(CaptureError::PermissionDenied);

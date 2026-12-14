@@ -90,6 +90,7 @@ hard resync at ≥40 ms error.
 * The CoreAudio IO callback and WASAPI worker allocate per buffer; fine at 10 ms
   buffers, worth revisiting if glitches appear under load.
 
-Run `cargo run -p swarm-capture --example capture_smoke -- --probe` (no audio, no
+From `apps/desktop/src-tauri` (the Rust workspace), run
+`cargo run -p swarm-capture --example capture_smoke -- --probe` (no audio, no
 prompts) or `-- 5` (capture 5 s) on each OS. Real-hardware acceptance is in
 `docs/capture-acceptance.md`.

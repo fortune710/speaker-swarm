@@ -5,6 +5,7 @@ record the result next to each line when run.
 
 ## First step on every machine
 ```bash
+cd apps/desktop/src-tauri   # the Rust workspace; there is no Cargo.toml at the repo root
 cargo run -p swarm-capture --example capture_smoke -- --probe   # no audio, no prompts
 cargo run -p swarm-capture --example capture_smoke -- 5         # capture 5 s while audio plays
 ```

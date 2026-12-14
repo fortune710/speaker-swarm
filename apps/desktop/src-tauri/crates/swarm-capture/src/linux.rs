@@ -56,6 +56,8 @@ pub struct LinuxBackend<A: LinuxApi> {
     exclusion: ExclusionPolicy,
     server: Option<Server>,
     open: bool,
+    /// The monitor we successfully opened; only its removal stops capture.
+    captured: Option<String>,
 }
 
 impl<A: LinuxApi> LinuxBackend<A> {
@@ -66,6 +68,7 @@ impl<A: LinuxApi> LinuxBackend<A> {
             exclusion,
             server: None,
             open: false,
+            captured: None,
         }
     }
     pub fn api(&self) -> &A {
@@ -130,10 +133,12 @@ impl<A: LinuxApi> CaptureBackend for LinuxBackend<A> {
         if std::mem::take(&mut self.open) {
             self.api.close();
         }
+        self.captured = None;
         match self.api.open_monitor(server, &source) {
             Ok(()) => {
                 self.server = Some(server);
                 self.open = true;
+                self.captured = Some(source);
                 Ok(())
             }
             Err(LinuxError::PortalDenied) => Err(CaptureError::PermissionDenied),
@@ -145,35 +150,45 @@ impl<A: LinuxApi> CaptureBackend for LinuxBackend<A> {
         if std::mem::take(&mut self.open) {
             self.api.close();
         }
+        self.captured = None;
     }
 
     fn poll(&mut self, _now_ms: f64) -> Vec<BackendEvent> {
+        let captured = self.captured.clone();
         self.api
             .poll()
             .into_iter()
-            .map(|e| match e {
-                LinuxEvent::Buffer {
-                    host_ms,
-                    data,
-                    rate,
-                    channels,
-                    source,
-                } => BackendEvent::Buffer(RawBuffer {
-                    host_ms,
-                    data,
-                    rate,
-                    channels,
-                    origin: Origin::Endpoint(source),
-                }),
-                LinuxEvent::SourceAdded(s) => BackendEvent::Added(s),
-                LinuxEvent::SourceRemoved(s) => BackendEvent::Removed(s),
-                LinuxEvent::DefaultSinkChanged(s) => BackendEvent::DefaultChanged(s),
-                LinuxEvent::DaemonRestarted => {
-                    BackendEvent::Error("sound server restarted; restarting capture".into())
-                }
-                LinuxEvent::FormatChanged { rate, channels } => {
-                    BackendEvent::FormatChanged { rate, channels }
-                }
+            .filter_map(|e| {
+                Some(match e {
+                    LinuxEvent::Buffer {
+                        host_ms,
+                        data,
+                        rate,
+                        channels,
+                        source,
+                    } => BackendEvent::Buffer(RawBuffer {
+                        host_ms,
+                        data,
+                        rate,
+                        channels,
+                        origin: Origin::Endpoint(source),
+                    }),
+                    LinuxEvent::SourceAdded(s) => BackendEvent::Added(s),
+                    // An unused monitor disappearing is not a loss of the captured one.
+                    LinuxEvent::SourceRemoved(s) => {
+                        if captured.as_deref() != Some(s.as_str()) {
+                            return None;
+                        }
+                        BackendEvent::Removed(s)
+                    }
+                    LinuxEvent::DefaultSinkChanged(s) => BackendEvent::DefaultChanged(s),
+                    LinuxEvent::DaemonRestarted => {
+                        BackendEvent::Error("sound server restarted; restarting capture".into())
+                    }
+                    LinuxEvent::FormatChanged { rate, channels } => {
+                        BackendEvent::FormatChanged { rate, channels }
+                    }
+                })
             })
             .collect()
     }
@@ -391,7 +406,15 @@ pub(crate) mod tests {
             LinuxEvent::DaemonRestarted,
         ];
         let mut b = LinuxBackend::new(m, policy());
-        b.start(&params(), 0.0).unwrap();
+        // capture the HDMI monitor, so its removal is a loss of the captured device
+        b.start(
+            &StartParams {
+                device: Some("hdmi.monitor".into()),
+                ..params()
+            },
+            0.0,
+        )
+        .unwrap();
         let ev = b.poll(4.0);
         assert!(ev.iter().any(|e| matches!(e, BackendEvent::Buffer(RawBuffer { channels: 6, origin: Origin::Endpoint(s), .. }) if s == "hdmi.monitor")));
         assert!(ev.contains(&BackendEvent::DefaultChanged("hdmi.monitor".into())));
@@ -441,5 +464,23 @@ pub(crate) mod tests {
         assert_eq!(b.api().closed, 1, "only the open monitor is closed, once");
         assert_eq!(b.permission(), PermissionState::Granted);
         assert_eq!(b.device_latency_ms(), 12.0);
+    }
+
+    #[test]
+    fn only_the_removal_of_the_captured_monitor_stops_capture() {
+        let mut b = backend(true, false);
+        b.start(&params(), 0.0).unwrap(); // captures alsa_output.pci.monitor
+        b.api_mut().events = vec![LinuxEvent::SourceRemoved("hdmi.monitor".into())];
+        assert!(
+            b.poll(0.0)
+                .iter()
+                .all(|e| !matches!(e, BackendEvent::Removed(_))),
+            "an unused monitor disappearing must not stop capture"
+        );
+        b.api_mut().events = vec![LinuxEvent::SourceRemoved("alsa_output.pci.monitor".into())];
+        assert!(b
+            .poll(0.0)
+            .iter()
+            .any(|e| matches!(e, BackendEvent::Removed(id) if id == "alsa_output.pci.monitor")));
     }
 }

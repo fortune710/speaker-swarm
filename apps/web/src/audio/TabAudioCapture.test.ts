@@ -146,9 +146,14 @@ describe("TabAudioCapture", () => {
     expect(stream.getVideoTracks()[0]!.stopped).toBe(1);
     expect(stream.getAudioTracks()[0]!.stopped).toBe(0);
     const c = calls[0] as Record<string, unknown>;
-    expect(c.audio).toMatchObject({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    expect(c.audio).toMatchObject({
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      suppressLocalAudioPlayback: true,
+    });
     expect(c.selfBrowserSurface).toBe("exclude");
-    expect(c.suppressLocalAudioPlayback).toBe(true);
+    expect(c.suppressLocalAudioPlayback).toBeUndefined(); // an audio-track constraint, not a top-level option
     expect(c.video).toBeTruthy();
   });
 

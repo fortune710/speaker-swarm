@@ -61,7 +61,7 @@ export class LiveHostSession {
     }
     this.unsubs.push(
       client.onMessage((m) => {
-        if (m.type === "stream.stats" && this.host.onNodeStats(m.recommendedDelayMs)) {
+        if (m.type === "stream.stats" && this.host.onNodeStats(m.recommendedDelayMs, m.streamId)) {
           this.set({ playoutDelayMs: this.host.playoutDelayMs });
         }
       }),
@@ -135,6 +135,7 @@ export class LiveHostSession {
         },
         onState: (captureState) => this.set({ captureState }),
         onPrompt: (prompt) => this.set({ prompt }),
+        onWarning: (warning) => this.set({ warning }),
       });
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
@@ -168,6 +169,13 @@ export class LiveHostSession {
   dispose(): void {
     void this.native?.stop();
     this.capture.stop();
+    // Native capture has no ended callback, so announce the end here; otherwise the server
+    // keeps room.stream and late joiners get a snapshot of a stream that has stopped.
+    try {
+      this.host.end("host-stopped");
+    } catch {
+      // socket already gone: resource cleanup below must still run
+    }
     this.teardownAudio();
     for (const u of this.unsubs) u();
     this.listeners.clear();

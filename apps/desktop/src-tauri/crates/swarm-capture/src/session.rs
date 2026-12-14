@@ -28,6 +28,8 @@ pub enum Output {
     State(SessionState),
     Prompt(Prompt),
     ClearPrompt,
+    /// Non-fatal capability limitation to show next to the source.
+    Warning(String),
 }
 
 pub struct SessionConfig {
@@ -122,6 +124,11 @@ impl<B: CaptureBackend> CaptureSession<B> {
     pub fn tick(&mut self, now: f64) -> Vec<Output> {
         let mut out = Vec::new();
         for ev in self.backend.poll(now) {
+            // Stopping the backend cannot retract buffers it already returned in this
+            // batch; once permission has stopped capture they must not become audio.
+            if self.needs_permission && matches!(ev, BackendEvent::Buffer(_)) {
+                continue;
+            }
             self.on_backend_event(now, ev, &mut out);
         }
         let acts = self.watch.tick(now);
@@ -247,6 +254,7 @@ impl<B: CaptureBackend> CaptureSession<B> {
                 self.watch_event(now, DeviceEvent::FormatChanged { rate, channels })
             }
             BackendEvent::Error(e) => self.watch_event(now, DeviceEvent::StreamError(e)),
+            BackendEvent::Warning(m) => out.push(Output::Warning(m)),
             BackendEvent::PermissionChanged(p) => {
                 let acts = self.perm.on_state(p);
                 self.exec_perm(now, acts, out);
@@ -291,9 +299,16 @@ impl<B: CaptureBackend> CaptureSession<B> {
         if let Some(next) = self.packetizer.next_capture_ms() {
             let gap = raw.host_ms - next;
             if (FRAME_MS as f64..=MAX_CATCH_UP_MS).contains(&gap) {
-                let frames = self
-                    .packetizer
-                    .push_silence((gap / FRAME_MS as f64) as usize);
+                let frame_ms = FRAME_MS as f64;
+                let n = if self.packetizer.buffered_samples() == 0 {
+                    (gap / frame_ms) as usize
+                } else {
+                    // push_silence discards the partial frame, so the padding must be
+                    // measured from the cursor that survives it (the last emitted frame).
+                    let from = self.packetizer.emitted_capture_ms().unwrap_or(next);
+                    ((raw.host_ms - from) / frame_ms).round().max(0.0) as usize
+                };
+                let frames = self.packetizer.push_silence(n);
                 self.emit(frames, out);
             }
         }
@@ -332,6 +347,13 @@ impl<B: CaptureBackend> CaptureSession<B> {
             return;
         }
         self.packetizer.ensure_anchor(now);
+        // A long stall (suspended thread, laptop sleep) must not be papered over frame by
+        // frame: that would build a huge backlog and starve Stop. Jump to live time instead.
+        if let Some(next) = self.packetizer.next_capture_ms() {
+            if now - FILL_HOLD_MS - next > MAX_CATCH_UP_MS {
+                self.packetizer.resync(now - FILL_HOLD_MS);
+            }
+        }
         let mut frames = Vec::new();
         while let Some(next) = self.packetizer.next_capture_ms() {
             if next + FRAME_MS as f64 > now - FILL_HOLD_MS {
@@ -402,6 +424,7 @@ mod tests {
                 Output::State(s) => run.states.push((now, s)),
                 Output::Prompt(p) => run.prompts.push(p),
                 Output::ClearPrompt => run.clears += 1,
+                Output::Warning(_) => {}
             }
         }
     }
@@ -640,6 +663,144 @@ mod tests {
         assert_eq!(s.state(), SessionState::Capturing);
         assert_eq!(run.clears, 1);
         assert!(run.frames.iter().any(|f| !f.silence));
+    }
+
+    #[test]
+    fn an_undetermined_permission_still_reaches_the_os_so_a_granted_user_just_captures() {
+        let mut b = FakeBackend::new();
+        b.permission = PermissionState::NotDetermined;
+        b.grant_on_first_attempt = true;
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 500.0);
+        assert_eq!(s.state(), SessionState::Capturing);
+        assert!(
+            run.prompts.is_empty(),
+            "no app prompt before the OS has refused"
+        );
+        assert!(run.frames.iter().any(|f| !f.silence));
+    }
+
+    #[test]
+    fn after_a_refusal_starting_again_retries_without_an_app_restart() {
+        let mut b = FakeBackend::new();
+        b.permission = PermissionState::NotDetermined; // OS refuses the first attempt
+        let (mut s, mut run) = started(b);
+        assert_eq!(s.state(), SessionState::NeedsPermission);
+        assert_eq!(run.prompts.len(), 1);
+        // user flips the switch in System Settings, then presses Start again
+        s.backend_mut().permission = PermissionState::Granted;
+        let out = s.start(100.0);
+        collect(&mut run, 100.0, out);
+        drive(&mut s, &mut run, 110.0, 800.0);
+        assert_eq!(s.state(), SessionState::Capturing);
+        assert!(run.frames.iter().any(|f| !f.silence));
+    }
+
+    #[test]
+    fn a_long_capture_thread_pause_resyncs_instead_of_building_an_hour_of_silence() {
+        let mut b = FakeBackend::new();
+        b.emit_audio = false; // silent endpoint: the session anchors and fills with DTX silence
+        let (mut s, mut run) = started(b);
+        drive(&mut s, &mut run, 0.0, 500.0);
+        let before = run.frames.len();
+        // the thread cannot tick for an hour
+        let out = s.tick(3_600_000.0);
+        collect(&mut run, 3_600_000.0, out);
+        // the next ticks continue from live time
+        for t in [3_600_050.0, 3_600_100.0, 3_600_150.0] {
+            let out = s.tick(t);
+            collect(&mut run, t, out);
+        }
+        let built = run.frames.len() - before;
+        assert!(built < 80, "built {built} frames for a 1 h pause");
+        let last = run.frames.last().unwrap();
+        assert!(
+            (3_600_000.0 - last.capture_host_ms).abs() < 200.0,
+            "resynced to live time"
+        );
+        assert!(
+            run.frames[before..].iter().any(|f| f.discontinuity),
+            "the jump is flagged so nodes resync"
+        );
+    }
+
+    #[test]
+    fn buffers_after_a_permission_stop_in_the_same_poll_batch_are_discarded() {
+        for revoke_at in [1000.0, 1010.0] {
+            let mut b = FakeBackend::new();
+            b.script(
+                revoke_at,
+                BackendEvent::PermissionChanged(PermissionState::Revoked),
+            );
+            let (mut s, mut run) = started(b);
+            drive(&mut s, &mut run, 0.0, revoke_at - 10.0);
+            let before = run.frames.len();
+            // one poll returns [Revoked, buffer, buffer]
+            let out = s.tick(revoke_at + 10.0);
+            collect(&mut run, revoke_at + 10.0, out);
+            assert_eq!(s.state(), SessionState::NeedsPermission);
+            assert_eq!(
+                run.frames.len(),
+                before,
+                "revoke at {revoke_at}: audio leaked after the stop"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gap_that_discards_a_partial_frame_pads_from_the_emitted_cursor() {
+        let mut s = CaptureSession::new(FakeBackend::new(), cfg());
+        let mut out = Vec::new();
+        // 19 ms of audio leaves a partial frame pending; the next buffer starts 39 ms later
+        let mk = |ms: f64, n: usize| RawBuffer {
+            host_ms: ms,
+            data: vec![0.25; n * 2],
+            rate: 48_000,
+            channels: 2,
+            origin: Origin::System,
+        };
+        s.on_buffer(0.0, mk(0.0, 912), &mut out);
+        s.on_buffer(58.0, mk(58.0, 960), &mut out);
+        let frames: Vec<&Frame> = out
+            .iter()
+            .filter_map(|o| {
+                if let Output::Frame(f) = o {
+                    Some(f)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let audio = frames
+            .iter()
+            .find(|f| !f.silence)
+            .expect("the resumed audio is emitted");
+        assert!(
+            (audio.capture_host_ms - 58.0).abs() <= 10.0,
+            "resumed audio stamped {} instead of ~58",
+            audio.capture_host_ms
+        );
+    }
+
+    #[test]
+    fn backend_warnings_reach_the_ui_without_disturbing_capture() {
+        let mut b = FakeBackend::new();
+        b.script(
+            100.0,
+            BackendEvent::Warning("own output cannot be excluded".into()),
+        );
+        let (mut s, mut run) = started(b);
+        let mut warned = Vec::new();
+        for t in (0..=500).step_by(10) {
+            let out = s.tick(f64::from(t));
+            warned.extend(out.iter().filter_map(|o| match o {
+                Output::Warning(m) => Some(m.clone()),
+                _ => None,
+            }));
+            collect(&mut run, f64::from(t), out);
+        }
+        assert_eq!(warned, vec!["own output cannot be excluded".to_string()]);
+        assert_eq!(s.state(), SessionState::Capturing);
     }
 
     #[test]

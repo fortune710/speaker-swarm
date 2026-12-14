@@ -102,11 +102,16 @@ export class TabAudioCapture {
       stream = await this.deps.mediaDevices.getDisplayMedia({
         video: true,
         // Raw audio: any voice processing would mangle music.
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        // Do not offer this page as a source (it would capture our own playback), and
-        // mute the captured tab locally so the host does not hear it twice.
+        // suppressLocalAudioPlayback is an audio-track constraint: it mutes the captured tab
+        // locally so the host does not hear it twice.
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          suppressLocalAudioPlayback: true,
+        },
+        // Do not offer this page as a source (it would capture our own playback).
         selfBrowserSurface: "exclude",
-        suppressLocalAudioPlayback: true,
         systemAudio: "include",
       });
     } catch (e) {

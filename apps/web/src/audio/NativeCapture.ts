@@ -36,6 +36,8 @@ export interface NativeCaptureHandlers {
   onLevel(l: CaptureLevel): void;
   onState(s: CaptureState): void;
   onPrompt(p: CapturePrompt | null): void;
+  /** Capture works with a limitation (e.g. own audio can't be excluded on this Windows build). */
+  onWarning?(message: string): void;
 }
 
 export function getTauri(g: { __TAURI__?: unknown }): TauriGlobal | null {
@@ -100,6 +102,9 @@ export class NativeCapture {
       ev.listen("capture://prompt", (e) => {
         if (e.payload === null) h.onPrompt(null);
         else if (isPrompt(e.payload)) h.onPrompt(e.payload);
+      }),
+      ev.listen("capture://warning", (e) => {
+        if (typeof e.payload === "string") h.onWarning?.(e.payload);
       }),
     ]);
     const channel = new this.tauri.core.Channel();

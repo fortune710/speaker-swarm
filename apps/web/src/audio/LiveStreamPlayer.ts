@@ -27,20 +27,44 @@ export class LiveStreamPlayer {
     this.postClock();
   }
 
+  /** Bumped by stop()/dispose() so an in-flight start() can tell it has been cancelled. */
+  private generation = 0;
+  private starting: Promise<void> | null = null;
+
   async start(delayMs: number): Promise<void> {
-    await this.engine.unlock();
     this.delayMs = delayMs;
+    // Serialize: an overlapping start waits for the one in flight, then reuses its node.
+    const prev = this.starting;
+    const run = (async () => {
+      await prev?.catch(() => {});
+      await this.startInner(this.delayMs);
+    })();
+    this.starting = run;
+    try {
+      await run;
+    } finally {
+      if (this.starting === run) this.starting = null;
+    }
+  }
+
+  private async startInner(delayMs: number): Promise<void> {
+    const gen = this.generation;
+    await this.engine.unlock();
+    if (gen !== this.generation) return;
     if (!this.node) {
       const ctx = this.engine.ctx;
       await ctx.audioWorklet.addModule("/worklets/livePlayout.worklet.js");
-      this.node = new AudioWorkletNode(ctx, "live-playout", { outputChannelCount: [2] });
-      this.node.connect(this.engine.gain);
-      this.node.port.onmessage = (ev: MessageEvent<{ t: string } & PlayerStats>) => {
+      // stop()/dispose() ran while the module loaded: create nothing.
+      if (gen !== this.generation) return;
+      const node = new AudioWorkletNode(ctx, "live-playout", { outputChannelCount: [2] });
+      node.connect(this.engine.gain);
+      node.port.onmessage = (ev: MessageEvent<{ t: string } & PlayerStats>) => {
         if (ev.data.t === "stats") this.onStats?.(ev.data);
       };
+      this.node = node;
     }
     this.node.port.postMessage({ t: "reset" });
-    this.node.port.postMessage({ t: "delay", ms: this.delayMs });
+    this.node.port.postMessage({ t: "delay", ms: delayMs });
     this.postClock();
     // Re-sync the context→host mapping so slow drift between the clocks is tracked.
     this.clockTimer ??= setInterval(() => this.postClock(), 1000);
@@ -59,6 +83,7 @@ export class LiveStreamPlayer {
   }
 
   stop(): void {
+    this.generation++;
     if (this.clockTimer) clearInterval(this.clockTimer);
     this.clockTimer = null;
     this.node?.port.postMessage({ t: "reset" });
