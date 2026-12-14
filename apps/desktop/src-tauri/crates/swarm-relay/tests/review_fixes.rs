@@ -14,12 +14,12 @@ async fn node_joining_mid_stream_gets_the_stream_start_and_config() {
     let mut host = create_room(&h).await;
     send(
         &mut host.ws,
-        json!({"type": "stream.start", "streamId": "s1", "codec": "pcm16"}),
+        json!({"type": "stream.start", "streamId": "s1", "sourceKind": "browser-tab", "codec": "pcm", "playoutDelayMs": 300}),
     )
     .await;
     send(
         &mut host.ws,
-        json!({"type": "stream.config", "streamId": "s1", "delayMs": 120}),
+        json!({"type": "stream.config", "streamId": "s1", "playoutDelayMs": 180}),
     )
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -28,8 +28,12 @@ async fn node_joining_mid_stream_gets_the_stream_start_and_config() {
     recv_type(&mut node, "room.joined").await;
     let start = recv_type(&mut node, "stream.start").await;
     assert_eq!(start["streamId"], "s1");
+    assert_eq!(start["playoutDelayMs"], 300);
     let cfg = recv_type(&mut node, "stream.config").await;
-    assert_eq!(cfg["delayMs"], 120);
+    assert_eq!(
+        cfg["playoutDelayMs"], 180,
+        "the replay must carry the latest delay"
+    );
     h.stop().await;
 }
 
@@ -278,4 +282,47 @@ async fn stop_ends_a_websocket_whose_peer_stopped_reading() {
         ended.is_ok(),
         "the stalled peer never saw the websocket close"
     );
+}
+
+#[tokio::test]
+async fn relayed_payloads_keep_their_nulls() {
+    let (h, _d) = start_relay(fast_cfg()).await;
+    let mut host = create_room(&h).await;
+    let mut node = join(&h, &host.code).await;
+    send(
+        &mut host.ws,
+        json!({"type": "relay", "to": "*", "payload": {"value": null, "list": [null, 1]}}),
+    )
+    .await;
+    let got = recv_type(&mut node.ws, "relay").await;
+    assert_eq!(got["payload"], json!({"value": null, "list": [null, 1]}));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_peer_whose_writer_gave_up_is_dropped_from_the_room() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let cfg = RelayConfig {
+        write_timeout: Duration::from_millis(300),
+        resume_grace: Duration::from_secs(30),
+        ..RelayConfig::default()
+    };
+    let (h, _d) = start_relay(cfg).await;
+    let mut host = create_room(&h).await;
+    let stalled = join(&h, &host.code).await; // never reads
+    for _ in 0..3_000 {
+        let _ = host.ws.send(Message::binary(vec![0u8; 64 * 1024])).await;
+    }
+    // Its writer times out; the reader must then run the disconnect path, so
+    // the host is told the node is gone instead of it keeping a dead slot.
+    let removed = recv_until(&mut host.ws, |v| {
+        v["type"] == "presence.delta"
+            && v["removed"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|x| *x == json!(stalled.id)))
+    })
+    .await;
+    assert_eq!(removed["type"], "presence.delta");
+    h.stop().await;
 }

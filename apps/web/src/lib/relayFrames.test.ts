@@ -23,4 +23,14 @@ describe("relay frame contract", () => {
     const withNull = { ...presence, nodes: [{ ...presence.nodes[0], displayName: null }] };
     expect(safeParseMessage(withNull).success).toBe(false);
   });
+
+  test("the stream frames the relay replays to a late joiner are valid", () => {
+    const start = { v: 1, type: "stream.start", streamId: "s1", sourceKind: "browser-tab", codec: "pcm", playoutDelayMs: 300, from: "h" };
+    const config = { v: 1, type: "stream.config", streamId: "s1", playoutDelayMs: 180, from: "h" };
+    expect(safeParseMessage(start).success).toBe(true);
+    expect(safeParseMessage(config).success).toBe(true);
+    // The old fixtures: wrong codec name, no sourceKind, no playoutDelayMs.
+    expect(safeParseMessage({ v: 1, type: "stream.start", streamId: "s1", codec: "pcm16" }).success).toBe(false);
+    expect(safeParseMessage({ v: 1, type: "stream.config", streamId: "s1", delayMs: 120 }).success).toBe(false);
+  });
 });

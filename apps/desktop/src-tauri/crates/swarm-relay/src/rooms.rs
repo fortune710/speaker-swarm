@@ -60,11 +60,17 @@ impl Tx {
     }
 }
 
-/// Serialise a frame for the wire. The web client's schema treats optional
-/// fields as `string | undefined`, so a JSON `null` would make it drop the
-/// whole frame: leave empty fields out instead.
+/// Serialise a frame the relay generated. The web client's schema treats
+/// optional fields as `string | undefined`, so a JSON `null` would make it drop
+/// the whole frame: leave empty fields out instead. Never use this for frames a
+/// client sent (see `text_raw`): their payloads may legitimately hold nulls.
 pub fn text(v: &Value) -> Message {
     Message::Text(without_nulls(v).to_string())
+}
+
+/// Serialise a frame as is, for forwarding what a client sent.
+pub fn text_raw(v: &Value) -> Message {
+    Message::Text(v.to_string())
 }
 
 fn without_nulls(v: &Value) -> Value {
@@ -188,17 +194,27 @@ impl Room {
         }
     }
 
+    /// Forward a client's frame untouched (payload nulls included).
+    pub fn broadcast_raw(&self, msg: &Value, except: Option<&str>) {
+        let m = text_raw(msg);
+        for c in self.clients.values() {
+            if Some(c.node_id.as_str()) != except {
+                let _ = c.tx.send(m.clone());
+            }
+        }
+    }
+
+    pub fn send_to_raw(&self, node_id: &str, msg: &Value) {
+        if let Some(c) = self.clients.get(node_id) {
+            let _ = c.tx.send(text_raw(msg));
+        }
+    }
+
     pub fn broadcast_binary(&self, data: &[u8], except: Option<&str>) {
         for c in self.clients.values() {
             if Some(c.node_id.as_str()) != except {
                 let _ = c.tx.send(Message::Binary(data.to_vec()));
             }
-        }
-    }
-
-    pub fn send_to(&self, node_id: &str, msg: &Value) {
-        if let Some(c) = self.clients.get(node_id) {
-            let _ = c.tx.send(text(msg));
         }
     }
 

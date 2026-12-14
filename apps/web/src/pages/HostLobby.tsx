@@ -147,8 +147,20 @@ export function HostLobby() {
   const LOCAL_ASSETS_NOTE = "Uploads and demo tracks need the cloud server. In local-network mode, stream live audio instead.";
 
   /** The relay stops with its room, so a new room needs a fresh one first. */
+  const [recovering, setRecovering] = useState(false);
+  const recoveringRef = useRef(false);
   async function createRoomAgain() {
-    if (await local.ensureRelay()) await createRoom();
+    // Held from the click until createRoom() takes over, so overlapping
+    // clicks cannot send two room.create requests while the relay starts.
+    if (recoveringRef.current) return;
+    recoveringRef.current = true;
+    setRecovering(true);
+    try {
+      if (await local.ensureRelay()) await createRoom();
+    } finally {
+      recoveringRef.current = false;
+      setRecovering(false);
+    }
   }
 
   useEffect(() => {
@@ -636,6 +648,8 @@ export function HostLobby() {
           void createRoomAgain();
         }}
         onJoinRoom={() => navigate("/join")}
+        error={local.error}
+        busy={recovering}
       />
     );
   }
@@ -645,7 +659,13 @@ export function HostLobby() {
       <section className="grid min-h-dvh place-items-center bg-canvas p-6 text-center">
         <div>
           <p className="text-danger">{state.error}</p>
-          <Button variant="primary" className="mt-4" onClick={() => void createRoomAgain()}>
+          {local.error && <p className="mt-2 text-sm text-danger">{local.error}</p>}
+          <Button
+            variant="primary"
+            className="mt-4"
+            disabled={recovering}
+            onClick={() => void createRoomAgain()}
+          >
             Retry
           </Button>
         </div>

@@ -1,6 +1,6 @@
 use crate::discovery::{Discovery, LanRoom};
 use crate::local_only::is_private_addr;
-use crate::rooms::{rand_hex, text, Client, Room, StreamMeta, Tx};
+use crate::rooms::{rand_hex, text, text_raw, Client, Room, StreamMeta, Tx};
 use crate::tls::generate_cert;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::{self, ServerConfig};
@@ -64,6 +64,8 @@ pub struct RelayConfig {
     pub max_nodes: usize,
     pub resume_grace: Duration,
     pub idle_timeout: Duration,
+    /// A peer that cannot take one frame within this long is cut off.
+    pub write_timeout: Duration,
     /// Serve over HTTPS/WSS with a generated self-signed cert.
     pub tls: bool,
     /// No outbound connections, private interfaces only.
@@ -82,6 +84,7 @@ impl Default for RelayConfig {
             max_nodes: 30,
             resume_grace: Duration::from_secs(15),
             idle_timeout: Duration::from_secs(30 * 60),
+            write_timeout: WRITE_TIMEOUT,
             tls: false,
             local_only: true,
             lan_ips: vec![],
@@ -527,22 +530,28 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
     // stop ends the flush, so `stop()` never waits on it for long.
     let writer_guard = ConnGuard::new(&sh);
     let mut kill = sh.kill.subscribe();
+    let write_timeout = sh.cfg.write_timeout;
+    // The reader must not outlive a writer that gave up: the socket would
+    // stay open and the node would keep its slot with nothing able to send.
+    let writer_done = Arc::new(Notify::new());
+    let signal_done = writer_done.clone();
     tokio::spawn(async move {
         let _guard = writer_guard;
         let flush = async {
             while let Some(m) = rx.recv().await {
                 let close = matches!(m, Message::Close(_));
-                match tokio::time::timeout(WRITE_TIMEOUT, sink.send(m)).await {
+                match tokio::time::timeout(write_timeout, sink.send(m)).await {
                     Ok(Ok(())) if !close => {}
                     _ => break,
                 }
             }
-            let _ = tokio::time::timeout(WRITE_TIMEOUT, sink.close()).await;
+            let _ = tokio::time::timeout(write_timeout, sink.close()).await;
         };
         tokio::select! {
             _ = flush => {}
             _ = wait_stop(&mut kill) => {}
         }
+        signal_done.notify_one();
     });
 
     let mut me: Option<String> = None;
@@ -551,6 +560,7 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
         tokio::select! {
             _ = wait_stop(&mut shutdown) => break,
             _ = tx.overflowed() => break, // receiver too slow: cut it loose
+            _ = writer_done.notified() => break, // writer gave up: nothing can reach this peer
             msg = stream.next() => match msg {
                 Some(Ok(Message::Text(t))) => on_text(&sh, conn_id, &tx, &mut me, &t),
                 Some(Ok(Message::Binary(b))) => on_binary(&sh, conn_id, me.as_deref(), &b),
@@ -720,7 +730,7 @@ fn on_join(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: 
     // Capture may have started before this node arrived: tell it which stream
     // (and with what config) the binary frames belong to.
     for frame in room.stream_replay() {
-        let _ = tx.send(text(&frame));
+        let _ = tx.send(text_raw(&frame));
     }
     room.broadcast(
         &json!({"v": PROTOCOL_VERSION, "type": "presence.delta", "added": [presence]}),
@@ -789,15 +799,15 @@ fn on_in_room(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: Option<&str>, kind: &
 
     match kind {
         "relay" => match v.get("to").and_then(Value::as_str) {
-            Some("*") => room.broadcast(&out, Some(me)),
-            Some(to) => room.send_to(to, &out),
+            Some("*") => room.broadcast_raw(&out, Some(me)),
+            Some(to) => room.send_to_raw(to, &out),
             None => {
                 let _ = tx.send(err("BAD_MESSAGE", "Missing to", id));
             }
         },
         "rtc.offer" | "rtc.answer" | "rtc.ice" => {
             if let Some(to) = v.get("to").and_then(Value::as_str) {
-                room.send_to(to, &out);
+                room.send_to_raw(to, &out);
             }
         }
         "transport.play" | "transport.pause" | "transport.seek" | "calib.prepare"
@@ -805,10 +815,10 @@ fn on_in_room(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: Option<&str>, kind: &
             if role == "node" {
                 forbid(kind);
             } else {
-                room.broadcast(&out, None);
+                room.broadcast_raw(&out, None);
             }
         }
-        "calib.ready" | "calib.report" => room.broadcast(&out, Some(me)),
+        "calib.ready" | "calib.report" => room.broadcast_raw(&out, Some(me)),
         "stream.start" | "stream.stop" | "stream.config" => {
             if !is_host {
                 forbid(kind);
@@ -835,11 +845,11 @@ fn on_in_room(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: Option<&str>, kind: &
                     }
                 }
             }
-            room.broadcast(&out, Some(me));
+            room.broadcast_raw(&out, Some(me));
         }
         "stream.stats" => {
             let host = room.host_id.clone();
-            room.send_to(&host, &out);
+            room.send_to_raw(&host, &out);
         }
         // Everything else (node.health, latency.*, layout.*, ...) is not served
         // by the LAN relay yet. Ignored rather than errored: the web client
