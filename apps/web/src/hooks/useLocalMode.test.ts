@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 let statusDelayMs = 0;
 const calls: string[] = [];
@@ -13,6 +13,8 @@ mock.module("../lib/tauriBridge", () => ({
   stopLanRelay: async () => undefined,
 }));
 
+import { resetLocalModeState } from "../lib/localModeStore";
+
 const g = globalThis as Record<string, unknown>;
 
 describe("localModeReady (reload restore)", () => {
@@ -20,6 +22,11 @@ describe("localModeReady (reload restore)", () => {
     calls.length = 0;
     g.__TAURI_INTERNALS__ = {};
     g.location = { protocol: "tauri:", host: "localhost" };
+  });
+
+  afterEach(() => {
+    resetLocalModeState(); // the store is module-global: do not leak into other tests
+    delete g.__TAURI_INTERNALS__;
   });
 
   test("points signaling at the running relay and only resolves once that is done", async () => {
