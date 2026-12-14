@@ -39,6 +39,8 @@ export class LiveHostSession {
   /** Bumped on dispose/end; a tab startup that sees a newer value was cancelled. */
   private startToken = 0;
   private starting = false;
+  /** Bumped only by startNative(): tells a cancelled start whether a newer one now owns the capture. */
+  private nativeStarts = 0;
 
   constructor(private readonly client: SignalingClient) {
     this.host = new LiveStreamHost({
@@ -161,6 +163,7 @@ export class LiveHostSession {
     if (!this.native) return;
     this.set({ error: undefined, warning: undefined, prompt: null });
     const token = ++this.startToken;
+    const mine = ++this.nativeStarts;
     // Announced before capture starts so the first frames are not dropped.
     this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
     try {
@@ -187,6 +190,8 @@ export class LiveHostSession {
       });
       // dispose()/stop()/a newer start cancelled this one: publish nothing.
       if (!ran || token !== this.startToken) {
+        // A newer startNative() superseded this one and now owns the capture and the stream.
+        if (mine !== this.nativeStarts) return;
         void this.native.stop();
         try {
           this.host.end("host-stopped");

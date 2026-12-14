@@ -159,4 +159,32 @@ describe("LiveHostSession tab startup", () => {
     expect(st.live).toBe(false);
     expect(calls).toContain("stop");
   });
+
+  test("an older native start that is superseded does not stop the newer one's capture or stream", async () => {
+    chromeUa();
+    const { session, sent } = setup();
+    const calls: string[] = [];
+    const gates: Array<() => void> = [];
+    let n = 0;
+    (session as unknown as { native: unknown }).native = {
+      start: async () => {
+        const i = n++;
+        await new Promise<void>((r) => gates.push(r));
+        return i === 1; // NativeCapture: the newer start completes, the older reports cancelled
+      },
+      stop: async () => void calls.push("stop"),
+    };
+    let st: { live: boolean } = { live: false };
+    session.subscribe((s) => (st = s));
+    const a = session.startNative();
+    const b = session.startNative();
+    gates.forEach((g) => g());
+    await Promise.all([a, b]);
+    expect(calls).not.toContain("stop");
+    expect(st.live).toBe(true);
+    const stops = sent.filter((m) => (m as { type: string }).type === "stream.stop");
+    const starts = sent.filter((m) => (m as { type: string }).type === "stream.start");
+    expect(starts).toHaveLength(2);
+    expect(stops).toHaveLength(1); // only the first stream, ended by the second begin()
+  });
 });
