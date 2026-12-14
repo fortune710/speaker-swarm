@@ -108,6 +108,8 @@ struct Shared {
     next_conn: AtomicU64,
     started: Instant,
     shutdown: watch::Sender<bool>,
+    /// Hard stop for connection tasks that outlive the drain period.
+    kill: watch::Sender<bool>,
     stopped: watch::Sender<bool>,
 }
 
@@ -134,6 +136,11 @@ impl RelayHandle {
     /// UI can document it and tests can trust it.
     pub fn cert_der(&self) -> Option<Vec<u8>> {
         self.shared.cert_der.clone()
+    }
+
+    /// Accepted connections whose task has not ended yet.
+    pub fn open_connections(&self) -> usize {
+        self.shared.conns.load(Ordering::SeqCst)
     }
 
     /// Live streams the relay is currently fanning out.
@@ -209,6 +216,7 @@ pub async fn start(
         next_conn: AtomicU64::new(1),
         started: Instant::now(),
         shutdown,
+        kill: watch::channel(false).0,
         stopped,
     });
 
@@ -280,9 +288,14 @@ async fn accept_loop(
                 let guard = ConnGuard(sh.clone());
                 let (acc, app) = (acceptor.clone(), app.clone());
                 let shutdown = sh.shutdown.subscribe();
+                let mut kill = sh.kill.subscribe();
                 tokio::spawn(async move {
                     let _guard = guard;
-                    serve_conn(stream, acc, app, shutdown).await;
+                    tokio::select! {
+                        _ = serve_conn(stream, acc, app, shutdown) => {}
+                        // Dropping the future closes the socket.
+                        _ = wait_stop(&mut kill) => {}
+                    }
                 });
             }
         }
@@ -294,6 +307,15 @@ async fn accept_loop(
         let deadline = Instant::now() + CONN_DRAIN;
         while sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Whatever is still open (a peer that stopped reading, a half-open
+        // handshake) is cut off now, so no task outlives `stop()`.
+        if sh.conns.load(Ordering::SeqCst) > 0 {
+            sh.kill.send_replace(true);
+            let hard = Instant::now() + Duration::from_millis(500);
+            while sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < hard {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
         sh.running.store(false, Ordering::SeqCst);
         sh.stopped.send_replace(true);

@@ -176,3 +176,36 @@ async fn stop_returns_even_if_a_client_never_finishes_the_tls_handshake() {
         .expect("stop() must not hang on a stalled handshake");
     assert!(!h.is_running());
 }
+
+struct Big;
+impl AssetProvider for Big {
+    fn get(&self, _path: &str) -> Option<(String, Vec<u8>)> {
+        Some((
+            "application/octet-stream".into(),
+            vec![0u8; 64 * 1024 * 1024],
+        ))
+    }
+}
+
+#[tokio::test]
+async fn stop_ends_connections_even_when_a_peer_stops_reading() {
+    let disc = Arc::new(InMemoryDiscovery::new(Duration::from_secs(10)));
+    let h = start(RelayConfig::default(), Arc::new(Big), disc)
+        .await
+        .unwrap();
+    // Ask for a huge body and never read it: the server's write blocks.
+    let mut s = TcpStream::connect(h.addr()).await.unwrap();
+    s.write_all(b"GET /big HTTP/1.1\r\nHost: x\r\n\r\n")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(h.open_connections(), 1);
+    tokio::time::timeout(Duration::from_secs(6), h.stop())
+        .await
+        .expect("stop() must not wait forever on a stalled peer");
+    assert_eq!(
+        h.open_connections(),
+        0,
+        "no connection task may outlive stop()"
+    );
+}

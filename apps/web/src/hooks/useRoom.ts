@@ -1,3 +1,4 @@
+import { localModeReady } from "./useLocalMode";
 import {
   ClockService,
   type PresenceNode,
@@ -508,9 +509,14 @@ export function useRoom() {
       }
     });
 
-    void client.connect().then(() => {
-      setState((s) => ({ ...s, serverReachable: true }));
-    });
+    // After a reload a local relay may still be running: point at it before the
+    // first connect, or the failed attempt would race the host's resume.
+    void localModeReady()
+      .then(() => client.connect())
+      .then(() => {
+        setState((s) => ({ ...s, serverReachable: true }));
+      })
+      .catch(() => undefined);
 
     return () => {
       unsub();

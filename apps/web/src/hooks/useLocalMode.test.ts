@@ -1,0 +1,44 @@
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+
+let statusDelayMs = 0;
+const calls: string[] = [];
+mock.module("../lib/tauriBridge", () => ({
+  getLanRelayStatus: async () => {
+    calls.push("status:start");
+    await new Promise((r) => setTimeout(r, statusDelayMs));
+    calls.push("status:done");
+    return { origin: "https://192.168.1.20:8443", hostOrigin: "http://127.0.0.1:51234" };
+  },
+  startLanRelay: async () => ({ origin: "https://192.168.1.20:8443", hostOrigin: "http://127.0.0.1:51234" }),
+  stopLanRelay: async () => undefined,
+}));
+
+const g = globalThis as Record<string, unknown>;
+
+describe("localModeReady (reload restore)", () => {
+  beforeEach(() => {
+    calls.length = 0;
+    g.__TAURI_INTERNALS__ = {};
+    g.location = { protocol: "tauri:", host: "localhost" };
+  });
+
+  test("points signaling at the running relay and only resolves once that is done", async () => {
+    statusDelayMs = 40; // a slow status reply must not let a connect slip through first
+    const { localModeReady } = await import("./useLocalMode");
+    const { getSignalingClient } = await import("../signaling/SignalingClient");
+    const client = getSignalingClient();
+    const urls: string[] = [];
+    const orig = client.setUrl.bind(client);
+    client.setUrl = (u: string) => {
+      urls.push(u);
+      orig(u);
+    };
+    const p = localModeReady();
+    expect(urls).toEqual([]); // not yet: still waiting for the status
+    await p;
+    expect(calls).toEqual(["status:start", "status:done"]);
+    expect(urls).toEqual(["ws://127.0.0.1:51234/ws"]);
+    await localModeReady(); // memoised: no second lookup
+    expect(calls.length).toBe(2);
+  });
+});
