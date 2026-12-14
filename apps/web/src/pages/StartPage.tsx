@@ -1,9 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../brand/BrandLogo";
 import { Button } from "../components/ui/Button";
 import { useRoomContext } from "../hooks/RoomProvider";
-import { useLocalMode } from "../hooks/useLocalMode";
+import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
 import { LocalModeToggle } from "../layout/LocalModeToggle";
 import { getSignalingClient } from "../signaling/SignalingClient";
 
@@ -11,9 +11,28 @@ export function StartPage() {
   const { state, createRoom } = useRoomContext();
   const navigate = useNavigate();
   const local = useLocalMode();
+  // Held from the click until createRoom() takes over, so a second click
+  // cannot send a second room.create while the relay is still starting.
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+
+  async function onCreate() {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    try {
+      if (await local.ensureRelay()) await createRoom();
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }
 
   useEffect(() => {
-    void getSignalingClient().connect();
+    // Warm the socket; a failure surfaces when Create is pressed.
+    void localModeReady()
+      .then(() => getSignalingClient().connect())
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -44,14 +63,10 @@ export function StartPage() {
           <Button
             variant="primary"
             size="lg"
-            disabled={state.status === "connecting"}
-            onClick={() =>
-              void (async () => {
-                if (await local.ensureRelay()) await createRoom();
-              })()
-            }
+            disabled={state.status === "connecting" || starting || local.busy}
+            onClick={() => void onCreate()}
           >
-            {state.status === "connecting" ? "Creating…" : "Create room"}
+            {state.status === "connecting" || starting ? "Creating…" : "Create room"}
           </Button>
           <Link
             to="/join"

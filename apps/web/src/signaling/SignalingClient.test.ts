@@ -1,0 +1,72 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { SignalingClient } from "./SignalingClient";
+
+type Listener = () => void;
+class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
+  static OPEN = 1;
+  static CONNECTING = 0;
+  readyState = 0;
+  binaryType = "";
+  private listeners = new Map<string, Listener[]>();
+  constructor(public url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+  addEventListener(type: string, fn: Listener) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  }
+  close() {
+    this.readyState = 3;
+  }
+  send() {}
+  fire(type: string) {
+    if (type === "open") this.readyState = 1;
+    for (const fn of this.listeners.get(type) ?? []) fn();
+  }
+}
+
+const g = globalThis as unknown as Record<string, unknown>;
+let saved: unknown;
+beforeEach(() => {
+  saved = g.WebSocket;
+  g.WebSocket = FakeWebSocket;
+  g.location = { protocol: "http:", host: "localhost:5173" };
+  FakeWebSocket.instances = [];
+});
+afterEach(() => {
+  g.WebSocket = saved;
+});
+
+describe("SignalingClient socket replacement", () => {
+  test("a late close from the retired socket does not disturb the new one", async () => {
+    const c = new SignalingClient({ url: "ws://old/ws" });
+    void c.connect().catch(() => undefined);
+    const old = FakeWebSocket.instances[0]!;
+    c.setUrl("ws://relay/ws");
+    const p = c.connect();
+    const fresh = FakeWebSocket.instances[1]!;
+    fresh.fire("open");
+    await p;
+    expect(c.connected).toBe(true);
+    old.fire("close"); // arrives after the switch
+    expect(c.connected).toBe(true);
+    expect(FakeWebSocket.instances.length).toBe(2); // no stray reconnect socket
+    c.close();
+  });
+
+  test("switching servers clears the pending reconnect so retries still work", async () => {
+    const c = new SignalingClient({ url: "ws://old/ws", maxBackoffMs: 10 });
+    void c.connect().catch(() => undefined);
+    FakeWebSocket.instances[0]!.fire("close"); // offline: schedules a retry
+    c.setUrl("ws://relay/ws");
+    const p = c.connect();
+    const fresh = FakeWebSocket.instances.at(-1)!;
+    fresh.fire("open");
+    await p;
+    const before = FakeWebSocket.instances.length;
+    fresh.fire("close"); // the relay drops: must schedule a retry
+    await new Promise((r) => setTimeout(r, 400));
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(before);
+    c.close();
+  });
+});

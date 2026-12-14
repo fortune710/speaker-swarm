@@ -24,3 +24,5 @@ async function invoke<T>(cmd: string): Promise<T> {
 export const startLanRelay = (): Promise<RelayInfo> => invoke<RelayInfo>("lan_relay_start");
 export const stopLanRelay = (): Promise<void> => invoke<void>("lan_relay_stop");
 export const getLanRooms = (): Promise<LanRoomInfo[]> => invoke<LanRoomInfo[]>("lan_rooms");
+
+export const getLanRelayStatus = (): Promise<RelayInfo | null> => invoke<RelayInfo | null>("lan_relay_status");

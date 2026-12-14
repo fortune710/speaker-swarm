@@ -74,15 +74,21 @@ export class SignalingClient {
   }
 
   private openSocket(): void {
-    this.ws = new WebSocket(this.url);
-    this.ws.addEventListener("open", () => {
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+    // A retired socket (replaced by setUrl/close) may still fire late events.
+    // Only the current socket may touch connection state or schedule retries.
+    const current = () => this.ws === ws;
+    ws.addEventListener("open", () => {
+      if (!current()) return;
       this.connected = true;
       this.attempt = 0;
       this.settleOpen(true);
       for (const h of this.connectionHandlers) h(true);
     });
-    this.ws.binaryType = "arraybuffer";
-    this.ws.addEventListener("message", (ev) => {
+    ws.binaryType = "arraybuffer";
+    ws.addEventListener("message", (ev) => {
+      if (!current()) return;
       if (typeof ev.data !== "string") {
         for (const h of this.binaryHandlers) h(ev.data as ArrayBuffer);
         return;
@@ -96,7 +102,8 @@ export class SignalingClient {
         // ignore
       }
     });
-    this.ws.addEventListener("close", () => {
+    ws.addEventListener("close", () => {
+      if (!current()) return;
       const wasConnected = this.connected;
       this.connected = false;
       for (const h of this.connectionHandlers) h(false);
@@ -110,7 +117,7 @@ export class SignalingClient {
         this.settleOpen(false, new Error("WebSocket closed"));
       }
     });
-    this.ws.addEventListener("error", () => {
+    ws.addEventListener("error", () => {
       // close handler drives reconnect / failure
     });
   }
@@ -171,8 +178,16 @@ export class SignalingClient {
   close(): void {
     this.intentionalClose = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.ws?.close();
+    // Forget the timer, or every later scheduleReconnect() would bail out.
+    this.reconnectTimer = null;
+    const ws = this.ws;
     this.ws = null;
+    ws?.close();
+    if (this.connected) {
+      this.connected = false;
+      for (const h of this.connectionHandlers) h(false);
+    }
+    this.settleOpen(false, new Error("WebSocket closed"));
   }
 }
 
