@@ -75,7 +75,7 @@ export function StartPage() {
             Join room
           </Link>
         </div>
-        <LocalModeToggle enabled={local.enabled} onChange={(on) => void local.setEnabled(on)} disabled={local.busy} />
+        <LocalModeToggle enabled={local.enabled} onChange={(on) => void local.setEnabled(on)} disabled={local.busy || starting || state.status === "connecting"} />
         {local.error && <p className="mt-3 text-sm text-danger">{local.error}</p>}
         {state.error && (
           <p className="mt-6 text-sm text-danger">
@@ -85,7 +85,8 @@ export function StartPage() {
                 className="ml-2"
                 size="sm"
                 variant="secondary"
-                onClick={() => void createRoom()}
+                disabled={state.status === "connecting" || starting || local.busy}
+                onClick={() => void onCreate()}
               >
                 Retry
               </Button>
