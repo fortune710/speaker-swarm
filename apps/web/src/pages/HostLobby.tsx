@@ -10,6 +10,7 @@ import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
 import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
+import { cloudBase } from "../lib/cloud";
 import { buildJoinUrl } from "../lib/localMode";
 import { useFavorites } from "../lib/hooks/useFavorites";
 import {
@@ -132,7 +133,7 @@ export function HostLobby() {
         joinToken,
         localMode: local.enabled,
         relayOrigin: local.relayOrigin,
-        locationOrigin: window.location.origin,
+        locationOrigin: cloudBase().httpOrigin,
       }),
     [code, joinToken, local.enabled, local.relayOrigin],
   );

@@ -5,6 +5,7 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from "@swarm/core";
+import { cloudBase } from "../lib/cloud";
 
 type Handler = (msg: ServerMessage | AnyMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
@@ -45,8 +46,7 @@ export class SignalingClient {
   private resumeInFlight = false;
 
   constructor(opts: SignalingClientOptions = {}) {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    this.url = opts.url ?? `${proto}//${location.host}/ws`;
+    this.url = opts.url ?? cloudBase().wsUrl;
     this.maxBackoffMs = opts.maxBackoffMs ?? 8000;
   }
 

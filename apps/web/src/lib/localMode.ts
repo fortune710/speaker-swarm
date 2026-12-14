@@ -1,3 +1,4 @@
+import { cloudBase } from "./cloud";
 import { isDesktopOS, type OS } from "./platform";
 
 /** Local (LAN) hosting exists only in the desktop app, never on web or mobile. */
@@ -26,8 +27,7 @@ export function resolveSignalingUrl(a: {
     const proto = url.protocol === "https:" ? "wss:" : "ws:";
     return `${proto}//${url.host}/ws`;
   }
-  const proto = a.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${a.location.host}/ws`;
+  return cloudBase(a.location).wsUrl;
 }
 
 /** Invite / QR link. In local mode a phone with no internet must reach the LAN relay. */

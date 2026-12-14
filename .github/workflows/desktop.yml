@@ -129,6 +129,10 @@ jobs:
       # Build only: no tagName/releaseId, so nothing is published. Unsigned
       # until signing/notarization secrets are added (follow-up).
       - uses: tauri-apps/tauri-action@v0
+        env:
+          # The packaged app is not served by the cloud host, so it needs the
+          # public hostname baked in to reach /ws and build invite links.
+          VITE_SITE_ADDRESS: ${{ secrets.SITE_ADDRESS }}
         with:
           projectPath: apps/desktop
           tauriScript: bun run tauri
