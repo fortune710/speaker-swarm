@@ -1,0 +1,18 @@
+[package]
+name = "swarm-output"
+version = "0.1.0"
+edition = "2021"
+description = "Per-endpoint native audio output (Bluetooth speakers): delay buffers, drift correction, scheduling"
+publish = false
+
+[dependencies]
+thiserror = "1"
+
+[features]
+# Real OS streams through cpal. Off by default so the pure logic builds and tests on
+# any CI runner without ALSA headers; the desktop shell turns it on.
+cpal-backend = ["dep:cpal"]
+
+[dependencies.cpal]
+version = "0.15"
+optional = true
