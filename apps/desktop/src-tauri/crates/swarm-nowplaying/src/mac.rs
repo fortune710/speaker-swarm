@@ -75,7 +75,10 @@ mod tests {
     fn prefers_the_player_that_is_actually_playing() {
         let out = "paused<|>Old<|>A<|>L<|><|>Spotify\nplaying<|>Live<|>B<|>L<|><|>Music\n";
         let np = MacApi::new(Canned(Some(out.into()))).current().unwrap();
-        assert_eq!((np.title.as_str(), np.source_app.as_deref()), ("Live", Some("Music")));
+        assert_eq!(
+            (np.title.as_str(), np.source_app.as_deref()),
+            ("Live", Some("Music"))
+        );
     }
 
     #[test]

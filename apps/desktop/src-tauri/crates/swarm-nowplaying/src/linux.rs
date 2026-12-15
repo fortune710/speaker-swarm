@@ -17,7 +17,10 @@ impl<R: Runner> NowPlayingApi for LinuxApi<R> {
         let fmt = format!(
             "{{{{status}}}}{SEP}{{{{title}}}}{SEP}{{{{artist}}}}{SEP}{{{{album}}}}{SEP}{{{{mpris:artUrl}}}}{SEP}{{{{playerName}}}}"
         );
-        let out = self.runner.run("playerctl", &["--all-players", "metadata", "--format", &fmt])?;
+        let out = self.runner.run(
+            "playerctl",
+            &["--all-players", "metadata", "--format", &fmt],
+        )?;
         crate::parse_players(&out)
     }
 }
@@ -45,7 +48,9 @@ mod tests {
         assert_eq!(calls[0][0], "playerctl");
         assert!(calls[0].contains(&"--all-players".to_string()));
         let fmt = calls[0].last().unwrap();
-        assert!(fmt.contains("{{status}}<|>{{title}}<|>{{artist}}<|>{{album}}<|>{{mpris:artUrl}}<|>{{playerName}}"));
+        assert!(fmt.contains(
+            "{{status}}<|>{{title}}<|>{{artist}}<|>{{album}}<|>{{mpris:artUrl}}<|>{{playerName}}"
+        ));
     }
 
     #[test]

@@ -43,8 +43,34 @@ pub trait Runner: Send {
 /// Parse one line per player: `state<|>title<|>artist<|>album<|>art<|>app`.
 /// Prefers a playing player over a paused one; ignores stopped or malformed lines.
 pub fn parse_players(output: &str) -> Option<NowPlaying> {
-    let _ = output;
-    todo!()
+    let mut paused: Option<NowPlaying> = None;
+    for line in output.lines() {
+        let f: Vec<&str> = line.trim_end_matches('\r').split(SEP).collect();
+        let [state, title, artist, album, art, app] = f[..] else {
+            continue;
+        };
+        let playing = match state.to_ascii_lowercase().as_str() {
+            "playing" => true,
+            "paused" => false,
+            _ => continue,
+        };
+        if title.is_empty() && artist.is_empty() {
+            continue;
+        }
+        let np = NowPlaying {
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.to_string(),
+            artwork: artwork::from_art_url(art),
+            playing,
+            source_app: (!app.is_empty()).then(|| app.to_string()),
+        };
+        if playing {
+            return Some(np);
+        }
+        paused.get_or_insert(np);
+    }
+    paused
 }
 
 #[cfg(test)]
@@ -98,7 +124,11 @@ mod tests {
 
     #[test]
     fn a_playing_player_wins_over_a_paused_one_whatever_the_order() {
-        let out = format!("{}\n{}\n", line("paused", "Old", "A", "Music"), line("playing", "New", "B", "Spotify"));
+        let out = format!(
+            "{}\n{}\n",
+            line("paused", "Old", "A", "Music"),
+            line("playing", "New", "B", "Spotify")
+        );
         let np = parse_players(&out).unwrap();
         assert_eq!((np.title.as_str(), np.playing), ("New", true));
         assert_eq!(np.source_app.as_deref(), Some("Spotify"));
@@ -113,7 +143,11 @@ mod tests {
 
     #[test]
     fn state_names_are_case_insensitive() {
-        assert!(parse_players(&line("Playing", "S", "A", "x")).unwrap().playing);
+        assert!(
+            parse_players(&line("Playing", "S", "A", "x"))
+                .unwrap()
+                .playing
+        );
     }
 
     #[test]
@@ -138,6 +172,9 @@ mod tests {
     #[test]
     fn missing_artist_is_fine() {
         let np = parse_players(&line("playing", "Podcast ep 4", "", "Firefox")).unwrap();
-        assert_eq!((np.title.as_str(), np.artist.as_str()), ("Podcast ep 4", ""));
+        assert_eq!(
+            (np.title.as_str(), np.artist.as_str()),
+            ("Podcast ep 4", "")
+        );
     }
 }

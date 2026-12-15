@@ -15,7 +15,12 @@ impl<A: NowPlayingApi> Tracker<A> {
     /// Ask the OS. Returns `Some(new_value)` only when it differs from the previous answer
     /// (`Some(None)` means everything stopped); `None` means no change.
     pub fn poll(&mut self) -> Option<Option<NowPlaying>> {
-        todo!()
+        let cur = self.api.current();
+        if cur == self.last {
+            return None;
+        }
+        self.last = cur.clone();
+        Some(cur)
     }
 
     /// The most recent answer, for the initial value when the page opens.
