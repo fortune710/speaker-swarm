@@ -1,5 +1,6 @@
 //! One output stream per endpoint, each with its own delay.
 
+use crate::chirp::ChirpMixer;
 use crate::delay::DelayLine;
 use crate::drift::DriftController;
 use crate::resampler::Resampler;
@@ -63,7 +64,12 @@ struct Slot {
     drift: DriftController,
     /// Applies the drift controller's ratio to what is written to this endpoint.
     resampler: Resampler,
+    /// Calibration chirps, mixed in after the delay so the raw device delay is what is measured.
+    chirps: ChirpMixer,
 }
+
+/// `tick` feeds silence only if no frame arrived for this long.
+const TICK_MS: f64 = 20.0;
 
 pub struct Engine<A: OutputApi> {
     api: A,
@@ -74,6 +80,8 @@ pub struct Engine<A: OutputApi> {
     /// Endpoints that vanished while active; announced again when they return.
     lost: Vec<String>,
     pending: Vec<Event>,
+    /// Host time of the last `feed`, so `tick` knows whether capture is running.
+    last_feed_ms: Option<f64>,
 }
 
 impl<A: OutputApi> Engine<A> {
@@ -86,6 +94,7 @@ impl<A: OutputApi> Engine<A> {
             slots: Vec::new(),
             lost: Vec::new(),
             pending: Vec::new(),
+            last_feed_ms: None,
         }
     }
 
@@ -108,6 +117,7 @@ impl<A: OutputApi> Engine<A> {
                 target_ms: 0.0,
                 drift: DriftController::new(0.0),
                 resampler: Resampler::new(self.channels),
+                chirps: ChirpMixer::new(self.rate, self.channels),
             });
         }
         self.slots.extend(opened);
@@ -161,6 +171,7 @@ impl<A: OutputApi> Engine<A> {
     /// filled with silence on the first frame and taken off the delay line, so when sound
     /// plays is unchanged.
     pub fn feed(&mut self, capture_host_ms: f64, now_host_ms: f64, interleaved: &[f32]) {
+        self.last_feed_ms = Some(now_host_ms);
         let frames = interleaved.len() / self.channels;
         let playout = self.playout_delay_ms;
         let rate = self.rate as f64;
@@ -199,6 +210,8 @@ impl<A: OutputApi> Engine<A> {
             if out.is_empty() {
                 continue;
             }
+            // What is written now sounds `target_ms` later (the device queue).
+            slot.chirps.mix(now_host_ms + slot.target_ms, &mut out);
             if let Err(e) = slot.stream.write(&out) {
                 failed.push((slot.id.clone(), e.to_string()));
             }
@@ -207,6 +220,47 @@ impl<A: OutputApi> Engine<A> {
             self.slots.retain(|s| s.id != id);
             self.pending.push(Event::EndpointFailed { id, reason });
         }
+    }
+
+    /// Play a mono calibration chirp through one endpoint so it *sounds* at `sound_at_host_ms`,
+    /// ignoring the endpoint's delay compensation (calibration measures that delay).
+    pub fn play_chirp(
+        &mut self,
+        id: &str,
+        sound_at_host_ms: f64,
+        mono: Vec<f32>,
+    ) -> Result<(), OutputError> {
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| OutputError::NotFound(id.to_string()))?;
+        slot.chirps.schedule(sound_at_host_ms, mono);
+        Ok(())
+    }
+
+    /// Keep the streams moving while system-audio capture is idle, so a chirp can still play.
+    /// Call about every 20 ms; does nothing unless a chirp is waiting and no frame has been
+    /// fed for a while.
+    pub fn tick(&mut self, now_host_ms: f64) {
+        if !self.has_pending_chirps() {
+            return;
+        }
+        let since = match self.last_feed_ms {
+            Some(t) => now_host_ms - t,
+            None => TICK_MS,
+        };
+        if since < TICK_MS {
+            return; // capture is feeding
+        }
+        let frames = ((since.min(100.0)) * self.rate as f64 / 1000.0).round() as usize;
+        let silence = vec![0.0; frames.max(1) * self.channels];
+        self.feed(now_host_ms, now_host_ms, &silence);
+    }
+
+    /// True while any chirp is waiting to play or still playing.
+    pub fn has_pending_chirps(&self) -> bool {
+        self.slots.iter().any(|s| !s.chirps.is_idle())
     }
 
     /// Check for endpoints that appeared or vanished since the last call.
@@ -401,6 +455,118 @@ mod tests {
             .iter()
             .position(|v| *v != 0.0)
             .expect("no sound written")
+    }
+
+    fn feed_silence(e: &mut Engine<MockApi>, from: f64, count: usize) {
+        for i in 0..count {
+            e.feed(from + i as f64, from + i as f64, &[0.0]);
+        }
+    }
+
+    #[test]
+    fn a_chirp_sounds_at_the_requested_time_whatever_the_offset() {
+        for offset in [0.0, 100.0] {
+            let api = MockApi::with(&["a"]);
+            let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+            e.start(&ids(&["a"])).unwrap();
+            e.set_offset_ms("a", offset).unwrap();
+            // sound at t=1500; the device queue holds 100 ms, so it is written at t=1400
+            e.play_chirp("a", 1500.0, vec![0.5]).unwrap();
+            feed_silence(&mut e, 1000.0, 700);
+            let at = first_sound(&api, "a");
+            assert!(
+                (498..=502).contains(&at),
+                "offset {offset}: first sound at {at}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_chirp_is_added_on_top_of_music_that_is_playing() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.play_chirp("a", 1500.0, vec![0.25]).unwrap();
+        for i in 0..700 {
+            e.feed(1000.0 + i as f64, 1000.0 + i as f64, &[0.5]);
+        }
+        let g = api.0.lock().unwrap();
+        assert!(g.written["a"].iter().any(|v| (*v - 0.75).abs() < 1e-6));
+    }
+
+    #[test]
+    fn only_the_named_endpoint_gets_the_chirp() {
+        let api = MockApi::with(&["a", "b"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a", "b"])).unwrap();
+        e.play_chirp("b", 1500.0, vec![0.5]).unwrap();
+        feed_silence(&mut e, 1000.0, 700);
+        let g = api.0.lock().unwrap();
+        assert!(g.written["a"].iter().all(|v| *v == 0.0));
+        assert!(g.written["b"].iter().any(|v| *v != 0.0));
+    }
+
+    #[test]
+    fn a_chirp_for_an_unknown_endpoint_is_an_error() {
+        let mut e = Engine::new(MockApi::with(&["a"]), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        assert!(matches!(
+            e.play_chirp("zzz", 1500.0, vec![0.5]),
+            Err(OutputError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn tick_plays_a_chirp_when_capture_is_idle() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.play_chirp("a", 1100.0, vec![0.5]).unwrap();
+        for i in 0..40 {
+            e.tick(1000.0 + i as f64 * 20.0);
+        }
+        assert!(!e.has_pending_chirps());
+        assert!(api.0.lock().unwrap().written["a"].iter().any(|v| *v != 0.0));
+    }
+
+    #[test]
+    fn tick_leaves_the_streams_alone_when_nothing_is_waiting() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        for i in 0..40 {
+            e.tick(1000.0 + i as f64 * 20.0);
+        }
+        assert!(api
+            .0
+            .lock()
+            .unwrap()
+            .written
+            .get("a")
+            .is_none_or(|v| v.is_empty()));
+    }
+
+    #[test]
+    fn tick_does_not_interfere_while_capture_is_feeding() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.play_chirp("a", 5000.0, vec![0.5]).unwrap();
+        e.feed(1000.0, 1000.0, &[0.0]);
+        let before = api.0.lock().unwrap().written["a"].len();
+        e.tick(1010.0); // capture fed 10 ms ago: still running
+        assert_eq!(api.0.lock().unwrap().written["a"].len(), before);
+    }
+
+    #[test]
+    fn pending_chirps_are_reported_until_they_have_played() {
+        let mut e = Engine::new(MockApi::with(&["a"]), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        assert!(!e.has_pending_chirps());
+        e.play_chirp("a", 1500.0, vec![0.5]).unwrap();
+        assert!(e.has_pending_chirps());
+        feed_silence(&mut e, 1000.0, 700);
+        assert!(!e.has_pending_chirps());
     }
 
     #[test]

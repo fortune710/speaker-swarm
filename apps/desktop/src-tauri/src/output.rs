@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use swarm_capture::packetizer::Frame;
@@ -19,7 +20,12 @@ const CHANNELS: usize = swarm_capture::CHANNELS;
 const DEFAULT_PLAYOUT_MS: f64 = 250.0;
 
 #[derive(Default)]
-pub struct OutputState(Mutex<Option<Engine<CpalApi>>>);
+pub struct OutputState {
+    engine: Mutex<Option<Engine<CpalApi>>>,
+    /// Room clock minus the local clock, as last given by capture (f64 bits). Chirps and idle
+    /// ticks use the same time base as the captured frames.
+    offset_bits: AtomicU64,
+}
 
 #[derive(Serialize, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -55,7 +61,10 @@ pub fn tap(app: &AppHandle, f: &Frame, offset_ms: f64) {
     let Some(state) = app.try_state::<OutputState>() else {
         return;
     };
-    let mut guard = state.0.lock().unwrap();
+    state
+        .offset_bits
+        .store(offset_ms.to_bits(), Ordering::Relaxed);
+    let mut guard = state.engine.lock().unwrap();
     if let Some(engine) = guard.as_mut() {
         let now = swarm_capture::now_ms() + offset_ms;
         engine.feed(f.capture_host_ms + offset_ms, now, &f.samples);
@@ -78,7 +87,7 @@ pub fn output_start(
     if !delay.is_finite() || delay <= 0.0 {
         return Err("playout_delay_ms must be a positive number".into());
     }
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = state.engine.lock().unwrap();
     *guard = None; // closes the previous streams first
     let mut engine = Engine::new(CpalApi::new(), RATE, CHANNELS, delay);
     engine.start(&ids).map_err(|e| e.to_string())?;
@@ -95,7 +104,7 @@ pub fn output_stop(state: State<'_, OutputState>) {
 /// call twice, and safe if a panic poisoned the lock (the app is quitting either way).
 fn clear(state: &OutputState) -> bool {
     state
-        .0
+        .engine
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take()
@@ -120,27 +129,101 @@ pub fn output_set_offset(
     if !offset_ms.is_finite() {
         return Err("offset_ms must be a finite number".into());
     }
-    match state.0.lock().unwrap().as_mut() {
+    match state.engine.lock().unwrap().as_mut() {
         Some(e) => e.set_offset_ms(&id, offset_ms).map_err(|e| e.to_string()),
         None => Err("outputs are not started".into()),
     }
 }
 
+/// The chirp as the web sends it (a subset of the shared `ChirpSpec`).
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ChirpParams {
+    f0: f64,
+    f1: f64,
+    duration_ms: f64,
+    fade_ms: f64,
+    amplitude: f64,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+/// Render the calibration chirp as mono samples, the same signal the browser would play.
+fn render_chirp_pcm(p: &ChirpParams, rate: u32) -> Result<Vec<f32>, String> {
+    use swarm_core::dsp::chirp::{render_chirp, ChirpKind, ChirpSpec};
+    let ok = [p.f0, p.f1, p.duration_ms, p.fade_ms, p.amplitude]
+        .iter()
+        .all(|v| v.is_finite());
+    if !ok || p.f0 <= 0.0 || p.f1 <= 0.0 || !(1.0..=2000.0).contains(&p.duration_ms) {
+        return Err("invalid chirp spec".into());
+    }
+    let kind = if p.kind.as_deref() == Some("golay") {
+        ChirpKind::Golay
+    } else {
+        ChirpKind::LogSweep
+    };
+    let spec = ChirpSpec {
+        kind,
+        f0: p.f0,
+        f1: p.f1,
+        duration_ms: p.duration_ms,
+        fade_ms: p.fade_ms,
+        amplitude: p.amplitude.clamp(0.0, 1.0),
+        golay_order: None,
+    };
+    Ok(render_chirp(&spec, rate as f64))
+}
+
+/// Play the calibration chirp through one speaker, `delay_ms` from now. The speaker's own
+/// delay compensation is not applied: calibration measures that delay.
+#[tauri::command]
+pub fn output_play_chirp(
+    state: State<'_, OutputState>,
+    id: String,
+    delay_ms: f64,
+    spec: ChirpParams,
+) -> Result<(), String> {
+    if !delay_ms.is_finite() || delay_ms < 0.0 {
+        return Err("delay_ms must be zero or more".into());
+    }
+    let pcm = render_chirp_pcm(&spec, RATE)?;
+    let sound_at = host_now(&state) + delay_ms;
+    match state.engine.lock().unwrap().as_mut() {
+        Some(e) => e.play_chirp(&id, sound_at, pcm).map_err(|e| e.to_string()),
+        None => Err("outputs are not started".into()),
+    }
+}
+
+fn host_now(state: &OutputState) -> f64 {
+    swarm_capture::now_ms() + f64::from_bits(state.offset_bits.load(Ordering::Relaxed))
+}
+
 /// Watch for speakers that appear, vanish or fail, and tell the UI.
 pub fn watch(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        let Some(state) = app.try_state::<OutputState>() else {
-            continue;
-        };
-        let events = match state.0.lock().unwrap().as_mut() {
-            Some(e) => e.poll(),
-            None => continue,
-        };
-        for ev in &events {
-            let (kind, mut body) = event_payload(ev);
-            body["kind"] = json!(kind);
-            let _ = app.emit("output://endpoint", body);
+    std::thread::spawn(move || {
+        let mut last_poll = std::time::Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(20));
+            let Some(state) = app.try_state::<OutputState>() else {
+                continue;
+            };
+            let now = host_now(&state);
+            if let Some(e) = state.engine.lock().unwrap().as_mut() {
+                e.tick(now);
+            }
+            if last_poll.elapsed() < Duration::from_secs(1) {
+                continue;
+            }
+            last_poll = std::time::Instant::now();
+            let events = match state.engine.lock().unwrap().as_mut() {
+                Some(e) => e.poll(),
+                None => continue,
+            };
+            for ev in &events {
+                let (kind, mut body) = event_payload(ev);
+                body["kind"] = json!(kind);
+                let _ = app.emit("output://endpoint", body);
+            }
         }
     });
 }
@@ -151,18 +234,70 @@ mod tests {
 
     fn running() -> OutputState {
         let state = OutputState::default();
-        *state.0.lock().unwrap() = Some(Engine::new(CpalApi::new(), RATE, CHANNELS, 250.0));
+        *state.engine.lock().unwrap() = Some(Engine::new(CpalApi::new(), RATE, CHANNELS, 250.0));
         state
+    }
+
+    fn sweep() -> ChirpParams {
+        ChirpParams {
+            f0: 2000.0,
+            f1: 10000.0,
+            duration_ms: 300.0,
+            fade_ms: 5.0,
+            amplitude: 0.8,
+            kind: None,
+        }
+    }
+
+    #[test]
+    fn the_chirp_is_rendered_at_the_engine_rate_and_within_full_scale() {
+        let pcm = render_chirp_pcm(&sweep(), 48_000).unwrap();
+        assert_eq!(pcm.len(), 14_400);
+        assert!(pcm.iter().any(|v| v.abs() > 0.5));
+        assert!(pcm.iter().all(|v| v.abs() <= 0.8 + 1e-6));
+    }
+
+    #[test]
+    fn a_nonsense_chirp_is_refused() {
+        for bad in [
+            ChirpParams {
+                f0: -1.0,
+                ..sweep()
+            },
+            ChirpParams {
+                duration_ms: 0.0,
+                ..sweep()
+            },
+            ChirpParams {
+                duration_ms: 60_000.0,
+                ..sweep()
+            },
+            ChirpParams {
+                amplitude: f64::NAN,
+                ..sweep()
+            },
+        ] {
+            assert!(render_chirp_pcm(&bad, 48_000).is_err());
+        }
+    }
+
+    #[test]
+    fn the_web_sends_camel_case_json() {
+        let p: ChirpParams = serde_json::from_str(
+            r#"{"f0":2000,"f1":10000,"durationMs":300,"fadeMs":5,"amplitude":0.8,"kind":"log_sweep"}"#,
+        )
+        .unwrap();
+        assert_eq!(p.duration_ms, 300.0);
     }
 
     #[test]
     fn stopping_all_outputs_removes_the_engine_and_is_idempotent() {
         let state = running();
-        assert!(state.0.lock().unwrap().is_some());
+        assert!(state.engine.lock().unwrap().is_some());
         assert!(clear(&state), "an engine was running");
-        assert!(state.0.lock().unwrap().is_none());
+        assert!(state.engine.lock().unwrap().is_none());
         assert!(!clear(&state), "second stop is a no-op");
-        assert!(state.0.lock().unwrap().is_none());
+        assert!(state.engine.lock().unwrap().is_none());
     }
 
     #[test]
@@ -175,11 +310,11 @@ mod tests {
         let state = std::sync::Arc::new(running());
         let s2 = state.clone();
         let _ = std::thread::spawn(move || {
-            let _g = s2.0.lock().unwrap();
+            let _g = s2.engine.lock().unwrap();
             panic!("poison");
         })
         .join();
-        assert!(state.0.is_poisoned());
+        assert!(state.engine.is_poisoned());
         assert!(clear(&state));
     }
 

@@ -181,6 +181,7 @@ pub fn run() {
             output::output_start,
             output::output_stop,
             output::output_set_offset,
+            output::output_play_chirp,
             lan_relay_start,
             lan_relay_stop,
             lan_relay_status,

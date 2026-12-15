@@ -81,3 +81,28 @@ target and the two within 25 ms of each other.
   through each speaker and a mic node to report arrival times.
 - The 30-minute skew target (<= 25 ms) has only been checked in simulation.
 - Output streams are closed when the app exits (`output::stop_all`, on `RunEvent::Exit`).
+
+## Calibrating a speaker (DEF-227)
+
+A Bluetooth speaker has no microphone, so the host plays a chirp through it and a microphone
+elsewhere in the room (the host's own, or a phone) hears it.
+
+- The host registers each speaker it plays to as a room node (`ep:<id>`, shown as "Bluetooth speaker"
+  on the map and in the list).
+- During calibration the host's app plays the chirp through that speaker with `output_play_chirp`.
+  The chirp is mixed in after the speaker's delay compensation, so the raw delay is measured.
+- The room takes the smallest confident arrival time among the microphones that heard it (the closest
+  microphone has the least flight time) and sends it back as `latency.state`. The host applies it as that
+  speaker's delay. Only a new measurement replaces the delay, so a manual nudge is not undone.
+- If no microphone heard a speaker the host gets an error saying to allow the microphone or join with a phone.
+- The chirp plays even when system-audio capture is idle (the engine feeds silence in that case).
+
+Not yet done: re-measuring automatically when a speaker comes back after being unplugged (you re-run
+calibration by hand), and the arrival time is not corrected for the distance from the speaker to the
+microphone (about 3 ms per metre), so keep the microphone close for the best result.
+
+## DEF-225 wording
+
+DEF-225 proposed one CoreAudio Aggregate device on macOS. We use one stream per speaker on every OS
+instead, because an Aggregate device cannot delay each member separately. The Linear ticket text still
+describes the Aggregate device and should be updated by whoever owns it.
