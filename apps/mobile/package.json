@@ -8,7 +8,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "prebuild": "expo prebuild",
-    "doctor": "expo-doctor",
+    "doctor": "bunx expo-doctor",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test src"
   },
