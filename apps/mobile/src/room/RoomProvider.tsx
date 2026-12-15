@@ -210,6 +210,12 @@ export function RoomProvider({ children }: PropsWithChildren) {
         seenDisconnect = true;
         // No pongs while offline; room.joined restarts sampling after the resume.
         clockRef.current?.stop();
+        // A join still waiting for room.joined has no resume token, so nothing can
+        // recover it: fail it so the user can retry instead of waiting forever.
+        if (sessionRef.current && !sessionRef.current.resumeToken) {
+          sessionRef.current = undefined;
+          dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+        }
         return;
       }
       // Reconnected mid-session: rejoin with the resume token so the host keeps our slot.
