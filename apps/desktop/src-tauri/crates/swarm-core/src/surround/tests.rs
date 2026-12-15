@@ -34,6 +34,7 @@ fn ctx<'a>(
         intensity: i,
         speed: s,
         enable_mix: mix,
+        energy: None,
     }
 }
 
@@ -336,4 +337,70 @@ fn zone_split_motion_matches_gentle_drift() {
         sample_preset(SurroundPresetId::ZoneSplit, &c),
         sample_preset(SurroundPresetId::GentleDrift, &c)
     );
+}
+
+fn dist(a: Vec2, b: Vec2) -> f64 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+}
+
+fn energy_engine(i: SurroundIntensity, s: SurroundSpeed) -> SurroundEngine {
+    let mut e = SurroundEngine::default();
+    e.set_preset(SurroundPresetId::EnergyReactive);
+    e.set_intensity(i);
+    e.set_speed(s);
+    e.set_enabled(true, 0.0);
+    e
+}
+
+fn energy(level: f64, beat_count: u64) -> Option<EnergyState> {
+    Some(EnergyState { level, beat_count })
+}
+
+#[test]
+fn energy_reactive_rests_in_the_middle_in_silence_or_without_a_reading() {
+    let d = devices();
+    let centre = Vec2::new(2.0, 1.5);
+    let e = energy_engine(SurroundIntensity::Balanced, SurroundSpeed::Medium);
+    for en in [None, energy(0.0, 0)] {
+        let f = e.tick_with_energy(5000.0, &d, en);
+        assert!(dist(f.sound_position, centre) < 1e-6);
+    }
+}
+
+#[test]
+fn energy_reactive_hands_the_emphasis_to_the_next_speaker_on_each_beat() {
+    let d = devices();
+    let e = energy_engine(SurroundIntensity::Dramatic, SurroundSpeed::Medium);
+    let nearest = |beat: u64| {
+        let f = e.tick_with_energy(5000.0, &d, energy(1.0, beat));
+        d.iter()
+            .min_by(|a, b| {
+                dist(f.sound_position, a.position)
+                    .partial_cmp(&dist(f.sound_position, b.position))
+                    .unwrap()
+            })
+            .unwrap()
+            .node_id
+            .clone()
+    };
+    let seq: Vec<String> = (0..5).map(nearest).collect();
+    assert_eq!(seq[0], "a");
+    assert_eq!(seq[1], "b");
+    assert_eq!(seq[2], "c");
+    assert_eq!(seq[3], "d");
+    assert_eq!(seq[4], seq[0]);
+}
+
+#[test]
+fn energy_reactive_reach_grows_with_level_and_intensity() {
+    let d = devices();
+    let centre = Vec2::new(2.0, 1.5);
+    let far = |i, level| {
+        let e = energy_engine(i, SurroundSpeed::Medium);
+        dist(e.tick_with_energy(5000.0, &d, energy(level, 1)).sound_position, centre)
+    };
+    assert!(far(SurroundIntensity::Balanced, 0.2) < far(SurroundIntensity::Balanced, 0.6));
+    assert!(far(SurroundIntensity::Balanced, 0.6) < far(SurroundIntensity::Balanced, 1.0));
+    assert!(far(SurroundIntensity::Subtle, 0.8) < far(SurroundIntensity::Balanced, 0.8));
+    assert!(far(SurroundIntensity::Balanced, 0.8) < far(SurroundIntensity::Dramatic, 0.8));
 }

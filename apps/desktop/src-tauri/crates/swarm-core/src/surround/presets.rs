@@ -21,6 +21,7 @@ pub enum SurroundPresetId {
     GentleDrift,
     RoomOrbit,
     ZoneSplit,
+    EnergyReactive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +57,13 @@ pub fn speed_period_sec(s: SurroundSpeed) -> f64 {
     }
 }
 
+/// What the music is doing, as reported by the host (Energy-Reactive only).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnergyState {
+    pub level: f64,
+    pub beat_count: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct SurroundPresetContext<'a> {
     pub host_time_ms: f64,
@@ -64,6 +72,7 @@ pub struct SurroundPresetContext<'a> {
     pub intensity: SurroundIntensity,
     pub speed: SurroundSpeed,
     pub enable_mix: f64,
+    pub energy: Option<EnergyState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +92,11 @@ pub fn sample_preset(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Surro
         SurroundPresetId::RoomOrbit => room_orbit(ctx),
         // Zone Split moves its mids and highs exactly like Gentle Drift.
         SurroundPresetId::ZoneSplit => gentle_drift(ctx),
+        // RED STUB: Energy-Reactive is implemented in the green commit.
+        SurroundPresetId::EnergyReactive => SurroundPresetSample {
+            position: centroid(ctx.devices),
+            velocity: Vec2::new(0.0, 0.0),
+        },
     }
 }
 

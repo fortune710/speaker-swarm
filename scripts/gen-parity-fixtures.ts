@@ -415,6 +415,32 @@ function surroundCases() {
       });
     }
   }
+  // Energy-Reactive follows the host's reading of the music (level and beat count per tick).
+  for (const [intensity, speed] of [["subtle", "slow"], ["balanced", "medium"], ["dramatic", "dynamic"]] as const) {
+    const eng = new SurroundEngine();
+    eng.setPreset("energy_reactive");
+    eng.setIntensity(intensity);
+    eng.setSpeed(speed);
+    eng.setEnabled(true, 1000);
+    const times = [1000, 1100, 1250, 1500, 2000, 3300, 7300, 30_000, 90_000];
+    const energies = [
+      { level: 0, beatCount: 0 },
+      { level: 0.2, beatCount: 0 },
+      { level: 0.5, beatCount: 1 },
+      { level: 1, beatCount: 2 },
+      { level: 0.8, beatCount: 3 },
+      { level: 0.35, beatCount: 4 },
+      { level: 1, beatCount: 5 },
+      { level: 0.6, beatCount: 11 },
+      { level: 0, beatCount: 12 },
+    ];
+    const frames = times.map((t, k) => eng.tick(t, devices, energies[k]));
+    out.push({
+      name: "engine",
+      input: { presetId: "energy_reactive", intensity, speed, devices, enableAtMs: 1000, times, energies, disableAtMs: 90_500, reverseTimes: [] },
+      expected: { frames, afterReverse: [] },
+    });
+  }
   out.push({ name: "hull", input: { points: devices.map((d) => d.position) }, expected: { hull: convexHull(devices.map((d) => d.position)) } });
   return out;
 }

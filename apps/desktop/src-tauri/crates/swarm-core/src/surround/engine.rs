@@ -91,6 +91,16 @@ impl SurroundEngine {
 
     /// Render one control-rate frame (≥30 Hz recommended).
     pub fn tick(&self, host_time_ms: f64, devices: &[DevicePose]) -> SurroundFrame {
+        self.tick_with_energy(host_time_ms, devices, None)
+    }
+
+    /// Like [`tick`](Self::tick), with the host's reading of the music for Energy-Reactive.
+    pub fn tick_with_energy(
+        &self,
+        host_time_ms: f64,
+        devices: &[DevicePose],
+        _energy: Option<EnergyState>,
+    ) -> SurroundFrame {
         let enable_mix = self.enable_mix(host_time_ms);
         let floor = intensity_params(self.state.intensity).floor;
         let epoch = self.state.epoch_host_ms.unwrap_or(host_time_ms);
@@ -101,6 +111,7 @@ impl SurroundEngine {
             intensity: self.state.intensity,
             speed: self.state.speed,
             enable_mix,
+            energy: None,
         };
         let sample = sample_preset(self.state.preset_id, &ctx);
 

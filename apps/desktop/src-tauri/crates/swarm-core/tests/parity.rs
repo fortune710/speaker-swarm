@@ -665,6 +665,7 @@ fn preset(s: &str) -> SurroundPresetId {
         "noop" => SurroundPresetId::Noop,
         "gentle_drift" => SurroundPresetId::GentleDrift,
         "zone_split" => SurroundPresetId::ZoneSplit,
+        "energy_reactive" => SurroundPresetId::EnergyReactive,
         _ => SurroundPresetId::RoomOrbit,
     }
 }
@@ -728,7 +729,18 @@ fn surround_parity() {
             .iter()
             .zip(c["expected"]["frames"].as_array().unwrap())
         {
-            check_frame(&eng.tick(*t, &devices), e, &format!("{label}@{t}"));
+            let en = i.get("energies").and_then(|v| v.as_array()).map(|a| {
+                let k = fv(&i["times"]).iter().position(|x| x == t).unwrap();
+                EnergyState {
+                    level: f(&a[k]["level"]),
+                    beat_count: a[k]["beatCount"].as_u64().unwrap(),
+                }
+            });
+            check_frame(
+                &eng.tick_with_energy(*t, &devices, en),
+                e,
+                &format!("{label}@{t}"),
+            );
         }
         eng.set_enabled(false, f(&i["disableAtMs"]));
         for (t, e) in fv(&i["reverseTimes"])
