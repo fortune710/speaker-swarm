@@ -99,7 +99,7 @@ impl SurroundEngine {
         &self,
         host_time_ms: f64,
         devices: &[DevicePose],
-        _energy: Option<EnergyState>,
+        energy: Option<EnergyState>,
     ) -> SurroundFrame {
         let enable_mix = self.enable_mix(host_time_ms);
         let floor = intensity_params(self.state.intensity).floor;
@@ -111,7 +111,7 @@ impl SurroundEngine {
             intensity: self.state.intensity,
             speed: self.state.speed,
             enable_mix,
-            energy: None,
+            energy,
         };
         let sample = sample_preset(self.state.preset_id, &ctx);
 

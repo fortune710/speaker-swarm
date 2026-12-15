@@ -92,11 +92,7 @@ pub fn sample_preset(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Surro
         SurroundPresetId::RoomOrbit => room_orbit(ctx),
         // Zone Split moves its mids and highs exactly like Gentle Drift.
         SurroundPresetId::ZoneSplit => gentle_drift(ctx),
-        // RED STUB: Energy-Reactive is implemented in the green commit.
-        SurroundPresetId::EnergyReactive => SurroundPresetSample {
-            position: centroid(ctx.devices),
-            velocity: Vec2::new(0.0, 0.0),
-        },
+        SurroundPresetId::EnergyReactive => energy_reactive(ctx),
     }
 }
 
@@ -118,6 +114,34 @@ pub fn bass_node_ids(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Optio
                 .collect(),
         ),
         _ => None,
+    }
+}
+
+/// Energy-Reactive: the emphasis follows the music. Quiet parts rest in the middle of the room;
+/// louder music reaches toward the speakers with a little drift, and each beat hands the emphasis
+/// to the next speaker. Same maths as `energyReactivePreset` in `@swarm/core`.
+fn energy_reactive(ctx: &SurroundPresetContext) -> SurroundPresetSample {
+    let level = ctx.energy.map_or(0.0, |e| e.level).clamp(0.0, 1.0);
+    let depth = intensity_params(ctx.intensity).depth;
+    let c = centroid(ctx.devices);
+    let drift = gentle_drift(ctx);
+    let active: Vec<&DevicePose> = ctx.devices.iter().filter(|d| d.active).collect();
+    let (mut x, mut y) = (c.x, c.y);
+    if !active.is_empty() {
+        let beat = ctx.energy.map_or(0, |e| e.beat_count) as usize;
+        let target = active[beat % active.len()].position;
+        let reach = level * (0.4 + 0.6 * depth);
+        x += (target.x - c.x) * reach;
+        y += (target.y - c.y) * reach;
+    }
+    // A little drift keeps it alive between beats; it fades with the level.
+    let k = level * 0.3;
+    SurroundPresetSample {
+        position: Vec2::new(
+            x + (drift.position.x - c.x) * k,
+            y + (drift.position.y - c.y) * k,
+        ),
+        velocity: Vec2::new(drift.velocity.x * k, drift.velocity.y * k),
     }
 }
 

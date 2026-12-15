@@ -397,7 +397,11 @@ fn energy_reactive_reach_grows_with_level_and_intensity() {
     let centre = Vec2::new(2.0, 1.5);
     let far = |i, level| {
         let e = energy_engine(i, SurroundSpeed::Medium);
-        dist(e.tick_with_energy(5000.0, &d, energy(level, 1)).sound_position, centre)
+        dist(
+            e.tick_with_energy(5000.0, &d, energy(level, 1))
+                .sound_position,
+            centre,
+        )
     };
     assert!(far(SurroundIntensity::Balanced, 0.2) < far(SurroundIntensity::Balanced, 0.6));
     assert!(far(SurroundIntensity::Balanced, 0.6) < far(SurroundIntensity::Balanced, 1.0));
