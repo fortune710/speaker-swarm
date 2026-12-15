@@ -208,8 +208,10 @@ fn run_with_timeout(
             }
         }
     };
-    let out = reader.join().ok()?;
-    status.filter(|s| s.success()).map(|_| out)
+    // On a timeout, do not wait for the reader: a grandchild of the killed process can keep the
+    // pipe open. The detached thread ends when the pipe closes.
+    let status = status.filter(|s| s.success())?;
+    reader.join().ok().filter(|_| status.success())
 }
 
 #[cfg(all(unix, test))]
