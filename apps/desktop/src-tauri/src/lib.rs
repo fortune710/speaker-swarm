@@ -1,4 +1,5 @@
 mod capture;
+mod nowplaying;
 
 use serde::Serialize;
 use std::net::SocketAddr;
@@ -145,11 +146,13 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(capture::CaptureState::default())
+        .manage(nowplaying::NowPlayingState::new())
         .manage(Lan {
             relay: Mutex::new(None),
             discovery: discovery.clone(),
         })
         .setup(move |app| {
+            nowplaying::watch(app.handle().clone());
             // Tell the UI when the set of LAN rooms changes.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -174,6 +177,8 @@ pub fn run() {
             capture::capture_select_source,
             capture::capture_retry,
             capture::capture_stop,
+            nowplaying::nowplaying_get,
+            nowplaying::nowplaying_set_active,
             lan_relay_start,
             lan_relay_stop,
             lan_relay_status,

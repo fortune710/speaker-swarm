@@ -35,6 +35,12 @@ pub trait NowPlayingApi: Send {
     fn current(&mut self) -> Option<NowPlaying>;
 }
 
+impl NowPlayingApi for Box<dyn NowPlayingApi> {
+    fn current(&mut self) -> Option<NowPlaying> {
+        (**self).current()
+    }
+}
+
 /// Runs a helper program and returns its stdout. A trait so tests need no real programs.
 pub trait Runner: Send {
     fn run(&self, program: &str, args: &[&str]) -> Option<String>;
