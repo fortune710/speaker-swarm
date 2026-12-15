@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- loosely typed wire messages in a test */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { PROTOCOL_VERSION, type AnyMessage } from "@swarm/core";
 import { startServer, type SwarmServer } from "./index";
@@ -77,7 +78,7 @@ describe("virtual Bluetooth speaker endpoints", () => {
   test("a device that joins later is told about the speaker", async () => {
     const { host, join } = await room();
     const first = await join();
-    const added = waitFor(host, (m) => m.type === "presence.delta" && !!m.added?.length && m.added[0].virtual === true);
+    const added = waitFor(host, (m) => m.type === "presence.delta" && !!m.added?.length && m.added[0]?.virtual === true);
     send(host, add);
     await added;
     const late = await join();
