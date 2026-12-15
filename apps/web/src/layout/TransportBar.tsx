@@ -10,6 +10,10 @@ export function TransportBar({
   title,
   subtitle,
   artwork,
+  artworkUrl,
+  paused,
+  sourceLabel,
+  hideFavorite,
   playing,
   positionMs,
   durationMs,
@@ -38,6 +42,10 @@ export function TransportBar({
   title: string;
   subtitle?: string;
   artwork: ArtworkVariant;
+  artworkUrl?: string;
+  paused?: boolean;
+  sourceLabel?: string;
+  hideFavorite?: boolean;
   playing: boolean;
   positionMs: number;
   durationMs: number;
@@ -69,6 +77,10 @@ export function TransportBar({
         title={title}
         subtitle={subtitle}
         artwork={artwork}
+        artworkUrl={artworkUrl}
+        paused={paused}
+        sourceLabel={sourceLabel}
+        hideFavorite={hideFavorite}
         favorite={favorite}
         canFavorite={hasTrack}
         onToggleFavorite={onToggleFavorite}

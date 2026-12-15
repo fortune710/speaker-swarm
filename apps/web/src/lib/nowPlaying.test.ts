@@ -62,3 +62,12 @@ describe("footerTrack", () => {
     expect(call({ os: os({ title: "", artist: "Band" }) }).title).toBe("Band");
   });
 });
+
+describe("canUseNowPlaying", () => {
+  test("is true only for desktop Tauri", async () => {
+    const { canUseNowPlaying } = await import("./nowPlaying");
+    expect(canUseNowPlaying({ isTauri: true, os: "macos" })).toBe(true);
+    expect(canUseNowPlaying({ isTauri: false, os: "macos" })).toBe(false);
+    expect(canUseNowPlaying({ isTauri: true, os: "android" })).toBe(false);
+  });
+});

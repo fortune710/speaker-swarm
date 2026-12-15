@@ -16,9 +16,9 @@ export interface LanRoomInfo {
   port: number;
 }
 
-async function invoke<T>(cmd: string): Promise<T> {
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke: tauriInvoke } = await import("@tauri-apps/api/core");
-  return tauriInvoke<T>(cmd);
+  return tauriInvoke<T>(cmd, args);
 }
 
 export const startLanRelay = (): Promise<RelayInfo> => invoke<RelayInfo>("lan_relay_start");

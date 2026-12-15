@@ -1,4 +1,10 @@
+import { isDesktopOS, type OS } from "./platform";
 import type { NowPlayingInfo } from "./tauriBridge";
+
+/** Reading what the OS plays exists only in the desktop app, never on web or mobile. */
+export function canUseNowPlaying(a: { isTauri: boolean; os: OS }): boolean {
+  return a.isTauri && isDesktopOS(a.os);
+}
 
 export interface FooterTrack {
   title: string;
@@ -22,6 +28,23 @@ export function footerTrack(a: {
   systemAudioLive: boolean;
   localOnly: boolean;
 }): FooterTrack {
-  void a;
-  throw new Error("not implemented");
+  const np = a.systemAudioLive ? a.os : null;
+  if (!np) return { title: a.own.title, subtitle: a.own.subtitle, fromOs: false, paused: false };
+  const titleFromArtist = np.title === "";
+  const title = titleFromArtist ? np.artist : np.title;
+  const parts = [titleFromArtist ? "" : np.artist, np.album].filter((p) => p !== "");
+  return {
+    title,
+    subtitle: parts.length ? parts.join(" · ") : undefined,
+    artworkUrl: safeArtwork(np.artwork, a.localOnly),
+    fromOs: true,
+    paused: !np.playing,
+  };
+}
+
+function safeArtwork(url: string | null, localOnly: boolean): string | undefined {
+  if (!url) return undefined;
+  if (/^data:image\/(png|jpeg);base64,/.test(url)) return url;
+  if (url.startsWith("https://") && !localOnly) return url;
+  return undefined;
 }

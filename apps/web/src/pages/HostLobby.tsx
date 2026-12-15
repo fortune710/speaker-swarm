@@ -10,6 +10,10 @@ import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
 import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
+import { useNowPlaying } from "../hooks/useNowPlaying";
+import { usePlatform } from "../hooks/usePlatform";
+import { useTauriRuntime } from "../hooks/useTauriRuntime";
+import { canUseNowPlaying, footerTrack } from "../lib/nowPlaying";
 import { cloudBase } from "../lib/cloud";
 import { buildJoinUrl } from "../lib/localMode";
 import { useFavorites } from "../lib/hooks/useFavorites";
@@ -126,6 +130,16 @@ export function HostLobby() {
   const joinToken = session?.joinToken ?? "";
 
   const local = useLocalMode();
+  const isTauri = useTauriRuntime();
+  const { os: hostOs } = usePlatform();
+  const systemAudioLive = liveState.live && liveState.source === "system-audio";
+  const osNow = useNowPlaying(canUseNowPlaying({ isTauri, os: hostOs }) && systemAudioLive);
+  const footer = footerTrack({
+    os: osNow,
+    own: { title: trackTitle, subtitle: trackSubtitle },
+    systemAudioLive,
+    localOnly: local.enabled,
+  });
   const joinUrl = useMemo(
     () =>
       buildJoinUrl({
@@ -918,9 +932,13 @@ export function HostLobby() {
         }
         transport={
           <TransportBar
-            title={trackTitle}
-            subtitle={trackSubtitle}
+            title={footer.title}
+            subtitle={footer.subtitle}
             artwork={artwork}
+            artworkUrl={footer.artworkUrl}
+            paused={footer.paused}
+            sourceLabel={footer.fromOs ? (osNow?.sourceApp ?? undefined) : undefined}
+            hideFavorite={footer.fromOs}
             playing={playing}
             positionMs={positionMs}
             durationMs={durationMs}
