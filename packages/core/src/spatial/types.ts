@@ -5,6 +5,8 @@ export interface DevicePose {
   position: Vec2;
   /** False when offline / degraded — excluded from energy redistribution. */
   active: boolean;
+  /** Used by zone presets to decide who plays the bass. */
+  speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
 }
 
 export interface SoundObject {
@@ -23,6 +25,10 @@ export interface NodeMix {
   delayMs: number;
   /** Optional playback rate for Doppler (1 = none). */
   playbackRate: number;
+  /** Bass-band multiplier (Smart Zone Split); absent means 1. */
+  lowGain?: number;
+  /** Mid/high-band multiplier; absent means 1. */
+  highGain?: number;
 }
 
 export interface SpatialMixOptions {

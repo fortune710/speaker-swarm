@@ -73,6 +73,8 @@ export const roomJoinSchema = envelopeBase.extend({
   joinToken: z.string().optional(),
   resumeToken: z.string().optional(),
   displayName: z.string().optional(),
+  /** The device's own guess (from its user agent); the host may override it with `device.set`. */
+  speakerType: speakerTypeSchema.optional(),
 });
 
 export const roomJoinedSchema = envelopeBase.extend({
@@ -382,6 +384,9 @@ const nodeMixSchema = z.object({
   pan: z.number().default(0),
   delayMs: z.number().default(0),
   playbackRate: z.number().default(1),
+  /** Bass / mid-high band multipliers (Smart Zone Split). Absent = both 1. */
+  lowGain: z.number().min(0).max(1).optional(),
+  highGain: z.number().min(0).max(1).optional(),
 });
 
 export const spatialFrameSchema = envelopeBase.extend({
@@ -390,6 +395,29 @@ export const spatialFrameSchema = envelopeBase.extend({
   soundId: z.string().default("primary"),
   position: vec2Schema,
   mixes: z.array(nodeMixSchema),
+});
+
+export const deviceSetSchema = envelopeBase.extend({
+  type: z.literal("device.set"),
+  nodeId: z.string().min(1),
+  muted: z.boolean().optional(),
+  solo: z.boolean().optional(),
+  displayName: z.string().min(1).max(40).optional(),
+  speakerType: speakerTypeSchema.optional(),
+});
+
+export const deviceStateSchema = envelopeBase.extend({
+  type: z.literal("device.state"),
+  devices: z.array(
+    z.object({
+      nodeId: z.string().min(1),
+      muted: z.boolean(),
+      solo: z.boolean(),
+      levelGain: z.number().min(0).max(1),
+      speakerType: speakerTypeSchema.optional(),
+      displayName: z.string().optional(),
+    }),
+  ),
 });
 
 export const throwIntentSchema = envelopeBase.extend({
@@ -505,6 +533,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   endpointAddSchema,
   endpointRemoveSchema,
   surroundSetSchema,
+  deviceSetSchema,
   throwIntentSchema,
   nodeHealthSchema,
   demoPlaySchema,
@@ -542,6 +571,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   latencyStateSchema,
   surroundStateSchema,
   spatialFrameSchema,
+  deviceStateSchema,
   throwStateSchema,
   demoPlaySchema,
   streamStartSchema,
