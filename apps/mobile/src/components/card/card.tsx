@@ -112,6 +112,11 @@ export function Card({
   );
   const ringStyle = useAnimatedStyle(() => ({ opacity: selection.value }));
 
+  const mergedAccessibilityState = {
+    ...accessibilityState,
+    selected,
+    disabled: disabled ?? false,
+  };
   const surface = `rounded-2xl border ${VARIANTS[variant]} ${ROOT_SIZES[size]} ${disabled ? "opacity-50" : ""} ${className}`;
   const ring = (
     <Animated.View
@@ -125,6 +130,7 @@ export function Card({
         <View
           {...(props as ViewProps)}
           ref={ref}
+          accessibilityState={mergedAccessibilityState}
           className={surface}
           style={style}
         >
@@ -143,11 +149,7 @@ export function Card({
           ref={ref}
           accessible
           disabled={disabled}
-          accessibilityState={{
-            ...accessibilityState,
-            selected,
-            disabled: disabled ?? false,
-          }}
+          accessibilityState={mergedAccessibilityState}
           className={surface}
           style={style}
           onPress={onPress}
