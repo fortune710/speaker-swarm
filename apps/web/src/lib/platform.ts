@@ -104,7 +104,18 @@ export const OS_LABEL: Record<OS, string> = {
   unknown: "your device",
 };
 
-// RED STUB: real implementation lands in the green commit.
-export function guessSpeakerType(_nav: NavigatorLike): "phone" | "tablet" | "laptop" {
-  return "laptop";
+/**
+ * Best guess at what kind of speaker a browser is, from its user agent. Zone presets use it to
+ * decide who plays the bass, so an unreadable agent counts as a phone (no bass is the safe side).
+ * The host can override it per device.
+ */
+export function guessSpeakerType(nav: NavigatorLike): "phone" | "tablet" | "laptop" {
+  const ua = nav.userAgent ?? "";
+  if (/ipad/i.test(ua)) return "tablet";
+  if (/iphone|ipod/i.test(ua)) return "phone";
+  if (/android/i.test(ua)) return /mobile/i.test(ua) ? "phone" : "tablet";
+  // iPadOS reports itself as a Mac; only multi-touch gives it away.
+  if (/macintosh|mac os x/i.test(ua) && (nav.maxTouchPoints ?? 0) > 1) return "tablet";
+  if (/windows|macintosh|mac os x|linux|x11|cros/i.test(ua)) return "laptop";
+  return "phone";
 }

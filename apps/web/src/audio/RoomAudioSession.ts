@@ -256,10 +256,25 @@ export class RoomAudioSession {
     applyNodeLatency(this.playback, mine);
   }
 
-  onSpatialFrame(mixes: Array<{ nodeId: string; gain: number; playbackRate?: number }>): void {
+  /** The host's mute / solo / level-match for this device. Independent of surround. */
+  setDeviceGate(gain: number): void {
+    this.engine.mixer.setGate(gain);
+  }
+
+  onSpatialFrame(
+    mixes: Array<{
+      nodeId: string;
+      gain: number;
+      playbackRate?: number;
+      lowGain?: number;
+      highGain?: number;
+    }>,
+  ): void {
     if (!this.localNodeId) return;
     const mine = mixes.find((m) => m.nodeId === this.localNodeId);
     if (!mine) return;
+    // Zone presets split bass from mids/highs on this device; every other preset leaves it a straight wire.
+    this.engine.mixer.setBands(mine.lowGain, mine.highGain);
     const now = this.engine.ctx.currentTime;
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(this.currentMixGain, now);
@@ -368,6 +383,8 @@ export class RoomAudioSession {
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(1, now);
     this.currentMixGain = 1;
+    this.engine.mixer.setBands(undefined, undefined);
+    this.engine.mixer.setGate(1);
   }
 
   dispose(): void {

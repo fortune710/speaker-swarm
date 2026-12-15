@@ -1,6 +1,7 @@
 import { localModeReady } from "./useLocalMode";
 import {
   ClockService,
+  gateFromState,
   type PresenceNode,
   type Role,
   type ServerMessage,
@@ -14,6 +15,7 @@ import { useNodeHealth } from "./useNodeHealth";
 import { mark, getMark } from "../lib/telemetry";
 import { describeRoomClosed } from "../lib/localMode";
 import { getLocalModeState } from "../lib/localModeStore";
+import { guessSpeakerType } from "../lib/platform";
 
 const RESUME_KEY = "swarm.resume";
 
@@ -287,6 +289,12 @@ export function useRoom() {
           };
         });
         break;
+      case "device.state":
+        {
+          const me = sessionRef.current?.nodeId;
+          if (me) audioRef.current?.setDeviceGate(gateFromState(me, msg.devices));
+        }
+        break;
       case "spatial.frame":
         audioRef.current?.onSpatialFrame(msg.mixes);
         setState((s) => ({ ...s, soundPosition: msg.position }));
@@ -511,6 +519,7 @@ export function useRoom() {
           code: resume.code,
           resumeToken: resume.resumeToken,
           joinToken: resume.joinToken,
+          speakerType: guessSpeakerType(navigator),
         });
       } catch {
         // ignore
@@ -579,6 +588,7 @@ export function useRoom() {
           resumeToken:
             resume && resume.code === opts.code ? resume.resumeToken : undefined,
           displayName: opts.displayName,
+          speakerType: guessSpeakerType(navigator),
         });
       } catch {
         setState((s) => ({
@@ -595,6 +605,22 @@ export function useRoom() {
   const setRole = useCallback((nodeId: string, role: "controller" | "node") => {
     clientRef.current.send({ type: "role.set", nodeId, role });
   }, []);
+
+  /** Host-only: mute, solo, rename or retype one speaker. */
+  const setDevice = useCallback(
+    (
+      nodeId: string,
+      patch: {
+        muted?: boolean;
+        solo?: boolean;
+        displayName?: string;
+        speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
+      },
+    ) => {
+      clientRef.current.send({ type: "device.set", nodeId, ...patch });
+    },
+    [],
+  );
 
   const setThrowAllowed = useCallback((throwAllowed: boolean) => {
     clientRef.current.send({ type: "room.permissions", throwAllowed });
@@ -670,6 +696,7 @@ export function useRoom() {
       createRoom,
       joinRoom,
       setRole,
+      setDevice,
       setThrowAllowed,
       leave,
       retryConnect,
@@ -683,6 +710,7 @@ export function useRoom() {
       createRoom,
       joinRoom,
       setRole,
+      setDevice,
       setThrowAllowed,
       leave,
       retryConnect,
