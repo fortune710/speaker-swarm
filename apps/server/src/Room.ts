@@ -313,6 +313,15 @@ export class Room {
     };
   }
 
+  /** The speaker type to render with: the host's choice, else the device's guess, else the endpoint's. */
+  speakerTypeOf(nodeId: string): PresenceNode["speakerType"] {
+    return (
+      this.session.durable.devices?.[nodeId]?.speakerType ??
+      this.clients.get(nodeId)?.speakerGuess ??
+      this.virtualNodes.get(nodeId)?.speakerType
+    );
+  }
+
   /** Does this room know a speaker with this id (connected node or host-driven endpoint)? */
   hasNode(nodeId: string): boolean {
     return this.clients.has(nodeId) || this.virtualNodes.has(nodeId);

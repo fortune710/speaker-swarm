@@ -101,14 +101,15 @@ export class SurroundEngine {
     const floor = INTENSITY_PARAMS[this.state.intensity].floor;
     const preset = PRESETS[this.state.presetId] ?? PRESETS.noop;
     const epoch = this.state.epochHostMs ?? hostTimeMs;
-    const sample = preset.sample({
+    const ctx = {
       hostTimeMs,
       epochHostMs: epoch,
       devices,
       intensity: this.state.intensity,
       speed: this.state.speed,
       enableMix,
-    });
+    };
+    const sample = preset.sample(ctx);
 
     const active = devices.filter((d) => d.active);
     const effectiveFloor =
@@ -144,6 +145,23 @@ export class SurroundEngine {
     if (enableMix < 1) {
       for (const m of mixes) {
         m.gain = m.gain * enableMix + flat * (1 - enableMix);
+      }
+    }
+
+    if (preset.zones) {
+      const zones = preset.zones(ctx);
+      const activeIds = new Set(active.map((d) => d.nodeId));
+      let bass = zones.bassNodeIds.filter((id) => activeIds.has(id));
+      // If nobody can carry bass, everybody does: the low end must never vanish from the room.
+      if (bass.length === 0) bass = [...activeIds];
+      const bassSet = new Set(bass);
+      // Equal-power split of the bass between its speakers; steady, it does not swing.
+      const bassGain = 1 / Math.sqrt(bass.length);
+      for (const m of mixes) {
+        const low = bassSet.has(m.nodeId) ? bassGain : 0;
+        // Fade in from the flat mix, like the broadband gain does, so toggling never jumps.
+        m.lowGain = low * enableMix + flat * (1 - enableMix);
+        m.highGain = m.gain;
       }
     }
 

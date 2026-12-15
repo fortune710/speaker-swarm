@@ -56,7 +56,7 @@ export interface RoomDurableState {
   >;
   surround: {
     enabled: boolean;
-    presetId: "noop" | "gentle_drift" | "room_orbit";
+    presetId: "noop" | "gentle_drift" | "room_orbit" | "zone_split";
     intensity: "subtle" | "balanced" | "dramatic";
     speed: "slow" | "medium" | "dynamic";
     /** 0 is a valid epoch; use 0 when unset for wire compat. */

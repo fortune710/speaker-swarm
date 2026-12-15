@@ -275,11 +275,13 @@ export class RoomAudioSession {
     if (!mine) return;
     // Zone presets split bass from mids/highs on this device; every other preset leaves it a straight wire.
     this.engine.mixer.setBands(mine.lowGain, mine.highGain);
+    // Band gains are absolute, so with a split active the broadband gain stays out of the way.
+    const gain = mine.lowGain !== undefined || mine.highGain !== undefined ? 1 : mine.gain;
     const now = this.engine.ctx.currentTime;
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(this.currentMixGain, now);
-    this.engine.gain.gain.linearRampToValueAtTime(mine.gain, now + 0.05);
-    this.currentMixGain = mine.gain;
+    this.engine.gain.gain.linearRampToValueAtTime(gain, now + 0.05);
+    this.currentMixGain = gain;
   }
 
   async onThrowState(msg: {

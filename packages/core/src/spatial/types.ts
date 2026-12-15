@@ -25,9 +25,9 @@ export interface NodeMix {
   delayMs: number;
   /** Optional playback rate for Doppler (1 = none). */
   playbackRate: number;
-  /** Bass-band multiplier (Smart Zone Split); absent means 1. */
+  /** Absolute bass-band gain (Smart Zone Split). When set, it and `highGain` replace `gain`. */
   lowGain?: number;
-  /** Mid/high-band multiplier; absent means 1. */
+  /** Absolute mid/high-band gain. */
   highGain?: number;
 }
 

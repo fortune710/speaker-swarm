@@ -366,10 +366,12 @@ export const delayTrimSchema = envelopeBase.extend({
   delayTrimMs: z.number().finite().min(-50).max(50),
 });
 
+export const surroundPresetIdSchema = z.enum(["noop", "gentle_drift", "room_orbit", "zone_split"]);
+
 export const surroundSetSchema = envelopeBase.extend({
   type: z.literal("surround.set"),
   enabled: z.boolean().optional(),
-  presetId: z.enum(["noop", "gentle_drift", "room_orbit"]).optional(),
+  presetId: surroundPresetIdSchema.optional(),
   intensity: z.enum(["subtle", "balanced", "dramatic"]).optional(),
   speed: z.enum(["slow", "medium", "dynamic"]).optional(),
 });
@@ -377,7 +379,7 @@ export const surroundSetSchema = envelopeBase.extend({
 export const surroundStateSchema = envelopeBase.extend({
   type: z.literal("surround.state"),
   enabled: z.boolean(),
-  presetId: z.enum(["noop", "gentle_drift", "room_orbit"]),
+  presetId: surroundPresetIdSchema,
   intensity: z.enum(["subtle", "balanced", "dramatic"]),
   speed: z.enum(["slow", "medium", "dynamic"]),
   epochHostMs: z.number(),
@@ -389,7 +391,10 @@ const nodeMixSchema = z.object({
   pan: z.number().default(0),
   delayMs: z.number().default(0),
   playbackRate: z.number().default(1),
-  /** Bass / mid-high band multipliers (Smart Zone Split). Absent = both 1. */
+  /**
+   * Absolute bass and mid/high band gains (Smart Zone Split). When present they replace `gain`;
+   * absent means one broadband `gain`.
+   */
   lowGain: z.number().min(0).max(1).optional(),
   highGain: z.number().min(0).max(1).optional(),
 });

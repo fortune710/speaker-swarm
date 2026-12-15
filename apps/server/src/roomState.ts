@@ -507,6 +507,7 @@ export class RoomSessionController {
       nodeId: n.nodeId,
       position: n.position,
       active: Boolean(this.room.get(n.nodeId)),
+      speakerType: this.room.speakerTypeOf(n.nodeId),
     }));
     const placedIds = new Set(placed.map((n) => n.nodeId));
     const fallback = placed.length
@@ -517,7 +518,12 @@ export class RoomSessionController {
       : { x: 0, y: 0 };
     for (const p of this.room.presenceList()) {
       if (placedIds.has(p.nodeId)) continue;
-      devices.push({ nodeId: p.nodeId, position: { ...fallback }, active: true });
+      devices.push({
+        nodeId: p.nodeId,
+        position: { ...fallback },
+        active: true,
+        speakerType: this.room.speakerTypeOf(p.nodeId),
+      });
     }
     return devices;
   }

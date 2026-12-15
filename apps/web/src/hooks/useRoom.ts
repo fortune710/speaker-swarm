@@ -37,7 +37,7 @@ export interface LayoutNodeState {
 
 export interface SurroundUiState {
   enabled: boolean;
-  presetId: "noop" | "gentle_drift" | "room_orbit";
+  presetId: "noop" | "gentle_drift" | "room_orbit" | "zone_split";
   intensity: "subtle" | "balanced" | "dramatic";
   speed: "slow" | "medium" | "dynamic";
   epochHostMs: number;

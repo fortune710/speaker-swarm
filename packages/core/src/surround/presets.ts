@@ -52,7 +52,18 @@ export interface SurroundPreset {
   readonly id: SurroundPresetId;
   readonly label: string;
   sample(ctx: SurroundPresetContext): SurroundPresetSample;
+  /**
+   * Zone presets split the sound into a bass band and a mid/high band and choose who plays the
+   * bass. Presets without it send one broadband gain per node, exactly as before.
+   */
+  zones?(ctx: SurroundPresetContext): { bassNodeIds: string[] };
 }
+
+/** Speaker types that can reproduce bass (phones and tablets cannot). */
+export const BASS_CAPABLE: ReadonlySet<NonNullable<DevicePose["speakerType"]>> = new Set([
+  "laptop",
+  "bluetooth_speaker",
+]);
 
 /** Sample no-op preset — holds emphasis at room centroid. */
 export const noopPreset: SurroundPreset = {
@@ -116,11 +127,19 @@ export const roomOrbitPreset: SurroundPreset = {
   },
 };
 
-// RED STUB: zones() lands in the green commit.
+/**
+ * Smart Zone Split: bass stays put on the speakers that can carry it (laptops, Bluetooth
+ * speakers) while mids and highs drift across every speaker with Gentle Drift motion.
+ */
 export const zoneSplitPreset: SurroundPreset = {
   id: "zone_split",
   label: "Smart Zone Split",
   sample: (ctx) => gentleDriftPreset.sample(ctx),
+  zones: (ctx) => ({
+    bassNodeIds: ctx.devices
+      .filter((d) => d.active && d.speakerType !== undefined && BASS_CAPABLE.has(d.speakerType))
+      .map((d) => d.nodeId),
+  }),
 };
 
 export const PRESETS: Record<SurroundPresetId, SurroundPreset> = {
