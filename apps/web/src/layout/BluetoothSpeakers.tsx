@@ -1,15 +1,11 @@
-import { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
-import { usePlatform } from "../hooks/usePlatform";
-import { useTauriRuntime } from "../hooks/useTauriRuntime";
-import { canUseNativeOutput } from "../lib/nativeOutput";
-import type { SignalingClient } from "../signaling/SignalingClient";
+import type { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
 import { BluetoothSpeakersPanel } from "./BluetoothSpeakersPanel";
 
-/** Connects the panel to the desktop output commands. Inert outside the desktop app. */
-export function BluetoothSpeakers({ client }: { client?: SignalingClient }) {
-  const isTauri = useTauriRuntime();
-  const { os } = usePlatform();
-  const s = useBluetoothSpeakers(canUseNativeOutput({ isTauri, os }), client);
+/**
+ * The panel for the desktop Bluetooth speakers. The state lives in `useBluetoothSpeakers`,
+ * called from a component that stays mounted, so opening Settings does not stop playback.
+ */
+export function BluetoothSpeakers({ speakers: s }: { speakers: ReturnType<typeof useBluetoothSpeakers> }) {
   return (
     <BluetoothSpeakersPanel
       endpoints={s.endpoints}

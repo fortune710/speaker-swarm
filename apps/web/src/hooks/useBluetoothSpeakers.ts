@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SignalingClient } from "../signaling/SignalingClient";
 import { freshOffsets } from "../lib/endpointCalibration";
+import { OutputSession } from "../lib/outputSession";
 import { setOwnedEndpoints } from "../lib/ownedEndpoints";
 import {
   listOutputEndpoints,
@@ -12,63 +13,98 @@ import {
 } from "../lib/tauriBridge";
 
 const REFRESH_MS = 3000;
+const DEFAULT_PLAYOUT_MS = 250;
 
-/** State for the desktop Bluetooth speakers panel. Does nothing unless `enabled`. */
-export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient) {
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * State for the desktop Bluetooth speakers panel. Does nothing unless `enabled`.
+ * Call it from a component that stays mounted (it owns the open speaker streams).
+ */
+export function useBluetoothSpeakers(
+  enabled: boolean,
+  client?: SignalingClient,
+  playoutDelayMs: number = DEFAULT_PLAYOUT_MS,
+) {
   const [endpoints, setEndpoints] = useState<OutputEndpoint[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [offsets, setOffsets] = useState<Record<string, number>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const runningRef = useRef(false);
-  const playingIds = useRef<string[]>([]);
+  const endpointsRef = useRef(endpoints);
+  endpointsRef.current = endpoints;
+  const offsetsRef = useRef(offsets);
+  offsetsRef.current = offsets;
   const seenStamps = useRef<Record<string, number | undefined>>({});
 
-  /** Tell the room about the speakers we play to, so they appear on the map and can be calibrated. */
-  const announce = useCallback(
-    (ids: string[]) => {
-      if (!client) return;
-      for (const id of ids) {
-        const name = endpointsRef.current.find((e) => e.id === id)?.name ?? id;
-        client.send({ type: "endpoint.add", endpointId: id, displayName: name, speakerType: "bluetooth_speaker" });
-      }
-    },
-    [client],
-  );
-  const withdraw = useCallback(
-    (ids: string[]) => {
-      if (!client) return;
-      for (const id of ids) client.send({ type: "endpoint.remove", endpointId: id });
-    },
+  const session = useMemo(
+    () =>
+      new OutputSession({
+        start: (ids, ms) => startOutputs(ids, ms),
+        stop: () => stopOutputs(),
+        setOffset: (id, ms) => setOutputOffset(id, ms),
+        announce: (ids) => {
+          if (!client) return;
+          for (const id of ids) {
+            const name = endpointsRef.current.find((e) => e.id === id)?.name ?? id;
+            client.send({ type: "endpoint.add", endpointId: id, displayName: name, speakerType: "bluetooth_speaker" });
+          }
+        },
+        withdraw: (ids) => {
+          if (!client) return;
+          for (const id of ids) client.send({ type: "endpoint.remove", endpointId: id });
+        },
+        setOwned: setOwnedEndpoints,
+      }),
     [client],
   );
 
-  // Measured delays come back from the room as latency.state; apply them to the speakers.
+  // The owner going away (or the room connection being replaced) closes the streams.
+  useEffect(() => () => session.dispose(), [session]);
+
+  // Measured delays come back from the room as latency.state. A delay counts as applied, and its
+  // measurement as used, only once the desktop app accepted it.
   useEffect(() => {
     if (!enabled || !client) return;
     const offMsg = client.onMessage((m) => {
-      if (m.type !== "latency.state" || playingIds.current.length === 0) return;
-      const { offsets: next, seen } = freshOffsets(m.nodes, playingIds.current, seenStamps.current);
-      seenStamps.current = seen;
-      if (Object.keys(next).length === 0) return;
-      setOffsets((o) => ({ ...o, ...next }));
-      for (const [id, ms] of Object.entries(next)) void setOutputOffset(id, ms).catch(() => undefined);
+      if (m.type !== "latency.state" || !session.running) return;
+      const { offsets: next, seen } = freshOffsets(m.nodes, session.playing, seenStamps.current);
+      for (const [id, ms] of Object.entries(next)) {
+        session
+          .setOffset(id, ms)
+          .then(() => {
+            seenStamps.current = { ...seenStamps.current, [id]: seen[id] };
+            setOffsets((o) => ({ ...o, [id]: ms }));
+            setError(null);
+          })
+          .catch((e) => setError(`Couldn't apply the measured delay: ${messageOf(e)}`));
+      }
     });
     // After a reconnect the room may have forgotten our speakers: announce them again.
     const offConn = client.onConnection((up) => {
-      if (up && runningRef.current) announce(playingIds.current);
+      if (up) session.reannounce();
     });
     return () => {
       offMsg();
       offConn();
     };
-  }, [enabled, client, announce]);
+  }, [enabled, client, session]);
+
+  // A new room playout delay restarts the speakers so they follow the same schedule.
+  const lastPlayout = useRef(playoutDelayMs);
+  useEffect(() => {
+    if (lastPlayout.current === playoutDelayMs) return;
+    lastPlayout.current = playoutDelayMs;
+    session
+      .setPlayout(playoutDelayMs, offsetsRef.current)
+      .catch((e) => setError(`Couldn't follow the new playout delay: ${messageOf(e)}`));
+  }, [playoutDelayMs, session]);
 
   const refresh = useCallback(async () => {
     try {
       setEndpoints(await listOutputEndpoints());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(messageOf(e));
     }
   }, []);
 
@@ -89,16 +125,8 @@ export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient)
       cancelled = true;
       clearInterval(t);
       off?.();
-      if (runningRef.current) {
-        void stopOutputs();
-        withdraw(playingIds.current);
-        setOwnedEndpoints([]);
-      }
     };
-  }, [enabled, refresh, withdraw]);
-
-  const endpointsRef = useRef(endpoints);
-  endpointsRef.current = endpoints;
+  }, [enabled, refresh]);
 
   const toggle = useCallback((id: string) => {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -107,39 +135,39 @@ export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient)
   const start = useCallback(async () => {
     setError(null);
     try {
-      await startOutputs(selected);
-      for (const id of selected) await setOutputOffset(id, offsets[id] ?? 0);
-      runningRef.current = true;
-      playingIds.current = [...selected];
-      setOwnedEndpoints(selected);
-      announce(selected);
-      setRunning(true);
+      await session.start(selected, offsetsRef.current, playoutDelayMs);
+      setRunning(session.running);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setRunning(false);
+      setError(messageOf(e));
     }
-  }, [selected, offsets, announce]);
+  }, [session, selected, playoutDelayMs]);
 
   const stop = useCallback(async () => {
-    await stopOutputs();
-    runningRef.current = false;
-    withdraw(playingIds.current);
-    playingIds.current = [];
-    seenStamps.current = {};
-    setOwnedEndpoints([]);
-    setRunning(false);
-  }, [withdraw]);
+    try {
+      await session.stop();
+    } finally {
+      seenStamps.current = {};
+      setRunning(false);
+    }
+  }, [session]);
 
+  // Only a delay the app accepted is shown; a refused nudge leaves the old value and says why.
   const setOffset = useCallback(
     async (id: string, ms: number) => {
-      setOffsets((o) => ({ ...o, [id]: ms }));
-      if (!runningRef.current) return;
+      if (!session.running) {
+        setOffsets((o) => ({ ...o, [id]: ms }));
+        return;
+      }
       try {
-        await setOutputOffset(id, ms);
+        await session.setOffset(id, ms);
+        setOffsets((o) => ({ ...o, [id]: ms }));
+        setError(null);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(messageOf(e));
       }
     },
-    [],
+    [session],
   );
 
   return { endpoints, selected, offsets, running, error, toggle, start, stop, setOffset };
