@@ -146,6 +146,17 @@ impl<A: OutputApi> Engine<A> {
         self.slots.iter().map(|s| s.id.clone()).collect()
     }
 
+    /// RED STUB: applying the mix lands in the green commit.
+    pub fn set_mix(
+        &mut self,
+        _id: &str,
+        _gain: f32,
+        _low: Option<f32>,
+        _high: Option<f32>,
+    ) -> Result<(), OutputError> {
+        Ok(())
+    }
+
     pub fn offset_ms(&self, id: &str) -> Option<f64> {
         self.slots.iter().find(|s| s.id == id).map(|s| s.offset_ms)
     }
@@ -575,6 +586,61 @@ mod tests {
                 "offset {offset}: first sound at {at}"
             );
         }
+    }
+
+    #[test]
+    fn setting_a_mix_for_an_unknown_endpoint_is_refused() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api, RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        assert_eq!(
+            e.set_mix("nope", 0.0, None, None),
+            Err(OutputError::NotFound("nope".into()))
+        );
+        assert!(e.set_mix("a", 0.5, None, None).is_ok());
+    }
+
+    #[test]
+    fn muting_one_endpoint_silences_it_and_leaves_its_neighbour_alone() {
+        let api = MockApi::with(&["a", "b"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a", "b"])).unwrap();
+        e.set_mix("a", 0.0, None, None).unwrap();
+        for i in 0..800 {
+            e.feed(1000.0 + i as f64, 1000.0 + i as f64, &[0.5]);
+        }
+        let g = api.0.lock().unwrap();
+        let a = &g.written["a"];
+        let b = &g.written["b"];
+        assert!(a[a.len() - 100..].iter().all(|v| v.abs() < 1e-6), "a is silent");
+        assert!(b[b.len() - 100..].iter().all(|v| (*v - 0.5).abs() < 1e-6), "b still plays");
+    }
+
+    #[test]
+    fn a_band_split_reaches_the_sound_written_to_the_endpoint() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), 48_000, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.set_mix("a", 1.0, Some(0.0), Some(1.0)).unwrap();
+        // A constant (0 Hz, pure bass) signal must be removed once the bass band is off.
+        for i in 0..200 {
+            e.feed(1000.0 + i as f64 * 10.0, 1000.0 + i as f64 * 10.0, &vec![0.5; 480]);
+        }
+        let g = api.0.lock().unwrap();
+        let a = &g.written["a"];
+        assert!(a[a.len() - 200..].iter().all(|v| v.abs() < 0.01), "bass is gone");
+    }
+
+    #[test]
+    fn a_calibration_chirp_is_not_muted_along_with_the_speaker() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.set_mix("a", 0.0, None, None).unwrap();
+        e.play_chirp("a", 1500.0, vec![0.25]).unwrap();
+        feed_silence(&mut e, 1000.0, 700);
+        let g = api.0.lock().unwrap();
+        assert!(g.written["a"].iter().any(|v| (*v - 0.25).abs() < 1e-6), "chirp still sounds");
     }
 
     #[test]

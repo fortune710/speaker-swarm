@@ -10,6 +10,7 @@ pub mod delay;
 pub mod drift;
 pub mod engine;
 pub mod format;
+pub mod mix;
 pub mod os_transport;
 pub mod resampler;
 pub mod schedule;

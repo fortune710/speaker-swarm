@@ -36,6 +36,7 @@ import {
   estimateOutputLatencyMs,
   flickTargetDevice,
   hostMsToContextTime,
+  lr4Coefficients,
   launchThrow,
   parabolicRefine,
   pickFirstStrongPeak,
@@ -397,7 +398,19 @@ write("solver", solverCases());
 write("spatial", spatialCases());
 write("trajectory", trajectoryCases());
 write("slew", slewCases());
+// ------------------------------------------------------------- crossover
+function crossoverCases() {
+  return [48000, 44100, 96000].flatMap((fs) =>
+    [120, 160, 200].map((fc) => ({
+      name: "lr4",
+      input: { fc, fs },
+      expected: lr4Coefficients(fc, fs),
+    })),
+  );
+}
+
 write("surround", surroundCases());
+write("crossover", crossoverCases());
 if (CHECK) {
   if (drift.length > 0) {
     console.error(`Parity fixtures are out of date with the TS core (${drift.length} mismatches):`);
