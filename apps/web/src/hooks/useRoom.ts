@@ -16,6 +16,7 @@ import { mark, getMark } from "../lib/telemetry";
 import { describeRoomClosed } from "../lib/localMode";
 import { getLocalModeState } from "../lib/localModeStore";
 import { guessSpeakerType } from "../lib/platform";
+import { nativeMix } from "../lib/nativeMixSingleton";
 
 const RESUME_KEY = "swarm.resume";
 
@@ -294,9 +295,11 @@ export function useRoom() {
           const me = sessionRef.current?.nodeId;
           if (me) audioRef.current?.setDeviceGate(gateFromState(me, msg.devices));
         }
+        nativeMix.onDeviceState(msg.devices);
         break;
       case "spatial.frame":
         audioRef.current?.onSpatialFrame(msg.mixes);
+        nativeMix.onSpatialFrame(msg.mixes);
         setState((s) => ({ ...s, soundPosition: msg.position }));
         break;
       case "throw.state":
@@ -415,6 +418,7 @@ export function useRoom() {
         clockRef.current?.stop();
         calibRef.current?.onCancel();
         audioRef.current?.stopAll();
+        nativeMix.reset();
         setState((s) => ({
           ...s,
           status: "error",
@@ -642,6 +646,7 @@ export function useRoom() {
     pendingThrowAck.current = null;
     clockRef.current?.stop();
     audioRef.current?.stopAll();
+    nativeMix.reset();
     setState((s) => ({
       status: "idle",
       nodes: [],

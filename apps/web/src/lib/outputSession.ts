@@ -104,6 +104,9 @@ export class OutputSession {
       const ids = [...this.ids];
       await this.deps.start(ids, playoutMs);
       for (const id of ids) await this.deps.setOffset(id, offsets[id] ?? 0);
+      // A restart builds fresh streams at default settings; publishing ownership again makes
+      // the room's mute / level / surround state be applied to them.
+      this.deps.setOwned(ids);
     });
   }
 

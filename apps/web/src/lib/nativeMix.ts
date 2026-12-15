@@ -8,6 +8,9 @@ interface Mix {
   high?: number;
 }
 
+/** After a failed update, wait this long before trying that speaker again. */
+const RETRY_AFTER_MS = 1000;
+
 /** Changes smaller than this are not worth an IPC call (frames arrive ~30 times a second). */
 const EPSILON = 0.005;
 
@@ -23,6 +26,7 @@ export class NativeMixSync {
   private devices: readonly DeviceStateEntry[] = [];
   private frame = new Map<string, { gain: number; low?: number; high?: number }>();
   private sent = new Map<string, Mix>();
+  private failedAt = new Map<string, number>();
 
   constructor(
     private readonly set: SetOutputMix,
@@ -50,6 +54,14 @@ export class NativeMixSync {
     this.devices = [];
     this.frame.clear();
     this.sent.clear();
+    this.failedAt.clear();
+  }
+
+  /** Send the current state again, e.g. just after the outputs started. */
+  refresh(): void {
+    this.sent.clear();
+    this.failedAt.clear();
+    this.push();
   }
 
   private push(): void {
@@ -63,9 +75,15 @@ export class NativeMixSync {
         ? { gain: gate, low: f.low, high: f.high }
         : { gain: gate * (f?.gain ?? 1) };
       if (!changed(this.sent.get(id), next)) continue;
+      const failed = this.failedAt.get(id);
+      if (failed !== undefined && this.now() - failed < RETRY_AFTER_MS) continue;
       this.sent.set(id, next);
-      // The speaker may have just unplugged; the output engine reports that on its own channel.
-      void this.set(id, next.gain, next.low, next.high).catch(() => undefined);
+      // The speaker may have just unplugged, or the outputs not started yet: forget what we
+      // "sent" so it is tried again after a pause, without hammering a dead speaker every frame.
+      void this.set(id, next.gain, next.low, next.high).catch(() => {
+        if (this.sent.get(id) === next) this.sent.delete(id);
+        this.failedAt.set(id, this.now());
+      });
     }
   }
 }

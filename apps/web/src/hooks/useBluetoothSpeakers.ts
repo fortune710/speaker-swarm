@@ -3,6 +3,7 @@ import type { SignalingClient } from "../signaling/SignalingClient";
 import { freshOffsets } from "../lib/endpointCalibration";
 import { OutputSession } from "../lib/outputSession";
 import { setOwnedEndpoints } from "../lib/ownedEndpoints";
+import { nativeMix } from "../lib/nativeMixSingleton";
 import {
   listOutputEndpoints,
   onOutputEndpointEvent,
@@ -54,7 +55,11 @@ export function useBluetoothSpeakers(
           if (!client) return;
           for (const id of ids) client.send({ type: "endpoint.remove", endpointId: id });
         },
-        setOwned: setOwnedEndpoints,
+        setOwned: (ids) => {
+          setOwnedEndpoints(ids);
+          // New speakers should immediately take on the room's mute / level / surround state.
+          nativeMix.refresh();
+        },
       }),
     [client],
   );
