@@ -12,20 +12,75 @@ pub const MAX_SOURCE_DIM: u32 = 4096;
 /// PNG or JPEG bytes as a `data:` URL, shrunk to fit `MAX_ARTWORK_DIM`. Anything that is not a
 /// valid PNG or JPEG, or is too large to decode safely, is `None`.
 pub fn data_url(bytes: &[u8]) -> Option<String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::sync::Mutex;
+
+    // The footer polls every 2 s and the same cover comes back each time; decoding and
+    // resizing it again would burn CPU for nothing. Remember the last answer.
+    static LAST: Mutex<Option<(u64, Option<String>)>> = Mutex::new(None);
+    let mut h = DefaultHasher::new();
+    bytes.hash(&mut h);
+    let key = h.finish();
+    if let Some((k, v)) = LAST.lock().ok()?.as_ref() {
+        if *k == key {
+            return v.clone();
+        }
+    }
+    let out = shrink(bytes);
+    if let Ok(mut g) = LAST.lock() {
+        *g = Some((key, out.clone()));
+    }
+    out
+}
+
+fn shrink(bytes: &[u8]) -> Option<String> {
     use base64::Engine;
-    if bytes.is_empty() || bytes.len() > MAX_ARTWORK_BYTES {
+    use image::codecs::jpeg::JpegEncoder;
+    use image::{ImageFormat, ImageReader, Limits};
+    use std::io::Cursor;
+
+    if bytes.is_empty() || bytes.len() > MAX_SOURCE_BYTES {
         return None;
     }
-    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
-        "image/png"
+    // Never decode something that is not a known image (an SVG can carry script).
+    let (format, mime) = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        (ImageFormat::Png, "image/png")
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
+        (ImageFormat::Jpeg, "image/jpeg")
     } else {
-        return None; // never inline something that is not a known image (e.g. SVG with script)
+        return None;
     };
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SOURCE_DIM);
+    limits.max_image_height = Some(MAX_SOURCE_DIM);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let mut img = reader.decode().ok()?;
+    if img.width() > MAX_ARTWORK_DIM || img.height() > MAX_ARTWORK_DIM {
+        // `resize` fits inside the box and keeps the aspect ratio; it is only called to shrink.
+        img = img.resize(
+            MAX_ARTWORK_DIM,
+            MAX_ARTWORK_DIM,
+            image::imageops::FilterType::Lanczos3,
+        );
+    }
+    let mut out = Vec::new();
+    match format {
+        ImageFormat::Jpeg => JpegEncoder::new_with_quality(&mut out, 85)
+            .encode_image(&img.to_rgb8())
+            .ok()?,
+        _ => img
+            .write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .ok()?,
+    }
+    if out.len() > MAX_ARTWORK_BYTES {
+        return None;
+    }
     Some(format!(
         "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
+        base64::engine::general_purpose::STANDARD.encode(&out)
     ))
 }
 
@@ -38,7 +93,7 @@ pub fn from_art_url(url: &str) -> Option<String> {
         let mut bytes = Vec::new();
         std::fs::File::open(path)
             .ok()?
-            .take(MAX_ARTWORK_BYTES as u64 + 1)
+            .take(MAX_SOURCE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
         return data_url(&bytes);

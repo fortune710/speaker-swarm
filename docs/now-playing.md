@@ -20,8 +20,10 @@ macOS does not ask for permission at launch.
 
 - Pausing keeps the track in the footer, marked "Paused". Closing the player returns the
   footer to the room's own track.
-- Cover art is bounded: files over 300 KB are dropped; only PNG/JPEG are inlined; remote
-  covers must be `https`. In local-only mode remote covers are dropped, so that mode makes
+- Cover art is decoded, shrunk to fit 256 x 256 (aspect kept, never enlarged) and re-encoded
+  in Rust, so a large cover still shows. Only PNG and JPEG are accepted; sources over 8 MB or
+  4096 px on a side are refused rather than decoded; the result is capped at 300 KB. The last
+  result is cached, so the 2 s poll does not redo the work. Remote covers must be `https`. In local-only mode remote covers are dropped, so that mode makes
   no internet request.
 
 ## Not verified
@@ -29,4 +31,4 @@ macOS does not ask for permission at launch.
 - Not run against real players on any OS (the parsing, change detection and artwork limits
   are unit-tested; the AppleScript, `playerctl` and SMTC calls are not exercised).
 - Covers from Apple Music are not available (AppleScript exposes no URL); Spotify's arrive as `https`.
-- Covers are not resized; oversize art is dropped instead.
+- Resizing is tested with generated images only, not with real album art.

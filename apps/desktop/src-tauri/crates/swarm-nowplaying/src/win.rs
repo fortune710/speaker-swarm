@@ -71,7 +71,7 @@ fn thumbnail(
     use windows::Storage::Streams::DataReader;
     let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
     let size = stream.Size().ok()? as usize;
-    if size == 0 || size > artwork::MAX_ARTWORK_BYTES {
+    if size == 0 || size > artwork::MAX_SOURCE_BYTES {
         return None;
     }
     let reader = DataReader::CreateDataReader(&stream).ok()?;
