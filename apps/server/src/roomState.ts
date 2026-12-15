@@ -4,6 +4,7 @@ import {
   applyLayoutTransform,
   applySkewWarnings,
   clampTrim,
+  computeLevelGains,
   launchThrow,
   mergeManualOverrides,
   renderSpatialMix,
@@ -13,6 +14,7 @@ import {
   type DevicePose,
   type LayoutNode,
   type LayoutTransform,
+  type LevelObservation,
   type PairMeasurement,
 } from "@swarm/core";
 import { serverNowMs } from "./config";
@@ -34,6 +36,8 @@ export class RoomSessionController {
   private reportSeq = 0;
   private measuredSeq = new Map<string, number>();
   private stampedSeq = new Map<string, number>();
+  /** Loudness readings from the latest calibration, latest per emitter/receiver pair. */
+  private levelObservations = new Map<string, LevelObservation>();
   /** Active calibration session; reports for other ids are ignored. */
   private activeCalibSessionId: string | null = null;
   /** Untransformed calibrated positions (before flip/rotate). */
@@ -86,6 +90,7 @@ export class RoomSessionController {
   beginCalibSession(sessionId: string): void {
     this.activeCalibSessionId = sessionId;
     this.calibMeasurements.clear();
+    this.levelObservations.clear();
   }
 
   ingestCalibReport(
@@ -99,6 +104,14 @@ export class RoomSessionController {
     const prev = this.calibMeasurements.get(nodeId) ?? [];
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-128));
     this.reportSeq += 1;
+    for (const m of measurements) {
+      if (m.levelDb === undefined || !Number.isFinite(m.levelDb)) continue;
+      this.levelObservations.set(`${m.emitterNodeId}>${nodeId}`, {
+        emitterNodeId: m.emitterNodeId,
+        receiverNodeId: nodeId,
+        levelDb: m.levelDb,
+      });
+    }
     for (const m of measurements) {
       if (this.room.isVirtual(m.emitterNodeId)) this.measuredSeq.set(m.emitterNodeId, this.reportSeq);
     }
@@ -348,6 +361,26 @@ export class RoomSessionController {
     if (node) {
       this.room.broadcast({ v: PROTOCOL_VERSION, type: "presence.delta", updated: [node] });
     }
+  }
+
+  /**
+   * "Match volumes": turn louder speakers down using the latest calibration's loudness readings.
+   * Returns false when there is nothing to go on (no calibration with levels yet).
+   */
+  normalizeLevels(): boolean {
+    const positions: Record<string, { x: number; y: number }> = {};
+    for (const n of this.durable.layoutNodes) positions[n.nodeId] = n.position;
+    const gains = computeLevelGains([...this.levelObservations.values()], positions);
+    const ids = Object.keys(gains);
+    if (ids.length === 0) return false;
+    const devices = (this.durable.devices ??= {});
+    for (const id of ids) {
+      const cur = devices[id] ?? { muted: false, levelGain: 1 };
+      devices[id] = { ...cur, levelGain: gains[id]! };
+    }
+    void this.persistDurable();
+    this.broadcastDeviceState();
+    return true;
   }
 
   /** Every speaker's mute / solo / level-match settings, for the audio gate on each device. */

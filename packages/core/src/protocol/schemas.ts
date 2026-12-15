@@ -280,6 +280,8 @@ export const calibMeasurementSchema = z.object({
   confidence: z.number().min(0).max(1),
   peakSample: z.number().optional(),
   snrDb: z.number().optional(),
+  /** Loudness of the received chirp in dB (scalar only), used by "Match volumes". */
+  levelDb: z.number().finite().optional(),
 });
 
 export const calibReportSchema = envelopeBase.extend({
@@ -423,6 +425,10 @@ export const deviceStateSchema = envelopeBase.extend({
   ),
 });
 
+export const deviceNormalizeSchema = envelopeBase.extend({
+  type: z.literal("device.normalize"),
+});
+
 export const throwIntentSchema = envelopeBase.extend({
   type: z.literal("throw.intent"),
   soundId: z.string().min(1),
@@ -537,6 +543,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   endpointRemoveSchema,
   surroundSetSchema,
   deviceSetSchema,
+  deviceNormalizeSchema,
   throwIntentSchema,
   nodeHealthSchema,
   demoPlaySchema,

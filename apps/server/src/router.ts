@@ -364,6 +364,15 @@ export class MessageRouter {
           speakerType: msg.speakerType,
         });
         break;
+      case "device.normalize":
+        if (!room.session.normalizeLevels()) {
+          ws.send(
+            JSON.stringify(
+              errorMsg("BAD_MESSAGE", "Calibrate the room first: no loudness readings yet", msg.id),
+            ),
+          );
+        }
+        break;
       case "throw.intent":
         if (!room.throwAllowed && client.role !== "host") {
           room.send(
