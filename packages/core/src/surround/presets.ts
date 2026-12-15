@@ -3,7 +3,7 @@ import type { DevicePose } from "../spatial/types";
 
 export type SurroundIntensity = "subtle" | "balanced" | "dramatic";
 export type SurroundSpeed = "slow" | "medium" | "dynamic";
-export type SurroundPresetId = "noop" | "gentle_drift" | "room_orbit";
+export type SurroundPresetId = "noop" | "gentle_drift" | "room_orbit" | "zone_split";
 
 /**
  * Numeric mappings for Intensity and Speed (DEF-209).
@@ -116,10 +116,18 @@ export const roomOrbitPreset: SurroundPreset = {
   },
 };
 
+// RED STUB: zones() lands in the green commit.
+export const zoneSplitPreset: SurroundPreset = {
+  id: "zone_split",
+  label: "Smart Zone Split",
+  sample: (ctx) => gentleDriftPreset.sample(ctx),
+};
+
 export const PRESETS: Record<SurroundPresetId, SurroundPreset> = {
   noop: noopPreset,
   gentle_drift: gentleDriftPreset,
   room_orbit: roomOrbitPreset,
+  zone_split: zoneSplitPreset,
 };
 
 export function centroid(devices: DevicePose[]): Vec2 {
