@@ -30,6 +30,10 @@ export class RoomSessionController {
   durable: RoomDurableState = defaultRoomDurableState();
   private readonly surround = new SurroundEngine();
   private calibMeasurements = new Map<string, CalibMeasurement[]>();
+  /** Which accepted report last measured each host-driven speaker, and which one is stamped. */
+  private reportSeq = 0;
+  private measuredSeq = new Map<string, number>();
+  private stampedSeq = new Map<string, number>();
   /** Active calibration session; reports for other ids are ignored. */
   private activeCalibSessionId: string | null = null;
   /** Untransformed calibrated positions (before flip/rotate). */
@@ -94,6 +98,10 @@ export class RoomSessionController {
     }
     const prev = this.calibMeasurements.get(nodeId) ?? [];
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-128));
+    this.reportSeq += 1;
+    for (const m of measurements) {
+      if (this.room.isVirtual(m.emitterNodeId)) this.measuredSeq.set(m.emitterNodeId, this.reportSeq);
+    }
     this.solveAndBroadcast();
     return true;
   }
@@ -123,6 +131,35 @@ export class RoomSessionController {
         };
         latencyChanged = true;
       }
+    }
+    // Pass 1b: a speaker the host drives natively cannot hear itself, so its delay comes from
+    // the room's microphones. The closest mic has the least flight time, so the smallest
+    // confident delay is the best estimate of the speaker's own output latency.
+    const virtualBest = new Map<string, number>();
+    for (const measurements of this.calibMeasurements.values()) {
+      for (const m of measurements) {
+        if (!this.room.isVirtual(m.emitterNodeId)) continue;
+        if (m.confidence < 0.5 || !isFiniteNumber(m.tdoaMs)) continue;
+        const t = Math.max(0, m.tdoaMs);
+        const prev = virtualBest.get(m.emitterNodeId);
+        if (prev === undefined || t < prev) virtualBest.set(m.emitterNodeId, t);
+      }
+    }
+    for (const [id, ms] of virtualBest) {
+      // The stamp marks a measurement, not a solve: a re-solve keeps it, a new report renews it.
+      const seq = this.measuredSeq.get(id);
+      const existing = latency[id];
+      const fresh = existing === undefined || this.stampedSeq.get(id) !== seq;
+      if (!fresh && existing.measuredOutputLatencyMs === ms) continue;
+      latency[id] = {
+        measuredOutputLatencyMs: ms,
+        delayTrimMs: existing?.delayTrimMs ?? 0,
+        sessionId: "calib-endpoint",
+        calibratedAtHostMs: fresh ? serverNowMs() : (existing?.calibratedAtHostMs ?? serverNowMs()),
+        skewWarning: false,
+      };
+      if (seq !== undefined) this.stampedSeq.set(id, seq);
+      latencyChanged = true;
     }
     // Clients apply output compensation only from latency.state.
     if (latencyChanged) this.broadcastLatency();

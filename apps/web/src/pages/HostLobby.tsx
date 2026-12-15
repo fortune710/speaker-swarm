@@ -42,6 +42,14 @@ import { DemoPackStrip } from "../layout/DemoPackStrip";
 import { SurroundCard } from "../layout/SurroundCard";
 import { SpeakersCard, countBluetoothBridges } from "../layout/SpeakersCard";
 import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
+import { useToast } from "../hooks/toastContext";
+import { endpointNodeId, measurementOutcome, missingMicMessage } from "../lib/endpointCalibration";
+import { getOwnedEndpoints } from "../lib/ownedEndpoints";
+import { BluetoothSpeakers } from "../layout/BluetoothSpeakers";
+import { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
+import { usePlatform } from "../hooks/usePlatform";
+import { useTauriRuntime } from "../hooks/useTauriRuntime";
+import { canUseNativeOutput } from "../lib/nativeOutput";
 import { TransportBar } from "../layout/TransportBar";
 import { MapFrame } from "../layout/MapOverlays";
 import { LiveHostSession, type LiveHostState } from "../audio/LiveHostSession";
@@ -81,6 +89,14 @@ export function HostLobby() {
     playoutDelayMs: 250,
     level: 0,
   });
+  // Owned here, above the Settings switch, so opening Settings does not stop the speakers.
+  const isTauriRuntime = useTauriRuntime();
+  const { os: platformOs } = usePlatform();
+  const btSpeakers = useBluetoothSpeakers(
+    canUseNativeOutput({ isTauri: isTauriRuntime, os: platformOs }),
+    client,
+    liveState.playoutDelayMs,
+  );
   useEffect(() => {
     const live = new LiveHostSession(client);
     live.hostNowMs = () => performance.now() + (clock.current?.localToHost(performance.timeOrigin) ?? 0);
@@ -235,6 +251,12 @@ export function HostLobby() {
     onCopy: () => void copyLink(),
   });
 
+  const { showToast } = useToast();
+  const latencyStamps = useRef<Record<string, number | undefined>>({});
+  latencyStamps.current = Object.fromEntries(
+    Object.entries(state.latencyByNode).map(([id, l]) => [id, l.calibratedAtHostMs]),
+  );
+
   function startCalibration() {
     if (!isHost || !can("host", "calib.start")) return;
     const nodeIds = state.nodes.map((n) => n.nodeId);
@@ -243,6 +265,24 @@ export function HostLobby() {
     const { schedule, chirpSpec } = buildCalibrationSchedule(nodeIds, hostNow, {
       reps: 1,
     });
+    // Speakers the desktop app drives have no mic: tell the host if nobody heard them.
+    const owned = [...getOwnedEndpoints()];
+    if (owned.length > 0) {
+      const before = { ...latencyStamps.current };
+      const lastSlot = schedule.reduce((m, s) => Math.max(m, s.hostTimeMs), hostNow);
+      setTimeout(() => {
+        const { missing } = measurementOutcome(owned, before, latencyStamps.current);
+        if (missing.length === 0) return;
+        const names = missing.map(
+          (id) => state.nodes.find((n) => n.nodeId === endpointNodeId(id))?.displayName ?? id,
+        );
+        showToast({
+          status: "error",
+          title: "Couldn't measure a Bluetooth speaker",
+          description: missingMicMessage(names),
+        });
+      }, Math.max(0, lastSlot - hostNow) + 3500);
+    }
     client.send({ type: "calib.prepare", sessionId });
     setTimeout(() => {
       client.send({
@@ -886,6 +926,8 @@ export function HostLobby() {
                       </div>
                     </div>
                   </PanelCard>
+
+                  <BluetoothSpeakers speakers={btSpeakers} />
                 </>
               )}
             </>

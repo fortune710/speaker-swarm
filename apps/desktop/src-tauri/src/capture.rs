@@ -97,6 +97,8 @@ fn spawn_driver(
         cfg,
         move |out| match out {
             Output::Frame(f) => {
+                // Same frames also drive the native Bluetooth outputs, in-process.
+                crate::output::tap(&app, &f, offset_ms);
                 let Some(ch) = &frames else { return };
                 let payload = if f.silence {
                     Vec::new()
@@ -154,6 +156,7 @@ pub fn capture_start(
     if !offset_ms.is_finite() {
         return Err("offset_ms must be a finite number".into());
     }
+    crate::output::note_capture_source(&app, device.clone());
     let mut guard = state.0.lock().unwrap();
     // Replace any previous driver (its Drop joins the capture thread and stops the device).
     *guard = None;
@@ -164,7 +167,8 @@ pub fn capture_start(
 }
 
 #[tauri::command]
-pub fn capture_select_source(state: State<'_, CaptureState>, id: Option<String>) {
+pub fn capture_select_source(state: State<'_, CaptureState>, app: AppHandle, id: Option<String>) {
+    crate::output::note_capture_source(&app, id.clone());
     if let Some(d) = state.0.lock().unwrap().as_ref() {
         d.select_source(id);
     }

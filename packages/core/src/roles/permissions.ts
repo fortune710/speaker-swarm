@@ -50,6 +50,8 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "layout.transform": ["host"],
   "layout.reset": ["host"],
   "delay.trim": ["host"],
+  "endpoint.add": ["host"],
+  "endpoint.remove": ["host"],
   "surround.set": ["host"],
   "surround.state": ["host"],
   "spatial.frame": ["host"],
