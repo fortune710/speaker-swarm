@@ -1,7 +1,19 @@
-//! RED STUB: the real mix stage lands in the green commit.
+//! Per-endpoint mix: the host's gate (mute / solo / level match), the spatial gain, and an
+//! optional bass / mid-high split (Smart Zone Split), applied to what is written to one speaker.
+//!
+//! The split is a Linkwitz-Riley 4th-order crossover (two cascaded Butterworth sections per band),
+//! the same maths as `lr4Coefficients` in `@swarm/core`, so the two bands add back flat. Changes
+//! are slewed over [`RAMP_MS`] so a mute or a preset change never clicks. With nothing to do the
+//! stage is a straight wire and leaves the samples untouched.
 
+/// Where the bass band ends and mids/highs begin (the ticket allows ~120-200 Hz).
 pub const SPLIT_HZ: f64 = 160.0;
+/// How long a gain or band change takes to settle.
+pub const RAMP_MS: f64 = 20.0;
 
+const BUTTERWORTH_Q: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+/// Normalised biquad coefficients (`y = b0x + b1x1 + b2x2 - a1y1 - a2y2`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Coeffs {
     pub b0: f64,
@@ -11,23 +23,152 @@ pub struct Coeffs {
     pub a2: f64,
 }
 
-pub fn lr4_sections(_fc: f64, _fs: f64) -> ([Coeffs; 2], [Coeffs; 2]) {
-    let z = Coeffs { b0: 0.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
-    ([z, z], [z, z])
+fn section(low: bool, fc: f64, fs: f64) -> Coeffs {
+    let w0 = 2.0 * std::f64::consts::PI * fc / fs;
+    let cos = w0.cos();
+    let alpha = w0.sin() / (2.0 * BUTTERWORTH_Q);
+    let a0 = 1.0 + alpha;
+    let edge = if low { 1.0 - cos } else { 1.0 + cos };
+    Coeffs {
+        b0: edge / 2.0 / a0,
+        b1: if low { edge } else { -edge } / a0,
+        b2: edge / 2.0 / a0,
+        a1: -2.0 * cos / a0,
+        a2: (1.0 - alpha) / a0,
+    }
+}
+
+/// The two cascaded sections of each band: `(low, high)`.
+pub fn lr4_sections(fc: f64, fs: f64) -> ([Coeffs; 2], [Coeffs; 2]) {
+    let lo = section(true, fc, fs);
+    let hi = section(false, fc, fs);
+    ([lo, lo], [hi, hi])
+}
+
+fn clamp01(v: f32) -> f64 {
+    (v as f64).clamp(0.0, 1.0)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Biquad {
+    z1: f64,
+    z2: f64,
+}
+
+impl Biquad {
+    fn run(&mut self, c: &Coeffs, x: f64) -> f64 {
+        let y = c.b0 * x + self.z1;
+        self.z1 = c.b1 * x - c.a1 * y + self.z2;
+        self.z2 = c.b2 * x - c.a2 * y;
+        y
+    }
+}
+
+/// Filter memory for one channel: two low-pass and two high-pass sections.
+#[derive(Debug, Clone, Copy, Default)]
+struct ChannelFilters {
+    low: [Biquad; 2],
+    high: [Biquad; 2],
 }
 
 #[derive(Debug)]
-pub struct MixStage;
+pub struct MixStage {
+    channels: usize,
+    step: f64,
+    low_c: [Coeffs; 2],
+    high_c: [Coeffs; 2],
+    filters: Vec<ChannelFilters>,
+    /// Whether the crossover is in the signal path.
+    engaged: bool,
+    gain: f64,
+    low: f64,
+    high: f64,
+    target_gain: f64,
+    target_low: f64,
+    target_high: f64,
+}
 
 impl MixStage {
-    pub fn new(_rate: u32, _channels: usize) -> Self {
-        Self
+    pub fn new(rate: u32, channels: usize) -> Self {
+        let (low_c, high_c) = lr4_sections(SPLIT_HZ, rate as f64);
+        Self {
+            channels,
+            step: 1.0 / (RAMP_MS * rate as f64 / 1000.0).max(1.0),
+            low_c,
+            high_c,
+            filters: vec![ChannelFilters::default(); channels],
+            engaged: false,
+            gain: 1.0,
+            low: 1.0,
+            high: 1.0,
+            target_gain: 1.0,
+            target_low: 1.0,
+            target_high: 1.0,
+        }
     }
-    pub fn set(&mut self, _gain: f32, _low: Option<f32>, _high: Option<f32>) {}
+
+    /// `gain` is the broadband level (gate x spatial gain); `low` / `high` are absolute band
+    /// gains, or `None` for no split.
+    pub fn set(&mut self, gain: f32, low: Option<f32>, high: Option<f32>) {
+        self.target_gain = clamp01(gain);
+        self.target_low = low.map_or(1.0, clamp01);
+        self.target_high = high.map_or(1.0, clamp01);
+        if (self.target_low < 1.0 || self.target_high < 1.0) && !self.engaged {
+            self.filters
+                .iter_mut()
+                .for_each(|f| *f = ChannelFilters::default());
+            self.engaged = true;
+        }
+    }
+
+    /// True when the stage leaves samples untouched.
     pub fn is_passthrough(&self) -> bool {
-        false
+        !self.engaged && self.gain == 1.0 && self.target_gain == 1.0
     }
-    pub fn process(&mut self, _interleaved: &mut [f32]) {}
+
+    fn slew(cur: &mut f64, target: f64, step: f64) {
+        let d = target - *cur;
+        *cur = if d.abs() <= step {
+            target
+        } else {
+            *cur + step * d.signum()
+        };
+    }
+
+    pub fn process(&mut self, interleaved: &mut [f32]) {
+        if self.is_passthrough() {
+            return;
+        }
+        let ch = self.channels;
+        for frame in interleaved.chunks_exact_mut(ch) {
+            Self::slew(&mut self.gain, self.target_gain, self.step);
+            Self::slew(&mut self.low, self.target_low, self.step);
+            Self::slew(&mut self.high, self.target_high, self.step);
+            // Once both bands are back to full the crossover can leave the path (it sums flat).
+            if self.engaged
+                && self.target_low >= 1.0
+                && self.target_high >= 1.0
+                && self.low >= 1.0
+                && self.high >= 1.0
+            {
+                self.engaged = false;
+            }
+            for (c, sample) in frame.iter_mut().enumerate() {
+                let x = *sample as f64;
+                let y = if self.engaged {
+                    let f = &mut self.filters[c];
+                    let lo1 = f.low[0].run(&self.low_c[0], x);
+                    let lo = f.low[1].run(&self.low_c[1], lo1);
+                    let hi1 = f.high[0].run(&self.high_c[0], x);
+                    let hi = f.high[1].run(&self.high_c[1], hi1);
+                    self.low * lo + self.high * hi
+                } else {
+                    x
+                };
+                *sample = (y * self.gain) as f32;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -87,11 +228,21 @@ mod tests {
         let mut s = MixStage::new(FS, 1);
         s.set(0.0, None, None);
         let y = run(&mut s, &vec![1.0f32; 4800]);
-        assert!(y[0] > 0.9, "starts from where it was, not from silence: {}", y[0]);
+        assert!(
+            y[0] > 0.9,
+            "starts from where it was, not from silence: {}",
+            y[0]
+        );
         assert!(y[1199] < 0.01, "silent within ~25 ms: {}", y[1199]);
         assert!(y[4799].abs() < 1e-6);
-        let biggest_step = y.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
-        assert!(biggest_step < 0.005, "no step bigger than a ramp slice: {biggest_step}");
+        let biggest_step = y
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            biggest_step < 0.005,
+            "no step bigger than a ramp slice: {biggest_step}"
+        );
     }
 
     #[test]
@@ -163,7 +314,10 @@ mod tests {
             x[n * 2] = (0.3 * (n as f32 * 0.05).sin()) as f32; // left only
         }
         let y = run(&mut s, &x);
-        assert!(y.iter().skip(1).step_by(2).all(|v| *v == 0.0), "right stayed silent");
+        assert!(
+            y.iter().skip(1).step_by(2).all(|v| *v == 0.0),
+            "right stayed silent"
+        );
     }
 
     #[test]
@@ -183,9 +337,18 @@ mod tests {
             for (band, got) in [("low", low), ("high", high)] {
                 for (i, g) in got.iter().enumerate() {
                     let want = &case["expected"][band][i];
-                    for (name, v) in [("b0", g.b0), ("b1", g.b1), ("b2", g.b2), ("a1", g.a1), ("a2", g.a2)] {
+                    for (name, v) in [
+                        ("b0", g.b0),
+                        ("b1", g.b1),
+                        ("b2", g.b2),
+                        ("a1", g.a1),
+                        ("a2", g.a2),
+                    ] {
                         let w = want[name].as_f64().unwrap();
-                        assert!((v - w).abs() < 1e-9, "{band}[{i}].{name}: {v} vs {w} (fc {fc})");
+                        assert!(
+                            (v - w).abs() < 1e-9,
+                            "{band}[{i}].{name}: {v} vs {w} (fc {fc})"
+                        );
                     }
                 }
             }

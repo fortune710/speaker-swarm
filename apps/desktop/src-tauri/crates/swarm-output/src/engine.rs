@@ -3,6 +3,7 @@
 use crate::chirp::ChirpMixer;
 use crate::delay::DelayLine;
 use crate::drift::DriftController;
+use crate::mix::MixStage;
 use crate::resampler::Resampler;
 use crate::schedule;
 use crate::transport::Transport;
@@ -71,6 +72,8 @@ struct Slot {
     resampler: Resampler,
     /// Calibration chirps, mixed in after the delay so the raw device delay is what is measured.
     chirps: ChirpMixer,
+    /// The host's gate, spatial gain and optional band split for this endpoint.
+    mix: MixStage,
 }
 
 /// `tick` feeds silence only if no frame arrived for this long.
@@ -129,6 +132,7 @@ impl<A: OutputApi> Engine<A> {
                 drift: DriftController::new(0.0),
                 resampler: Resampler::new(self.channels),
                 chirps: ChirpMixer::new(self.rate, self.channels),
+                mix: MixStage::new(self.rate, self.channels),
             });
         }
         self.slots.extend(opened);
@@ -146,14 +150,22 @@ impl<A: OutputApi> Engine<A> {
         self.slots.iter().map(|s| s.id.clone()).collect()
     }
 
-    /// RED STUB: applying the mix lands in the green commit.
+    /// Set how loud this endpoint plays and, optionally, split its sound into bass and mid/high
+    /// bands (Smart Zone Split). `gain` is the broadband level; `low` / `high` are absolute band
+    /// gains. Takes effect with a short ramp. Calibration chirps are not affected.
     pub fn set_mix(
         &mut self,
-        _id: &str,
-        _gain: f32,
-        _low: Option<f32>,
-        _high: Option<f32>,
+        id: &str,
+        gain: f32,
+        low: Option<f32>,
+        high: Option<f32>,
     ) -> Result<(), OutputError> {
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| OutputError::NotFound(id.to_string()))?;
+        slot.mix.set(gain, low, high);
         Ok(())
     }
 
@@ -277,6 +289,8 @@ impl<A: OutputApi> Engine<A> {
             if out.is_empty() {
                 continue;
             }
+            // Mute / solo / level and the band split shape the music, not the calibration chirp.
+            slot.mix.process(&mut out);
             // What is written now sounds `level_ms` later: whatever is already queued plays first.
             slot.chirps.mix(now_host_ms + level_ms, &mut out);
             if let Err(e) = slot.stream.write(&out) {
@@ -612,8 +626,14 @@ mod tests {
         let g = api.0.lock().unwrap();
         let a = &g.written["a"];
         let b = &g.written["b"];
-        assert!(a[a.len() - 100..].iter().all(|v| v.abs() < 1e-6), "a is silent");
-        assert!(b[b.len() - 100..].iter().all(|v| (*v - 0.5).abs() < 1e-6), "b still plays");
+        assert!(
+            a[a.len() - 100..].iter().all(|v| v.abs() < 1e-6),
+            "a is silent"
+        );
+        assert!(
+            b[b.len() - 100..].iter().all(|v| (*v - 0.5).abs() < 1e-6),
+            "b still plays"
+        );
     }
 
     #[test]
@@ -624,11 +644,18 @@ mod tests {
         e.set_mix("a", 1.0, Some(0.0), Some(1.0)).unwrap();
         // A constant (0 Hz, pure bass) signal must be removed once the bass band is off.
         for i in 0..200 {
-            e.feed(1000.0 + i as f64 * 10.0, 1000.0 + i as f64 * 10.0, &vec![0.5; 480]);
+            e.feed(
+                1000.0 + i as f64 * 10.0,
+                1000.0 + i as f64 * 10.0,
+                &vec![0.5; 480],
+            );
         }
         let g = api.0.lock().unwrap();
         let a = &g.written["a"];
-        assert!(a[a.len() - 200..].iter().all(|v| v.abs() < 0.01), "bass is gone");
+        assert!(
+            a[a.len() - 200..].iter().all(|v| v.abs() < 0.01),
+            "bass is gone"
+        );
     }
 
     #[test]
@@ -640,7 +667,10 @@ mod tests {
         e.play_chirp("a", 1500.0, vec![0.25]).unwrap();
         feed_silence(&mut e, 1000.0, 700);
         let g = api.0.lock().unwrap();
-        assert!(g.written["a"].iter().any(|v| (*v - 0.25).abs() < 1e-6), "chirp still sounds");
+        assert!(
+            g.written["a"].iter().any(|v| (*v - 0.25).abs() < 1e-6),
+            "chirp still sounds"
+        );
     }
 
     #[test]
