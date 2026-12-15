@@ -3457,7 +3457,11 @@ name = "swarm-output"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "objc2",
+ "objc2-core-audio",
+ "objc2-foundation",
  "thiserror 1.0.69",
+ "windows 0.61.3",
 ]
 
 [[package]]

@@ -16,3 +16,19 @@ cpal-backend = ["dep:cpal"]
 [dependencies.cpal]
 version = "0.15"
 optional = true
+
+# Per-OS transport probes (CoreAudio transport type, Windows endpoint enumerator).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSObject"] }
+objc2-core-audio = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_System_Variant",
+] }

@@ -1,13 +1,17 @@
 //! One output stream per endpoint, each with its own delay.
 
 use crate::delay::DelayLine;
+use crate::drift::DriftController;
+use crate::resampler::Resampler;
 use crate::schedule;
+use crate::transport::Transport;
 use crate::OutputError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Endpoint {
     pub id: String,
     pub name: String,
+    pub transport: Transport,
     pub bluetooth: bool,
     pub is_default: bool,
 }
@@ -16,6 +20,9 @@ pub struct Endpoint {
 pub trait OutputStream: Send {
     /// Queue interleaved samples for playback.
     fn write(&mut self, interleaved: &[f32]) -> Result<(), OutputError>;
+    /// Frames queued for the device but not yet played, in the engine's frame rate.
+    /// The drift controller keeps this near its target.
+    fn queued_frames(&self) -> usize;
 }
 
 /// The one trait each OS backend implements.
@@ -41,6 +48,8 @@ pub enum Event {
 
 /// Room a frame needs beyond an endpoint's offset (one capture frame of age and jitter).
 pub const HEADROOM_MS: f64 = 20.0;
+/// How full each endpoint's device queue is held, in ms.
+pub const DRIFT_TARGET_MS: f64 = 100.0;
 
 struct Slot {
     id: String,
@@ -49,6 +58,11 @@ struct Slot {
     offset_ms: f64,
     /// Age of the first frame when the delay was set; kept so later offset changes stay consistent.
     anchor_age_ms: Option<f64>,
+    /// Device queue level this endpoint is held at (set on the first frame).
+    target_ms: f64,
+    drift: DriftController,
+    /// Applies the drift controller's ratio to what is written to this endpoint.
+    resampler: Resampler,
 }
 
 pub struct Engine<A: OutputApi> {
@@ -91,6 +105,9 @@ impl<A: OutputApi> Engine<A> {
                 delay: DelayLine::new(self.rate, self.channels, 0.0),
                 offset_ms: 0.0,
                 anchor_age_ms: None,
+                target_ms: 0.0,
+                drift: DriftController::new(0.0),
+                resampler: Resampler::new(self.channels),
             });
         }
         self.slots.extend(opened);
@@ -124,16 +141,32 @@ impl<A: OutputApi> Engine<A> {
         slot.offset_ms = offset_ms;
         if let Some(age) = slot.anchor_age_ms {
             slot.delay
-                .set_delay_ms((playout - offset_ms - age).max(0.0));
+                .set_delay_ms((playout - offset_ms - age - slot.target_ms).max(0.0));
         }
         Ok(())
     }
 
+    /// Current drift-correction ratio for an endpoint (input frames per output frame).
+    pub fn drift_ratio(&self, id: &str) -> Option<f64> {
+        self.slots
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.resampler.ratio())
+    }
+
     /// Feed one captured frame (interleaved) to every active endpoint.
+    ///
+    /// Each endpoint's device queue is held near [`DRIFT_TARGET_MS`] (or the whole delay,
+    /// if that is shorter) by resampling what is written to it by a few ppm. The target is
+    /// filled with silence on the first frame and taken off the delay line, so when sound
+    /// plays is unchanged.
     pub fn feed(&mut self, capture_host_ms: f64, now_host_ms: f64, interleaved: &[f32]) {
         let frames = interleaved.len() / self.channels;
         let playout = self.playout_delay_ms;
+        let rate = self.rate as f64;
+        let dt_ms = frames as f64 * 1000.0 / rate;
         let mut failed: Vec<(String, String)> = Vec::new();
+        let mut out = Vec::new();
         for slot in &mut self.slots {
             if slot.anchor_age_ms.is_none() {
                 let age = (now_host_ms - capture_host_ms).max(0.0);
@@ -145,10 +178,27 @@ impl<A: OutputApi> Engine<A> {
                     slot.offset_ms,
                 )
                 .unwrap_or(0.0);
-                slot.delay.set_delay_ms(d);
+                slot.target_ms = DRIFT_TARGET_MS.min(d);
+                slot.drift = DriftController::new(slot.target_ms);
+                slot.delay.set_delay_ms(d - slot.target_ms);
+                let prefill = (slot.target_ms * rate / 1000.0).round() as usize;
+                if prefill > 0 {
+                    let silence = vec![0.0; prefill * self.channels];
+                    if let Err(e) = slot.stream.write(&silence) {
+                        failed.push((slot.id.clone(), e.to_string()));
+                        continue;
+                    }
+                }
             }
             slot.delay.push(interleaved);
-            let out = slot.delay.pop(frames);
+            let popped = slot.delay.pop(frames);
+            let level_ms = slot.stream.queued_frames() as f64 * 1000.0 / rate;
+            slot.resampler.set_ratio(slot.drift.update(level_ms, dt_ms));
+            out.clear();
+            slot.resampler.process(&popped, &mut out);
+            if out.is_empty() {
+                continue;
+            }
             if let Err(e) = slot.stream.write(&out) {
                 failed.push((slot.id.clone(), e.to_string()));
             }
@@ -202,6 +252,11 @@ pub(crate) mod mock {
         pub failing: Vec<String>,
         pub opened: Vec<String>,
         pub closed: usize,
+        /// Streams with a simulated device clock: id -> (queued frames, clock speed factor).
+        pub sim: HashMap<String, (f64, f64)>,
+        /// Length of the first write per endpoint: for a stream without a simulated clock the
+        /// device is an ideal consumer, so its queue stays where the first write left it.
+        pub first_write: HashMap<String, usize>,
     }
 
     #[derive(Clone, Default)]
@@ -215,8 +270,37 @@ pub(crate) mod mock {
         }
     }
 
+    impl MockApi {
+        /// Give `id` a device clock running at `factor` x nominal (1.00005 = +50 ppm fast).
+        pub fn set_clock(&self, id: &str, factor: f64) {
+            self.0
+                .lock()
+                .unwrap()
+                .sim
+                .insert(id.to_string(), (0.0, factor));
+        }
+
+        /// Let every simulated device play for `dt_ms` of wall time.
+        pub fn advance_ms(&self, dt_ms: f64, rate: u32) {
+            let mut g = self.0.lock().unwrap();
+            for (q, factor) in g.sim.values_mut() {
+                *q = (*q - dt_ms * rate as f64 / 1000.0 * *factor).max(0.0);
+            }
+        }
+
+        pub fn queue_ms(&self, id: &str, rate: u32) -> f64 {
+            let g = self.0.lock().unwrap();
+            g.sim.get(id).map_or(0.0, |(q, _)| q * 1000.0 / rate as f64)
+        }
+
+        pub fn set_queue_frames(&self, id: &str, frames: f64) {
+            self.0.lock().unwrap().sim.get_mut(id).expect("no clock").0 = frames;
+        }
+    }
+
     struct MockStream {
         id: String,
+        channels: usize,
         shared: Arc<Mutex<Shared>>,
     }
 
@@ -226,17 +310,32 @@ pub(crate) mod mock {
             if g.failing.contains(&self.id) {
                 return Err(OutputError::Stream("device gone".into()));
             }
+            let frames = s.len() / self.channels;
+            g.first_write.entry(self.id.clone()).or_insert(frames);
+            if let Some((q, _)) = g.sim.get_mut(&self.id) {
+                *q += frames as f64;
+            }
             g.written
                 .entry(self.id.clone())
                 .or_default()
                 .extend_from_slice(s);
             Ok(())
         }
+
+        fn queued_frames(&self) -> usize {
+            let g = self.shared.lock().unwrap();
+            match g.sim.get(&self.id) {
+                Some((q, _)) => q.round() as usize,
+                None => g.first_write.get(&self.id).copied().unwrap_or(0),
+            }
+        }
     }
 
     impl Drop for MockStream {
         fn drop(&mut self) {
-            self.shared.lock().unwrap().closed += 1;
+            if let Ok(mut g) = self.shared.lock() {
+                g.closed += 1;
+            }
         }
     }
 
@@ -250,6 +349,7 @@ pub(crate) mod mock {
                 .map(|id| Endpoint {
                     id: id.clone(),
                     name: id.clone(),
+                    transport: Transport::Bluetooth,
                     bluetooth: true,
                     is_default: false,
                 })
@@ -259,7 +359,7 @@ pub(crate) mod mock {
             &mut self,
             id: &str,
             _rate: u32,
-            _ch: usize,
+            ch: usize,
         ) -> Result<Box<dyn OutputStream>, OutputError> {
             let mut g = self.0.lock().unwrap();
             if !g.present.iter().any(|p| p == id) {
@@ -268,6 +368,7 @@ pub(crate) mod mock {
             g.opened.push(id.to_string());
             Ok(Box::new(MockStream {
                 id: id.to_string(),
+                channels: ch,
                 shared: self.0.clone(),
             }))
         }
@@ -401,6 +502,90 @@ mod tests {
         e.start(&ids(&["a"])).unwrap();
         e.start(&ids(&["a"])).unwrap();
         assert_eq!(api.0.lock().unwrap().opened.len(), 1);
+    }
+
+    #[test]
+    fn opposite_device_clocks_stay_within_25_ms_of_target_and_of_each_other_over_30_minutes() {
+        const R: u32 = 8000;
+        const TICK_MS: f64 = 20.0;
+        let api = MockApi::with(&["fast", "slow"]);
+        api.set_clock("fast", 1.0 + 50e-6);
+        api.set_clock("slow", 1.0 - 50e-6);
+        let mut e = Engine::new(api.clone(), R, 1, 250.0);
+        e.start(&ids(&["fast", "slow"])).unwrap();
+        let frames = (TICK_MS * R as f64 / 1000.0) as usize;
+        let chunk = vec![0.1f32; frames];
+        let ticks = (30.0 * 60_000.0 / TICK_MS) as usize;
+        let (mut worst_target, mut worst_gap) = (0.0_f64, 0.0_f64);
+        for i in 0..ticks {
+            let t = 1000.0 + i as f64 * TICK_MS;
+            api.advance_ms(TICK_MS, R);
+            // The level the controller regulates is the one just before a write, right after
+            // the device has played this tick; the write then adds one tick on top.
+            let (f, s) = (api.queue_ms("fast", R), api.queue_ms("slow", R));
+            e.feed(t, t, &chunk);
+            if i == 0 {
+                continue; // the first feed only fills the buffer to its target
+            }
+            worst_target = worst_target
+                .max((f - DRIFT_TARGET_MS).abs())
+                .max((s - DRIFT_TARGET_MS).abs());
+            worst_gap = worst_gap.max((f - s).abs());
+        }
+        assert!(
+            worst_target <= 25.0,
+            "endpoint left its target by {worst_target} ms"
+        );
+        assert!(worst_gap <= 25.0, "endpoints drifted {worst_gap} ms apart");
+        // each clock really is being compensated, in opposite directions
+        assert!(e.drift_ratio("fast").unwrap() < 1.0);
+        assert!(e.drift_ratio("slow").unwrap() > 1.0);
+    }
+
+    #[test]
+    fn a_buffer_that_is_too_full_squeezes_the_stream_and_one_too_empty_stretches_it() {
+        const R: u32 = 1000;
+        let api = MockApi::with(&["a"]);
+        api.set_clock("a", 1.0);
+        let mut e = Engine::new(api.clone(), R, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.feed(0.0, 0.0, &[0.0; 20]); // prefill happens here
+        api.set_queue_frames("a", 140.0);
+        e.feed(20.0, 20.0, &[0.0; 20]);
+        assert!(e.drift_ratio("a").unwrap() > 1.0);
+        api.set_queue_frames("a", 60.0);
+        e.feed(40.0, 40.0, &[0.0; 20]);
+        assert!(e.drift_ratio("a").unwrap() < 1.0);
+    }
+
+    #[test]
+    fn the_first_feed_fills_the_buffer_to_the_target_without_changing_when_sound_plays() {
+        const R: u32 = 1000;
+        let api = MockApi::with(&["a"]);
+        api.set_clock("a", 1.0);
+        let mut e = Engine::new(api.clone(), R, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.feed(1000.0, 1000.0, &[1.0]);
+        assert_eq!(api.0.lock().unwrap().first_write["a"], 100); // 100 ms of prefill
+        for i in 1..400 {
+            api.advance_ms(1.0, R); // the device plays 1 ms between feeds
+            e.feed(1000.0 + i as f64, 1000.0 + i as f64, &[0.0]);
+        }
+        assert_eq!(first_sound(&api, "a"), 250);
+    }
+
+    #[test]
+    fn a_short_playout_delay_prefills_only_as_far_as_the_delay_allows() {
+        const R: u32 = 1000;
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), R, 1, 40.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.feed(0.0, 0.0, &[1.0]);
+        for i in 1..100 {
+            e.feed(i as f64, i as f64, &[0.0]);
+        }
+        assert_eq!(api.0.lock().unwrap().first_write["a"], 40);
+        assert_eq!(first_sound(&api, "a"), 40);
     }
 
     #[test]

@@ -5,10 +5,15 @@
 //! engine that owns one stream per endpoint. A real backend only implements
 //! [`engine::OutputApi`].
 
+pub mod chirp;
 pub mod delay;
 pub mod drift;
 pub mod engine;
+pub mod format;
+pub mod os_transport;
+pub mod resampler;
 pub mod schedule;
+pub mod transport;
 
 #[derive(Debug, thiserror::Error, PartialEq, Clone)]
 pub enum OutputError {

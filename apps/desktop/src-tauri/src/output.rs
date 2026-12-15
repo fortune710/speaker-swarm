@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use serde_json::json;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use swarm_capture::packetizer::Frame;
 use swarm_output::cpal_backend::CpalApi;
@@ -26,6 +26,8 @@ pub struct OutputState(Mutex<Option<Engine<CpalApi>>>);
 pub struct EndpointDto {
     id: String,
     name: String,
+    /// How the OS says it is connected: bluetooth, builtin, usb, hdmi, virtual, other, unknown.
+    transport: &'static str,
     bluetooth: bool,
     is_default: bool,
 }
@@ -34,6 +36,7 @@ fn to_dto(e: swarm_output::engine::Endpoint) -> EndpointDto {
     EndpointDto {
         id: e.id,
         name: e.name,
+        transport: e.transport.as_str(),
         bluetooth: e.bluetooth,
         is_default: e.is_default,
     }
@@ -85,7 +88,26 @@ pub fn output_start(
 
 #[tauri::command]
 pub fn output_stop(state: State<'_, OutputState>) {
-    *state.0.lock().unwrap() = None;
+    clear(&state);
+}
+
+/// Drop the engine, which closes every stream. Returns whether one was running. Safe to
+/// call twice, and safe if a panic poisoned the lock (the app is quitting either way).
+fn clear(state: &OutputState) -> bool {
+    state
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .is_some()
+}
+
+/// Close every output stream. Called when the app quits so no speaker keeps a stream open
+/// (and no output thread is left running) after the window is gone.
+pub fn stop_all(app: &AppHandle) {
+    if let Some(state) = app.try_state::<OutputState>() {
+        clear(&state);
+    }
 }
 
 /// How late this speaker sounds on its own, in ms (from calibration or a manual nudge).
@@ -126,6 +148,53 @@ pub fn watch(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn running() -> OutputState {
+        let state = OutputState::default();
+        *state.0.lock().unwrap() = Some(Engine::new(CpalApi::new(), RATE, CHANNELS, 250.0));
+        state
+    }
+
+    #[test]
+    fn stopping_all_outputs_removes_the_engine_and_is_idempotent() {
+        let state = running();
+        assert!(state.0.lock().unwrap().is_some());
+        assert!(clear(&state), "an engine was running");
+        assert!(state.0.lock().unwrap().is_none());
+        assert!(!clear(&state), "second stop is a no-op");
+        assert!(state.0.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn stopping_with_nothing_started_is_fine() {
+        assert!(!clear(&OutputState::default()));
+    }
+
+    #[test]
+    fn stopping_still_works_after_a_panic_poisoned_the_lock() {
+        let state = std::sync::Arc::new(running());
+        let s2 = state.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = s2.0.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert!(state.0.is_poisoned());
+        assert!(clear(&state));
+    }
+
+    #[test]
+    fn endpoints_report_their_transport_to_the_ui() {
+        let dto = to_dto(swarm_output::engine::Endpoint {
+            id: "x".into(),
+            name: "x".into(),
+            transport: swarm_output::transport::Transport::Usb,
+            bluetooth: false,
+            is_default: false,
+        });
+        assert_eq!(dto.transport, "usb");
+        assert!(!dto.bluetooth);
+    }
 
     #[test]
     fn events_become_flat_ui_payloads() {
