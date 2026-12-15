@@ -85,6 +85,12 @@ export interface PresenceNode {
   skewWarning?: boolean;
   speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
   virtual?: boolean;
+  /** Host has muted this speaker. */
+  muted?: boolean;
+  /** Host has soloed this speaker. */
+  solo?: boolean;
+  /** Linear level-match gain (1 = untouched). */
+  levelGain?: number;
 }
 
 export interface EnvelopeBase {

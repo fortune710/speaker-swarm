@@ -20,6 +20,8 @@ export interface ConnectedClient {
   lastSeenMs: number;
   rateWindowStart: number;
   rateCount: number;
+  /** The device's own speaker-type guess from join; the host can override it. */
+  speakerGuess?: NonNullable<PresenceNode["speakerType"]>;
 }
 
 export interface ServerWebSocketLike {
@@ -149,7 +151,11 @@ export class Room {
 
   async join(
     ws: ServerWebSocketLike,
-    opts: { resumeToken?: string; displayName?: string },
+    opts: {
+      resumeToken?: string;
+      displayName?: string;
+      speakerType?: NonNullable<PresenceNode["speakerType"]>;
+    },
   ): Promise<ConnectedClient | { error: "ROOM_FULL" }> {
     if (opts.resumeToken) {
       const pending = await this.takeResume(opts.resumeToken);
@@ -164,6 +170,7 @@ export class Room {
           lastSeenMs: serverNowMs(),
           rateWindowStart: serverNowMs(),
           rateCount: 0,
+          speakerGuess: opts.speakerType,
         };
         this.clients.set(pending.nodeId, client);
         if (pending.role === "host") this.hostNodeId = pending.nodeId;
@@ -197,6 +204,7 @@ export class Room {
       lastSeenMs: serverNowMs(),
       rateWindowStart: serverNowMs(),
       rateCount: 0,
+      speakerGuess: opts.speakerType,
     };
     this.clients.set(nodeId, client);
     ws.data.nodeId = nodeId;
@@ -284,9 +292,38 @@ export class Room {
       delayTrimMs: lat?.delayTrimMs,
       skewWarning: lat?.skewWarning,
       health: "ok",
-      speakerType: v.speakerType,
       virtual: true,
+      ...this.deviceOverlay(nodeId, v.speakerType, v.displayName),
     };
+  }
+
+  /** What the host chose for a speaker, layered over what the device or endpoint reported. */
+  private deviceOverlay(
+    nodeId: string,
+    reportedType: PresenceNode["speakerType"],
+    reportedName: string | undefined,
+  ): Pick<PresenceNode, "speakerType" | "displayName" | "muted" | "solo" | "levelGain"> {
+    const d = this.session.durable.devices?.[nodeId];
+    return {
+      speakerType: d?.speakerType ?? reportedType,
+      displayName: d?.displayName ?? reportedName,
+      muted: d?.muted ?? false,
+      solo: this.session.durable.soloNodeIds?.includes(nodeId) ?? false,
+      levelGain: d?.levelGain ?? 1,
+    };
+  }
+
+  /** Does this room know a speaker with this id (connected node or host-driven endpoint)? */
+  hasNode(nodeId: string): boolean {
+    return this.clients.has(nodeId) || this.virtualNodes.has(nodeId);
+  }
+
+  /** Presence for one node, or null when it is not in the room. */
+  presenceOf(nodeId: string): PresenceNode | null {
+    const c = this.clients.get(nodeId);
+    if (c) return this.toPresence(c);
+    if (this.virtualNodes.has(nodeId)) return this.virtualPresence(nodeId);
+    return null;
   }
 
   presenceList(): PresenceNode[] {
@@ -311,6 +348,7 @@ export class Room {
       delayTrimMs: lat?.delayTrimMs,
       skewWarning: lat?.skewWarning,
       health: "ok",
+      ...this.deviceOverlay(client.nodeId, client.speakerGuess, client.displayName),
     };
   }
 

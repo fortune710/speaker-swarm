@@ -72,9 +72,13 @@ describe("per-device controls (DEF-230)", () => {
   test("mute from the host reaches every client in under 200 ms", async () => {
     const r = await room(2);
     const target = r.nodes[0]!;
-    const heard = [r.nodes[0]!.ws, r.nodes[1]!.ws, r.host].map((w) =>
-      next(w, (m) => m.type === "device.state"),
-    );
+    // Ignore the catch-up snapshot a joiner receives; wait for the one that carries the mute.
+    const muted = (m: Msg) =>
+      m.type === "device.state" &&
+      (m.devices as Array<{ nodeId: string; muted: boolean }>).some(
+        (d) => d.nodeId === target.nodeId && d.muted,
+      );
+    const heard = [r.nodes[0]!.ws, r.nodes[1]!.ws, r.host].map((w) => next(w, muted));
     const t0 = performance.now();
     send(r.host, { type: "device.set", nodeId: target.nodeId, muted: true });
     const states = await Promise.all(heard);
@@ -89,7 +93,12 @@ describe("per-device controls (DEF-230)", () => {
 
   test("solo marks the device and the others are not soloed", async () => {
     const r = await room(2);
-    const state = next(r.host, (m) => m.type === "device.state");
+    const state = next(
+      r.host,
+      (m) =>
+        m.type === "device.state" &&
+        (m.devices as Array<{ solo: boolean }>).some((d) => d.solo),
+    );
     send(r.host, { type: "device.set", nodeId: r.nodes[1]!.nodeId, solo: true });
     const devices = (await state).devices as Array<{ nodeId: string; solo: boolean }>;
     expect(devices.find((d) => d.nodeId === r.nodes[1]!.nodeId)?.solo).toBe(true);
@@ -132,8 +141,14 @@ describe("per-device controls (DEF-230)", () => {
 
   test("a late joiner is told the current device settings", async () => {
     const r = await room(1);
+    const applied = next(
+      r.host,
+      (m) =>
+        m.type === "device.state" &&
+        (m.devices as Array<{ muted: boolean }>).some((d) => d.muted),
+    );
     send(r.host, { type: "device.set", nodeId: r.nodes[0]!.nodeId, muted: true });
-    await next(r.host, (m) => m.type === "device.state");
+    await applied;
     const late = await open(base);
     const state = next(late, (m) => m.type === "device.state");
     send(late, { type: "room.join", code: r.code });

@@ -352,6 +352,18 @@ export class MessageRouter {
           speed: msg.speed,
         });
         break;
+      case "device.set":
+        if (!room.hasNode(msg.nodeId)) {
+          ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Unknown speaker", msg.id)));
+          break;
+        }
+        room.session.setDevice(msg.nodeId, {
+          muted: msg.muted,
+          solo: msg.solo,
+          displayName: msg.displayName,
+          speakerType: msg.speakerType,
+        });
+        break;
       case "throw.intent":
         if (!room.throwAllowed && client.role !== "host") {
           room.send(
@@ -515,6 +527,7 @@ export class MessageRouter {
     const result = await room.join(ws, {
       resumeToken: msg.resumeToken,
       displayName: msg.displayName,
+      speakerType: msg.speakerType,
     });
     if ("error" in result) {
       ws.send(JSON.stringify(errorMsg(result.error, "Room is full", msg.id)));
@@ -615,6 +628,7 @@ export class MessageRouter {
       type: "surround.state",
       ...room.session.durable.surround,
     });
+    room.send(client.nodeId, room.session.deviceStateMessage());
   }
 
   private async onLeave(room: Room, client: ConnectedClient): Promise<void> {

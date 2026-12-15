@@ -64,6 +64,18 @@ export interface RoomDurableState {
   };
   /** Host preference when a node reports low battery. */
   lowBatteryPolicy: "keep" | "drop";
+  /** Per-speaker host settings (mute, type, level match, name). Absent in older snapshots. */
+  devices?: Record<
+    string,
+    {
+      muted: boolean;
+      speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
+      levelGain: number;
+      displayName?: string;
+    }
+  >;
+  /** Soloed speakers; when non-empty only these play. */
+  soloNodeIds?: string[];
 }
 
 /** Durable node record — WebSocket stays process-local. */
@@ -148,6 +160,8 @@ export function defaultRoomDurableState(): RoomDurableState {
       epochHostMs: 0,
     },
     lowBatteryPolicy: "keep",
+    devices: {},
+    soloNodeIds: [],
   };
 }
 

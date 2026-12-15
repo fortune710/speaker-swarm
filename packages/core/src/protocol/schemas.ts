@@ -35,6 +35,9 @@ export const presenceNodeSchema = z.object({
   speakerType: speakerTypeSchema.optional(),
   /** True for a speaker the host drives natively (e.g. a Bluetooth speaker): it has no socket of its own. */
   virtual: z.boolean().optional(),
+  muted: z.boolean().optional(),
+  solo: z.boolean().optional(),
+  levelGain: z.number().min(0).max(1).optional(),
 });
 
 export const vec2Schema = z.object({

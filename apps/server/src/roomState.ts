@@ -318,6 +318,58 @@ export class RoomSessionController {
     });
   }
 
+  /** Host edits to one speaker: mute, solo, rename, speaker type. Broadcasts the result. */
+  setDevice(
+    nodeId: string,
+    patch: {
+      muted?: boolean;
+      solo?: boolean;
+      displayName?: string;
+      speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
+    },
+  ): void {
+    const devices = (this.durable.devices ??= {});
+    const cur = devices[nodeId] ?? { muted: false, levelGain: 1 };
+    devices[nodeId] = {
+      ...cur,
+      muted: patch.muted ?? cur.muted,
+      displayName: patch.displayName ?? cur.displayName,
+      speakerType: patch.speakerType ?? cur.speakerType,
+    };
+    if (patch.solo !== undefined) {
+      const solo = new Set(this.durable.soloNodeIds ?? []);
+      if (patch.solo) solo.add(nodeId);
+      else solo.delete(nodeId);
+      this.durable.soloNodeIds = [...solo];
+    }
+    void this.persistDurable();
+    this.broadcastDeviceState();
+    const node = this.room.presenceOf(nodeId);
+    if (node) {
+      this.room.broadcast({ v: PROTOCOL_VERSION, type: "presence.delta", updated: [node] });
+    }
+  }
+
+  /** Every speaker's mute / solo / level-match settings, for the audio gate on each device. */
+  deviceStateMessage() {
+    return {
+      v: PROTOCOL_VERSION,
+      type: "device.state" as const,
+      devices: this.room.presenceList().map((n) => ({
+        nodeId: n.nodeId,
+        muted: n.muted ?? false,
+        solo: n.solo ?? false,
+        levelGain: n.levelGain ?? 1,
+        speakerType: n.speakerType,
+        displayName: n.displayName,
+      })),
+    };
+  }
+
+  broadcastDeviceState(): void {
+    this.room.broadcast(this.deviceStateMessage());
+  }
+
   setSurround(patch: {
     enabled?: boolean;
     presetId?: RoomDurableState["surround"]["presetId"];
