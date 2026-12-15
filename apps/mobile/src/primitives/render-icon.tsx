@@ -2,13 +2,13 @@ import {
   type ComponentType,
   createElement,
   isValidElement,
-  type ReactNode,
+  type ReactElement,
 } from "react";
 import type { ColorValue } from "react-native";
 
 export type IconProps = { size: number; color: ColorValue | undefined };
-/** A component receiving `{ size, color }` (such as a lucide icon), or a prebuilt node. */
-export type IconSource = ComponentType<IconProps> | ReactNode;
+/** A component receiving `{ size, color }` (such as a lucide icon), or a prebuilt element (raw strings would crash outside <Text>). */
+export type IconSource = ComponentType<IconProps> | ReactElement | null | undefined;
 
 export function renderIcon(icon: IconSource, props: IconProps) {
   if (typeof icon === "function") return createElement(icon, props);

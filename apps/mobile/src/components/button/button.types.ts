@@ -10,7 +10,7 @@ import type { IconProps, IconSource } from "../../primitives/render-icon";
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "outline";
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 export type ButtonIconProps = IconProps;
-/** A component receiving `{ size, color }` (such as a lucide icon), or a prebuilt node. */
+/** A component receiving `{ size, color }` (such as a lucide icon), or a prebuilt element (raw strings would crash outside <Text>). */
 export type ButtonIcon = IconSource;
 
 export type ButtonBaseProps = Omit<PressableProps, "children" | "style"> & {
