@@ -69,6 +69,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const sessionRef = useRef<RoomSession | undefined>(undefined);
   const playbackRef = useRef<RoomPlayback | null>(null);
   const keepAliveRef = useRef<KeepAlive | null>(null);
+  const reportHealthRef = useRef<(() => void) | undefined>(undefined);
   const leaveRef = useRef<() => void>(() => {});
   const leaveNotificationRef = useRef(
     createLeaveNotification({
@@ -130,6 +131,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
           });
           clockRef.current?.start();
           clockRef.current?.burst();
+          // After a resume the status stays "joined", so the health effect won't rerun.
+          reportHealthRef.current?.();
           startPlayback(msg.code);
           keepAliveRef.current?.start();
           void leaveNotificationRef.current.show(msg.code);
@@ -157,12 +160,22 @@ export function RoomProvider({ children }: PropsWithChildren) {
           clockRef.current?.stop();
           dispatch({ type: "closed", reason: msg.reason });
           break;
-        case "error":
-          dispatch({
-            type: "failed",
-            error: describeJoinError(msg.code, msg.message),
-          });
+        case "error": {
+          const error = describeJoinError(msg.code, msg.message);
+          const fatal = msg.code === "ROOM_NOT_FOUND" || msg.code === "ROOM_EXPIRED";
+          if (fatal && sessionRef.current) {
+            // A resume was refused: the room is gone, so tear everything down.
+            sessionRef.current = undefined;
+            stopPlayback();
+            keepAliveRef.current?.stop();
+            void leaveNotificationRef.current.hide();
+            clockRef.current?.stop();
+            dispatch({ type: "rejected", error });
+          } else {
+            dispatch({ type: "failed", error });
+          }
           break;
+        }
       }
     },
     [startPlayback, stopPlayback],
@@ -280,6 +293,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
       }
     };
 
+    reportHealthRef.current = report;
     const appState = AppState.addEventListener("change", report);
     const battery = Battery.addBatteryLevelListener(({ batteryLevel }) => {
       level = batteryLevel >= 0 ? batteryLevel : undefined;
@@ -291,6 +305,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
     });
 
     return () => {
+      reportHealthRef.current = undefined;
       appState.remove();
       battery.remove();
     };

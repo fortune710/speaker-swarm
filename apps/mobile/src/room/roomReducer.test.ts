@@ -108,6 +108,14 @@ describe("roomReducer", () => {
     expect(s.error).toBe("Something minor");
   });
 
+  test("a fatal rejection clears membership and exposes the error", () => {
+    const s = roomReducer(joined(), { type: "rejected", error: "Room expired" });
+    expect(s.status).toBe("error");
+    expect(s.session).toBeUndefined();
+    expect(s.nodes).toEqual([]);
+    expect(s.error).toBe("Room expired");
+  });
+
   test("clock updates only apply while joined", () => {
     const clock = { offsetMs: 12, medianRttMs: 30, samples: 5 };
     expect(roomReducer(initialRoomState, { type: "clock", clock }).clock.samples).toBe(0);

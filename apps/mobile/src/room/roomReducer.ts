@@ -45,6 +45,7 @@ export type RoomAction =
   | { type: "permissions"; throwAllowed: boolean }
   | { type: "closed"; reason: "host_left" | "idle" | "explicit" }
   | { type: "failed"; error: string }
+  | { type: "rejected"; error: string }
   | { type: "clock"; clock: ClockInfo }
   | { type: "playback"; playback: PlaybackState }
   | { type: "reachable"; reachable: boolean }
@@ -105,6 +106,15 @@ export function roomReducer(state: RoomState, action: RoomAction): RoomState {
       return {
         ...state,
         status: state.session ? state.status : "error",
+        error: action.error,
+      };
+
+    case "rejected":
+      // The server refused our membership (room gone): drop the session, keep the reason.
+      return {
+        ...initialRoomState,
+        status: "error",
+        serverReachable: state.serverReachable,
         error: action.error,
       };
 
