@@ -22,4 +22,5 @@ swarm-core = { path = "crates/swarm-core" }
 swarm-capture = { path = "crates/swarm-capture" }
 serde_json = "1"
 swarm-relay = { path = "crates/swarm-relay" }
+swarm-output = { path = "crates/swarm-output", features = ["cpal-backend"] }
 serde = { version = "1", features = ["derive"] }

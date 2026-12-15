@@ -3446,6 +3446,7 @@ dependencies = [
  "serde_json",
  "swarm-capture",
  "swarm-core",
+ "swarm-output",
  "swarm-relay",
  "tauri",
  "tauri-build",
