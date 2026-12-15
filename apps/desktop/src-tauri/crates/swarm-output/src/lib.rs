@@ -23,3 +23,6 @@ pub enum OutputError {
         needed_ms: f64,
     },
 }
+
+#[cfg(feature = "cpal-backend")]
+pub mod cpal_backend;
