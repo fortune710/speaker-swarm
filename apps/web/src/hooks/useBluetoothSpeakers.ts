@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SignalingClient } from "../signaling/SignalingClient";
-import { offsetsFromLatencyState } from "../lib/endpointCalibration";
+import { freshOffsets } from "../lib/endpointCalibration";
 import { setOwnedEndpoints } from "../lib/ownedEndpoints";
 import {
   listOutputEndpoints,
@@ -22,6 +22,7 @@ export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient)
   const [error, setError] = useState<string | null>(null);
   const runningRef = useRef(false);
   const playingIds = useRef<string[]>([]);
+  const seenStamps = useRef<Record<string, number | undefined>>({});
 
   /** Tell the room about the speakers we play to, so they appear on the map and can be calibrated. */
   const announce = useCallback(
@@ -47,7 +48,8 @@ export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient)
     if (!enabled || !client) return;
     const offMsg = client.onMessage((m) => {
       if (m.type !== "latency.state" || playingIds.current.length === 0) return;
-      const next = offsetsFromLatencyState(m.nodes, playingIds.current);
+      const { offsets: next, seen } = freshOffsets(m.nodes, playingIds.current, seenStamps.current);
+      seenStamps.current = seen;
       if (Object.keys(next).length === 0) return;
       setOffsets((o) => ({ ...o, ...next }));
       for (const [id, ms] of Object.entries(next)) void setOutputOffset(id, ms).catch(() => undefined);
@@ -122,6 +124,7 @@ export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient)
     runningRef.current = false;
     withdraw(playingIds.current);
     playingIds.current = [];
+    seenStamps.current = {};
     setOwnedEndpoints([]);
     setRunning(false);
   }, [withdraw]);

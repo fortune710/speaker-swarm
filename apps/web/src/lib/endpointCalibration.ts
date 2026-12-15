@@ -88,3 +88,33 @@ export function measurementOutcome(
 export function missingMicMessage(names: readonly string[]): string {
   return `No microphone heard ${names.join(", ")}. Allow this computer's microphone, or have a phone join the room, then calibrate again.`;
 }
+
+/**
+ * Only a *new* measurement should replace a delay: if the host nudged a speaker by hand after
+ * the last calibration, an unrelated `latency.state` (someone else's trim, a re-broadcast) must
+ * not undo that. `seen` maps endpoint id to the last calibration stamp already applied.
+ */
+export function freshOffsets(
+  nodes: ReadonlyArray<{
+    nodeId: string;
+    measuredOutputLatencyMs: number;
+    delayTrimMs: number;
+    calibratedAtHostMs?: number;
+  }>,
+  active: readonly string[],
+  seen: Readonly<Record<string, number | undefined>>,
+): { offsets: Record<string, number>; seen: Record<string, number | undefined> } {
+  const next = { ...seen };
+  const offsets: Record<string, number> = {};
+  for (const n of nodes) {
+    const id = endpointIdFromNodeId(n.nodeId);
+    if (id === null || !active.includes(id) || n.calibratedAtHostMs === undefined) continue;
+    if (seen[id] === n.calibratedAtHostMs) continue;
+    const got = offsetsFromLatencyState([n], [id]);
+    if (id in got) {
+      offsets[id] = got[id] as number;
+      next[id] = n.calibratedAtHostMs;
+    }
+  }
+  return { offsets, seen: next };
+}

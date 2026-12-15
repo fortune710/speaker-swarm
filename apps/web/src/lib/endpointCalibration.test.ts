@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   endpointIdFromNodeId,
+  freshOffsets,
   endpointNodeId,
   measurementOutcome,
   missingMicMessage,
@@ -79,5 +80,37 @@ describe("missingMicMessage", () => {
     expect(m).toContain("Sony");
     expect(m.toLowerCase()).toContain("microphone");
     expect(m.toLowerCase()).toContain("phone");
+  });
+});
+
+describe("freshOffsets", () => {
+  const n = (nodeId: string, m: number, stamp?: number, t = 0) => ({
+    nodeId,
+    measuredOutputLatencyMs: m,
+    delayTrimMs: t,
+    calibratedAtHostMs: stamp,
+  });
+
+  test("applies a measurement the first time it is seen", () => {
+    const r = freshOffsets([n("ep:A", 150, 1000)], ["A"], {});
+    expect(r.offsets).toEqual({ A: 150 });
+    expect(r.seen).toEqual({ A: 1000 });
+  });
+
+  test("does not re-apply the same measurement, so a hand nudge survives other broadcasts", () => {
+    const r = freshOffsets([n("ep:A", 150, 1000)], ["A"], { A: 1000 });
+    expect(r.offsets).toEqual({});
+    expect(r.seen).toEqual({ A: 1000 });
+  });
+
+  test("applies a newer measurement", () => {
+    const r = freshOffsets([n("ep:A", 170, 2000, 5)], ["A"], { A: 1000 });
+    expect(r.offsets).toEqual({ A: 175 });
+    expect(r.seen).toEqual({ A: 2000 });
+  });
+
+  test("ignores speakers that are not playing and entries with no stamp", () => {
+    const r = freshOffsets([n("ep:B", 90, 5), n("ep:A", 150)], ["A"], {});
+    expect(r.offsets).toEqual({});
   });
 });
