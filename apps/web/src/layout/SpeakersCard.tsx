@@ -2,7 +2,7 @@ import type { PresenceNode } from "@swarm/core";
 import { PlusIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { PanelCard } from "@/components/ui/PanelCard";
-import { SpeakerRow, isBluetoothNode, type NodeLatency } from "./SpeakerRow";
+import { BT_BRIDGE_MS, SpeakerRow, isBluetoothNode, type NodeLatency } from "./SpeakerRow";
 
 export function SpeakersCard({
   nodes,

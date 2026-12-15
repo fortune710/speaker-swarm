@@ -47,7 +47,7 @@ describe("splitCalibrationSlots", () => {
   ];
   test("my own slots stay in the browser; my speakers' slots go native", () => {
     const { web, native } = splitCalibrationSlots(sched, "me", ["A", "B"]);
-    expect(web).toEqual([sched[0]]);
+    expect(web).toEqual([{ nodeId: "me", hostTimeMs: 1000, rep: 0 }]);
     expect(native).toEqual([
       { endpointId: "A", hostTimeMs: 1500, rep: 0 },
       { endpointId: "B", hostTimeMs: 2500, rep: 1 },
