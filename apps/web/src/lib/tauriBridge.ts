@@ -27,6 +27,28 @@ export const getLanRooms = (): Promise<LanRoomInfo[]> => invoke<LanRoomInfo[]>("
 
 export const getLanRelayStatus = (): Promise<RelayInfo | null> => invoke<RelayInfo | null>("lan_relay_status");
 
+/** What the operating system is playing right now (read-only). */
+export interface NowPlayingInfo {
+  title: string;
+  artist: string;
+  album: string;
+  /** A `data:` URL or an `https:` URL. */
+  artwork: string | null;
+  playing: boolean;
+  sourceApp: string | null;
+}
+
+export const getNowPlaying = (): Promise<NowPlayingInfo | null> =>
+  invoke<NowPlayingInfo | null>("nowplaying_get");
+
+/** The app reads the OS only while this is true (macOS asks for permission on first read). */
+export const setNowPlayingActive = (active: boolean): Promise<void> =>
+  invoke<void>("nowplaying_set_active", { active });
+
+export async function onNowPlayingChanged(cb: (n: NowPlayingInfo | null) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<NowPlayingInfo | null>("nowplaying://changed", (e) => cb(e.payload));
+}
 /** An audio output the desktop app can play to (a Bluetooth speaker, headphones, built-in). */
 export interface OutputEndpoint {
   id: string;

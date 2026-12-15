@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/swarm-core", "crates/swarm-capture", "crates/swarm-relay", "crates/swarm-output"]
+members = [".", "crates/swarm-core", "crates/swarm-capture", "crates/swarm-relay", "crates/swarm-nowplaying", "crates/swarm-output"]
 resolver = "2"
 
 [package]
@@ -22,5 +22,6 @@ swarm-core = { path = "crates/swarm-core" }
 swarm-capture = { path = "crates/swarm-capture" }
 serde_json = "1"
 swarm-relay = { path = "crates/swarm-relay" }
+swarm-nowplaying = { path = "crates/swarm-nowplaying" }
 swarm-output = { path = "crates/swarm-output", features = ["cpal-backend"] }
 serde = { version = "1", features = ["derive"] }

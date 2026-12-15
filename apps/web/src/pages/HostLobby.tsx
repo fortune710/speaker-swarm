@@ -10,6 +10,10 @@ import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
 import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
+import { useNowPlaying } from "../hooks/useNowPlaying";
+import { usePlatform } from "../hooks/usePlatform";
+import { useTauriRuntime } from "../hooks/useTauriRuntime";
+import { canUseNowPlaying, footerTrack } from "../lib/nowPlaying";
 import { cloudBase } from "../lib/cloud";
 import { buildJoinUrl } from "../lib/localMode";
 import { useFavorites } from "../lib/hooks/useFavorites";
@@ -47,8 +51,6 @@ import { endpointNodeId, measurementOutcome, missingMicMessage } from "../lib/en
 import { getOwnedEndpoints } from "../lib/ownedEndpoints";
 import { BluetoothSpeakers } from "../layout/BluetoothSpeakers";
 import { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
-import { usePlatform } from "../hooks/usePlatform";
-import { useTauriRuntime } from "../hooks/useTauriRuntime";
 import { canUseNativeOutput } from "../lib/nativeOutput";
 import { TransportBar } from "../layout/TransportBar";
 import { MapFrame } from "../layout/MapOverlays";
@@ -90,10 +92,10 @@ export function HostLobby() {
     level: 0,
   });
   // Owned here, above the Settings switch, so opening Settings does not stop the speakers.
-  const isTauriRuntime = useTauriRuntime();
-  const { os: platformOs } = usePlatform();
+  const isTauri = useTauriRuntime();
+  const { os: hostOs } = usePlatform();
   const btSpeakers = useBluetoothSpeakers(
-    canUseNativeOutput({ isTauri: isTauriRuntime, os: platformOs }),
+    canUseNativeOutput({ isTauri, os: hostOs }),
     client,
     liveState.playoutDelayMs,
   );
@@ -142,6 +144,14 @@ export function HostLobby() {
   const joinToken = session?.joinToken ?? "";
 
   const local = useLocalMode();
+  const systemAudioLive = liveState.live && liveState.source === "system-audio";
+  const osNow = useNowPlaying(canUseNowPlaying({ isTauri, os: hostOs }) && systemAudioLive);
+  const footer = footerTrack({
+    os: osNow,
+    own: { title: trackTitle, subtitle: trackSubtitle },
+    systemAudioLive,
+    localOnly: local.enabled,
+  });
   const joinUrl = useMemo(
     () =>
       buildJoinUrl({
@@ -960,9 +970,13 @@ export function HostLobby() {
         }
         transport={
           <TransportBar
-            title={trackTitle}
-            subtitle={trackSubtitle}
+            title={footer.title}
+            subtitle={footer.subtitle}
             artwork={artwork}
+            artworkUrl={footer.artworkUrl}
+            paused={footer.paused}
+            sourceLabel={footer.fromOs ? (osNow?.sourceApp ?? undefined) : undefined}
+            hideFavorite={footer.fromOs}
             playing={playing}
             positionMs={positionMs}
             durationMs={durationMs}

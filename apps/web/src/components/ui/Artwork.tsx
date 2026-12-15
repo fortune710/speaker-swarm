@@ -27,8 +27,11 @@ export function Artwork({
   square = false,
   className,
   children,
+  src,
 }: {
   variant: ArtworkVariant;
+  /** A real cover image (e.g. from the OS now-playing). Falls back to the gradient if it fails to load. */
+  src?: string;
   size?: number;
   /** Drop the rounded corners (used inside demo tiles). */
   square?: boolean;
@@ -50,6 +53,17 @@ export function Artwork({
         className,
       )}
     >
+      {src && (
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={(e) => {
+            e.currentTarget.style.display = "none";
+          }}
+        />
+      )}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_25%,rgba(255,255,255,0.35),transparent_45%)]" />
       {children}
     </div>
