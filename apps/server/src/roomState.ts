@@ -3,13 +3,18 @@ import {
   SurroundEngine,
   applyLayoutTransform,
   applySkewWarnings,
+  buildSingleDeviceSchedule,
   clampTrim,
+  delayMsToMeters,
+  placeDevice,
+  type PlacementAnchor,
   computeLevelGains,
   launchThrow,
   mergeManualOverrides,
   renderSpatialMix,
   solveLayout,
   stepTrajectory,
+  type AnyMessage,
   type CalibMeasurement,
   type DevicePose,
   type LayoutNode,
@@ -28,6 +33,10 @@ import {
  * In-memory session extras for layout / latency / surround / throws.
  * Durable snapshot is mirrored to StateStore via {@link persistDurable}.
  */
+/** How long a quick calibration waits for devices to say they are listening. */
+const SINGLE_READY_TIMEOUT_MS = 3000;
+/** After the last chirp, how long reports can still arrive before the session is closed. */
+const SINGLE_REPORT_GRACE_MS = 2500;
 /** Energy older than this counts as stale (the host sends ~15 a second). */
 const ENERGY_STALE_MS = 1500;
 /** How long the level then takes to fall to zero. */
@@ -45,6 +54,16 @@ export class RoomSessionController {
   private levelObservations = new Map<string, LevelObservation>();
   /** Active calibration session; reports for other ids are ignored. */
   private activeCalibSessionId: string | null = null;
+  /** A quick one-device calibration in progress (DEF-231). */
+  private single: {
+    sessionId: string;
+    targetId: string;
+    requesterId: string;
+    participants: Set<string>;
+    ready: Set<string>;
+    started: boolean;
+    timers: Array<ReturnType<typeof setTimeout>>;
+  } | null = null;
   /** Untransformed calibrated positions (before flip/rotate). */
   private calibratedBase: LayoutNode[] = [];
   private throws = new Map<
@@ -100,6 +119,213 @@ export class RoomSessionController {
     this.levelObservations.clear();
   }
 
+  /**
+   * Measure one speaker only: it chirps, up to three well-placed speakers listen, and just its
+   * dot moves. Everyone else is left alone, so music can keep playing. Returns an error message
+   * for the host when it cannot be done.
+   */
+  startSingleCalibration(
+    targetId: string,
+    requesterId: string,
+  ): { ok: true } | { ok: false; message: string } {
+    const target = this.room.get(targetId);
+    if (!target || this.room.isVirtual(targetId)) {
+      return { ok: false, message: "That speaker cannot listen, so it cannot be calibrated this way" };
+    }
+    if (this.single) return { ok: false, message: "A quick calibration is already running" };
+    this.seedCalibratedBase();
+    const anchors = this.pickAnchors(targetId);
+    if (anchors.length < 2) {
+      return {
+        ok: false,
+        message: "Calibrate the room first: at least two other placed devices are needed to locate this one",
+      };
+    }
+    const sessionId = `single-${Date.now().toString(36)}-${targetId}`;
+    this.beginCalibSession(sessionId);
+    const participants = new Set([targetId, ...anchors]);
+    const s = {
+      sessionId,
+      targetId,
+      requesterId,
+      participants,
+      ready: new Set<string>(),
+      started: false,
+      timers: [] as Array<ReturnType<typeof setTimeout>>,
+    };
+    this.single = s;
+    for (const id of participants) {
+      this.room.send(id, { v: PROTOCOL_VERSION, type: "calib.prepare", sessionId });
+    }
+    // Do not wait forever for a device that never answers.
+    s.timers.push(setTimeout(() => this.beginSingleChirps(true), SINGLE_READY_TIMEOUT_MS));
+    return { ok: true };
+  }
+
+  /** A participant answered the prepare request. Returns true when this was a quick calibration. */
+  onCalibReady(nodeId: string, sessionId: string, mic: "ok" | "denied" | "error"): boolean {
+    const s = this.single;
+    if (!s || s.sessionId !== sessionId) return false;
+    if (!s.participants.has(nodeId)) return true;
+    if (mic !== "ok") {
+      if (nodeId === s.targetId) {
+        this.failSingle("That device's microphone is not available, so it cannot be calibrated");
+        return true;
+      }
+      s.participants.delete(nodeId);
+    } else {
+      s.ready.add(nodeId);
+    }
+    this.beginSingleChirps(false);
+    return true;
+  }
+
+  private beginSingleChirps(timedOut: boolean): void {
+    const s = this.single;
+    if (!s || s.started) return;
+    const everyoneReady = [...s.participants].every((id) => s.ready.has(id));
+    if (!everyoneReady && !timedOut) return;
+    const listeners = [...s.ready].filter((id) => id !== s.targetId);
+    if (!s.ready.has(s.targetId) || listeners.length < 2) {
+      this.failSingle("Not enough devices answered to locate this one. Try again");
+      return;
+    }
+    s.started = true;
+    const plan = buildSingleDeviceSchedule(s.targetId, serverNowMs());
+    for (const id of s.ready) {
+      this.room.send(id, {
+        v: PROTOCOL_VERSION,
+        type: "calib.start",
+        sessionId: s.sessionId,
+        schedule: plan.schedule,
+        chirpSpec: plan.chirpSpec,
+        reps: plan.schedule.length,
+      });
+    }
+    // Reports come in by themselves; this just tidies up the session afterwards.
+    s.timers.push(setTimeout(() => this.endSingle(), plan.totalMs + SINGLE_REPORT_GRACE_MS));
+  }
+
+  private failSingle(message: string): void {
+    const s = this.single;
+    if (!s) return;
+    this.room.send(s.requesterId, {
+      v: PROTOCOL_VERSION,
+      type: "error",
+      code: "BAD_MESSAGE",
+      message,
+    } as AnyMessage);
+    this.endSingle();
+  }
+
+  private endSingle(): void {
+    const s = this.single;
+    if (!s) return;
+    for (const t of s.timers) clearTimeout(t);
+    this.single = null;
+    if (this.activeCalibSessionId === s.sessionId) this.clearCalibSession();
+    for (const id of s.participants) {
+      this.room.send(id, { v: PROTOCOL_VERSION, type: "calib.done", sessionId: s.sessionId });
+    }
+  }
+
+  /** Make sure the untransformed base has every placed speaker (also for hand-placed ones). */
+  private seedCalibratedBase(): void {
+    if (this.calibratedBase.length > 0) return;
+    const src = this.durable.layoutBase?.length ? this.durable.layoutBase : this.durable.layoutNodes;
+    this.calibratedBase = mergeManualOverrides(src.map(cloneLayoutNode), this.durable.manualOverrides);
+  }
+
+  /** Up to three connected speakers with a known position, well spread out and best placed. */
+  private pickAnchors(targetId: string): string[] {
+    const pool = this.calibratedBase.filter(
+      (n) => n.nodeId !== targetId && this.room.get(n.nodeId) && !this.room.isVirtual(n.nodeId),
+    );
+    if (pool.length === 0) return [];
+    const chosen = [pool.slice().sort((a, b) => a.uncertaintyM - b.uncertaintyM)[0]!];
+    while (chosen.length < Math.min(3, pool.length)) {
+      let best: LayoutNode | null = null;
+      let bestSpread = -1;
+      for (const c of pool) {
+        if (chosen.includes(c)) continue;
+        const spread = Math.min(
+          ...chosen.map((o) => Math.hypot(c.position.x - o.position.x, c.position.y - o.position.y)),
+        );
+        if (spread > bestSpread) {
+          bestSpread = spread;
+          best = c;
+        }
+      }
+      if (!best) break;
+      chosen.push(best);
+    }
+    return chosen.map((n) => n.nodeId);
+  }
+
+  /** Reports during a quick calibration: place the one device, touch nothing else. */
+  private ingestSingleReport(nodeId: string, measurements: CalibMeasurement[]): void {
+    const s = this.single;
+    if (!s) return;
+    const prev = this.calibMeasurements.get(nodeId) ?? [];
+    this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-32));
+
+    // The device's own output latency, from hearing itself, so it can be taken off the flight time.
+    let outputMs = this.durable.latencyByNode[s.targetId]?.measuredOutputLatencyMs ?? 0;
+    const self = (this.calibMeasurements.get(s.targetId) ?? []).filter(
+      (m) => m.emitterNodeId === s.targetId && m.confidence >= 0.5 && isFiniteNumber(m.tdoaMs),
+    );
+    if (self.length > 0) {
+      outputMs = Math.max(0, Math.min(...self.map((m) => m.tdoaMs as number)));
+      this.durable.latencyByNode[s.targetId] = {
+        measuredOutputLatencyMs: outputMs,
+        delayTrimMs: this.durable.latencyByNode[s.targetId]?.delayTrimMs ?? 0,
+        sessionId: "calib-loopback",
+        calibratedAtHostMs: serverNowMs(),
+        skewWarning: false,
+      };
+      this.broadcastLatency();
+    }
+
+    const anchors: PlacementAnchor[] = [];
+    for (const [receiverId, list] of this.calibMeasurements) {
+      if (receiverId === s.targetId) continue;
+      const base = this.calibratedBase.find((n) => n.nodeId === receiverId);
+      if (!base) continue;
+      const heard = list.filter(
+        (m) => m.emitterNodeId === s.targetId && isFiniteNumber(m.tdoaMs) && m.confidence >= 0.3,
+      );
+      if (heard.length === 0) continue;
+      // The most confident readings, and their median, so one bad echo does not decide.
+      const flights = heard
+        .map((m) => delayMsToMeters(Math.max(0.1, (m.tdoaMs as number) - outputMs)))
+        .sort((a, b) => a - b);
+      anchors.push({
+        position: base.position,
+        distanceM: flights[Math.floor(flights.length / 2)]!,
+        weight: heard.reduce((a, m) => a + m.confidence, 0) / heard.length,
+      });
+    }
+    if (anchors.length < 2) return;
+    const others = this.calibratedBase.filter((n) => n.nodeId !== s.targetId);
+    const centre = {
+      x: others.reduce((a, n) => a + n.position.x, 0) / Math.max(1, others.length),
+      y: others.reduce((a, n) => a + n.position.y, 0) / Math.max(1, others.length),
+    };
+    const placed = placeDevice(anchors, centre);
+    if (!placed) return;
+    delete this.durable.manualOverrides[s.targetId];
+    const entry: LayoutNode = {
+      nodeId: s.targetId,
+      position: placed.position,
+      uncertaintyM: placed.uncertaintyM,
+      calibrated: true,
+    };
+    const at = this.calibratedBase.findIndex((n) => n.nodeId === s.targetId);
+    if (at >= 0) this.calibratedBase[at] = entry;
+    else this.calibratedBase.push(entry);
+    this.publishLayout("mds");
+  }
+
   ingestCalibReport(
     nodeId: string,
     sessionId: string,
@@ -107,6 +333,10 @@ export class RoomSessionController {
   ): boolean {
     if (!this.activeCalibSessionId || sessionId !== this.activeCalibSessionId) {
       return false;
+    }
+    if (this.single?.sessionId === sessionId) {
+      this.ingestSingleReport(nodeId, measurements);
+      return true;
     }
     const prev = this.calibMeasurements.get(nodeId) ?? [];
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-128));

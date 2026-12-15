@@ -647,6 +647,11 @@ export function useRoom() {
   );
 
   /** Host-only: even out speaker loudness using the last calibration's readings. */
+  /** Measure just one speaker (a new device, or one that moved); the others stay put. */
+  const calibrateDevice = useCallback((nodeId: string) => {
+    clientRef.current.send({ type: "calib.single", nodeId });
+  }, []);
+
   const normalizeVolumes = useCallback(() => {
     clientRef.current.send({ type: "device.normalize" });
   }, []);
@@ -728,6 +733,7 @@ export function useRoom() {
       setRole,
       setDevice,
       normalizeVolumes,
+      calibrateDevice,
       setThrowAllowed,
       leave,
       retryConnect,
@@ -743,6 +749,7 @@ export function useRoom() {
       setRole,
       setDevice,
       normalizeVolumes,
+      calibrateDevice,
       setThrowAllowed,
       leave,
       retryConnect,

@@ -47,6 +47,7 @@ import { SurroundCard } from "../layout/SurroundCard";
 import { SpeakersCard, countBluetoothBridges } from "../layout/SpeakersCard";
 import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
 import { useToast } from "../hooks/toastContext";
+import { newDevicesToOffer } from "../lib/newDevices";
 import { endpointNodeId, measurementOutcome, missingMicMessage } from "../lib/endpointCalibration";
 import { getOwnedEndpoints } from "../lib/ownedEndpoints";
 import { guessSpeakerType } from "../lib/platform";
@@ -79,6 +80,7 @@ export function HostLobby() {
     setRole,
     setDevice,
     normalizeVolumes,
+    calibrateDevice,
     setThrowAllowed,
     client,
     clock,
@@ -266,6 +268,23 @@ export function HostLobby() {
   });
 
   const { showToast } = useToast();
+  // A device that joins an already-calibrated room can be placed on its own, in about a second.
+  const seenNodes = useRef(state.nodes);
+  useEffect(() => {
+    const offers = newDevicesToOffer(seenNodes.current, state.nodes, state.layout);
+    seenNodes.current = state.nodes;
+    if (!isHost) return;
+    for (const id of offers) {
+      const name = state.nodes.find((n) => n.nodeId === id)?.displayName ?? "A new device";
+      showToast({
+        status: "info",
+        title: "New device — calibrate?",
+        description: `${name} joined. Measure just this one so it lands in the right spot on the map.`,
+        duration: 12_000,
+        action: { label: "Calibrate", onClick: () => calibrateDevice(id) },
+      });
+    }
+  }, [state.nodes, state.layout, isHost, showToast, calibrateDevice]);
   const latencyStamps = useRef<Record<string, number | undefined>>({});
   latencyStamps.current = Object.fromEntries(
     Object.entries(state.latencyByNode).map(([id, l]) => [id, l.calibratedAtHostMs]),
@@ -970,6 +989,9 @@ export function HostLobby() {
               onSetRole={(nodeId, role) => setRole(nodeId, role)}
               onSetDevice={(nodeId, patch) => setDevice(nodeId, patch)}
               onNormalize={() => normalizeVolumes()}
+              onCalibrateDevice={
+                state.layout.filter((n) => n.calibrated).length >= 2 ? (id) => calibrateDevice(id) : undefined
+              }
               onAdd={() => void copyLink()}
             />
           </>

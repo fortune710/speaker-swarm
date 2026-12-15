@@ -124,7 +124,7 @@ describe("quick re-calibration of one device (DEF-231)", () => {
   });
 
   test("it says so when there is nothing to measure against yet", async () => {
-    const { host, hostIn, target } = await setup(1);
+    const { host, hostIn, target } = await setup(0);
     send(host, { type: "calib.single", nodeId: target.nodeId });
     const err = await until(() => hostIn.find((m) => m.type === "error"));
     expect(String(err.message)).toContain("Calibrate the room first");

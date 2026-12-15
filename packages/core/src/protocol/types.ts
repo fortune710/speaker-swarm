@@ -56,6 +56,7 @@ export type MessageType =
   | "surround.state"
   | "audio.energy"
   | "spatial.frame"
+  | "calib.single"
   | "device.set"
   | "device.state"
   | "device.normalize"

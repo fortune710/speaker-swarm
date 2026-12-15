@@ -120,6 +120,7 @@ export function SpeakerRow({
   isHost,
   onSetRole,
   onSetDevice,
+  onCalibrate,
 }: {
   node: PresenceNode;
   latency?: NodeLatency;
@@ -127,6 +128,8 @@ export function SpeakerRow({
   isHost: boolean;
   onSetRole: (role: "controller" | "node") => void;
   onSetDevice: (patch: DevicePatch) => void;
+  /** Measure just this speaker again. Omit when the room cannot do it yet. */
+  onCalibrate?: () => void;
 }) {
   const latencyMs = latency?.measuredOutputLatencyMs ?? node.outputLatencyMs ?? 0;
   const level =
@@ -213,6 +216,18 @@ export function SpeakerRow({
             </option>
           ))}
         </select>
+      )}
+
+      {isHost && onCalibrate && !node.nodeId.startsWith("ep:") && (
+        <button
+          type="button"
+          aria-label="Re-calibrate this device"
+          title="Measure just this device again"
+          className="hidden rounded-pill px-2 py-0.5 text-[11px] font-bold text-muted hover:text-ink group-hover:block group-focus-within:block"
+          onClick={onCalibrate}
+        >
+          Re-calibrate
+        </button>
       )}
 
       {canToggleRole && (

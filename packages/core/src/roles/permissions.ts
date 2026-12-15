@@ -56,6 +56,7 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "surround.state": ["host"],
   "audio.energy": ["host"],
   "spatial.frame": ["host"],
+  "calib.single": ["host"],
   "device.set": ["host"],
   "device.state": ["host"],
   "device.normalize": ["host"],

@@ -290,6 +290,12 @@ export const calibReportSchema = envelopeBase.extend({
   measurements: z.array(calibMeasurementSchema).max(64),
 });
 
+/** Host asks to measure just one speaker (a new device, or one that was moved). */
+export const calibSingleSchema = envelopeBase.extend({
+  type: z.literal("calib.single"),
+  nodeId: z.string().min(1),
+});
+
 export const calibDoneSchema = envelopeBase.extend({
   type: z.literal("calib.done"),
   sessionId: z.string().min(1),
@@ -546,6 +552,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   calibPrepareSchema,
   calibStartSchema,
   calibCancelSchema,
+  calibSingleSchema,
   calibReportSchema,
   layoutOverrideSchema,
   layoutTransformSchema,

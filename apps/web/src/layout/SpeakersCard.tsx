@@ -17,6 +17,7 @@ export function SpeakersCard({
   onSetRole,
   onSetDevice,
   onNormalize,
+  onCalibrateDevice,
   onAdd,
 }: {
   nodes: PresenceNode[];
@@ -26,6 +27,8 @@ export function SpeakersCard({
   onSetDevice: (nodeId: string, patch: DevicePatch) => void;
   /** Host: turn louder speakers down to match the quietest. */
   onNormalize: () => void;
+  /** Quick-calibrate one device; omit when the room has not been calibrated yet. */
+  onCalibrateDevice?: (nodeId: string) => void;
   onAdd: () => void;
 }) {
   return (
@@ -69,6 +72,7 @@ export function SpeakersCard({
               isHost={isHost}
               onSetRole={(role) => onSetRole(n.nodeId, role)}
               onSetDevice={(patch) => onSetDevice(n.nodeId, patch)}
+              onCalibrate={onCalibrateDevice ? () => onCalibrateDevice(n.nodeId) : undefined}
             />
           );
         })}

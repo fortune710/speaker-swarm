@@ -292,7 +292,18 @@ export class MessageRouter {
         room.session.clearCalibSession();
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
+      case "calib.single": {
+        if (!room.hasNode(msg.nodeId)) {
+          ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Unknown speaker", msg.id)));
+          break;
+        }
+        const r = room.session.startSingleCalibration(msg.nodeId, client.nodeId);
+        if (!r.ok) ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", r.message, msg.id)));
+        break;
+      }
       case "calib.ready":
+        // A quick one-device calibration handles its own readiness; the host's full flow does not.
+        if (room.session.onCalibReady(client.nodeId, msg.sessionId, msg.mic)) break;
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
         break;
       case "calib.report":
