@@ -35,7 +35,13 @@ export interface DeviceStateEntry {
   levelGain: number;
 }
 
-// RED STUB: real implementation lands in the green commit.
-export function gateFromState(_nodeId: string, _devices: readonly DeviceStateEntry[]): number {
-  return 1;
+/** This device's gate, read out of the host's `device.state` list. */
+export function gateFromState(nodeId: string, devices: readonly DeviceStateEntry[]): number {
+  const byId: Record<string, Partial<DeviceSettings>> = {};
+  const solo: string[] = [];
+  for (const d of devices) {
+    byId[d.nodeId] = { muted: d.muted, levelGain: d.levelGain };
+    if (d.solo) solo.push(d.nodeId);
+  }
+  return effectiveGate(nodeId, byId, solo);
 }

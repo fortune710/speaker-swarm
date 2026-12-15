@@ -49,6 +49,7 @@ import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
 import { useToast } from "../hooks/toastContext";
 import { endpointNodeId, measurementOutcome, missingMicMessage } from "../lib/endpointCalibration";
 import { getOwnedEndpoints } from "../lib/ownedEndpoints";
+import { guessSpeakerType } from "../lib/platform";
 import { BluetoothSpeakers } from "../layout/BluetoothSpeakers";
 import { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
 import { canUseNativeOutput } from "../lib/nativeOutput";
@@ -76,6 +77,7 @@ export function HostLobby() {
   const {
     state,
     setRole,
+    setDevice,
     setThrowAllowed,
     client,
     clock,
@@ -215,6 +217,7 @@ export function HostLobby() {
           code: parsed.code,
           resumeToken: parsed.resumeToken,
           joinToken: parsed.joinToken,
+          speakerType: guessSpeakerType(navigator),
         });
       });
     } catch {
@@ -964,6 +967,7 @@ export function HostLobby() {
               latencyByNode={state.latencyByNode}
               isHost={isHost}
               onSetRole={(nodeId, role) => setRole(nodeId, role)}
+              onSetDevice={(nodeId, patch) => setDevice(nodeId, patch)}
               onAdd={() => void copyLink()}
             />
           </>
