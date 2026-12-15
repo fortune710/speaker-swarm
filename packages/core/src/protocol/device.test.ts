@@ -124,3 +124,22 @@ describe("calib.single message", () => {
     expect(can("controller", "calib.single")).toBe(false);
   });
 });
+
+describe("spotlight.state message", () => {
+  test("is a server message naming the speakers in the spotlight", () => {
+    const ok = {
+      v,
+      type: "spotlight.state",
+      active: true,
+      targetNodeIds: ["n1"],
+      startedHostMs: 1000,
+      rampMs: 250,
+      holdMs: 3000,
+      releaseMs: 2500,
+    };
+    expect(serverMessageSchema.safeParse(ok).success).toBe(true);
+    expect(serverMessageSchema.safeParse({ ...ok, targetNodeIds: "n1" }).success).toBe(false);
+    expect(can("host", "spotlight.state")).toBe(true);
+    expect(can("node", "spotlight.state")).toBe(false);
+  });
+});
