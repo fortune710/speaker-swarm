@@ -53,7 +53,7 @@ describe("EnergyAnalyzer on reference tracks", () => {
 
   test("a build and drop: level climbs through the build and is high on the drop", () => {
     const noise = rng(7);
-    const { levels } = run(16, (t, i) => {
+    const { levels } = run(16, (t) => {
       if (t < 8) return noise() * (0.02 + (0.4 * t) / 8);
       return noise() * 0.6 + kick(0.5, 0.9)(t);
     });

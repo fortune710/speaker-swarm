@@ -3,6 +3,7 @@ import type { DevicePose, NodeMix } from "../spatial/types";
 import {
   INTENSITY_PARAMS,
   PRESETS,
+  type EnergyState,
   type SurroundIntensity,
   type SurroundPresetId,
   type SurroundSpeed,
@@ -96,7 +97,7 @@ export class SurroundEngine {
   /**
    * Render one control-rate frame (≥30 Hz recommended).
    */
-  tick(hostTimeMs: number, devices: DevicePose[]): SurroundFrame {
+  tick(hostTimeMs: number, devices: DevicePose[], energy?: EnergyState): SurroundFrame {
     const enableMix = this.enableMix(hostTimeMs);
     const floor = INTENSITY_PARAMS[this.state.intensity].floor;
     const preset = PRESETS[this.state.presetId] ?? PRESETS.noop;
@@ -108,6 +109,7 @@ export class SurroundEngine {
       intensity: this.state.intensity,
       speed: this.state.speed,
       enableMix,
+      energy,
     };
     const sample = preset.sample(ctx);
 

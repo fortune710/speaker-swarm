@@ -1,4 +1,4 @@
-import type { Role } from "@swarm/core";
+import type { Role, SurroundPresetId } from "@swarm/core";
 import type { RoomAsset } from "../Room";
 
 export type TombstoneReason = "host_left" | "idle" | "explicit";
@@ -56,7 +56,7 @@ export interface RoomDurableState {
   >;
   surround: {
     enabled: boolean;
-    presetId: "noop" | "gentle_drift" | "room_orbit" | "zone_split";
+    presetId: SurroundPresetId;
     intensity: "subtle" | "balanced" | "dramatic";
     speed: "slow" | "medium" | "dynamic";
     /** 0 is a valid epoch; use 0 when unset for wire compat. */

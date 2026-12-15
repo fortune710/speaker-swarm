@@ -54,6 +54,7 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "endpoint.remove": ["host"],
   "surround.set": ["host"],
   "surround.state": ["host"],
+  "audio.energy": ["host"],
   "spatial.frame": ["host"],
   "device.set": ["host"],
   "device.state": ["host"],

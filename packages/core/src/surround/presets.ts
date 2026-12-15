@@ -3,7 +3,7 @@ import type { DevicePose } from "../spatial/types";
 
 export type SurroundIntensity = "subtle" | "balanced" | "dramatic";
 export type SurroundSpeed = "slow" | "medium" | "dynamic";
-export type SurroundPresetId = "noop" | "gentle_drift" | "room_orbit" | "zone_split";
+export type SurroundPresetId = "noop" | "gentle_drift" | "room_orbit" | "zone_split" | "energy_reactive";
 
 /**
  * Numeric mappings for Intensity and Speed (DEF-209).
@@ -36,6 +36,16 @@ export interface SurroundPresetContext {
   speed: SurroundSpeed;
   /** 0–1 ramp when toggling on/off. */
   enableMix: number;
+  /** What the music is doing right now, if the host reports it (Energy-Reactive only). */
+  energy?: EnergyState;
+}
+
+/** The host's latest reading of the music, as the server hands it to presets. */
+export interface EnergyState {
+  /** Smoothed loudness 0–1. */
+  level: number;
+  /** Beats so far; each new beat moves the emphasis on to the next speaker. */
+  beatCount: number;
 }
 
 export interface SurroundPresetSample {
@@ -142,11 +152,44 @@ export const zoneSplitPreset: SurroundPreset = {
   }),
 };
 
+/**
+ * Energy-Reactive: the emphasis follows the music. In quiet parts it rests in the middle of the
+ * room; as the music gets louder it reaches toward the speakers and drifts, and every beat hands
+ * it to the next speaker. Intensity sets how far it reaches, Speed how fast the drift moves.
+ */
+export const energyReactivePreset: SurroundPreset = {
+  id: "energy_reactive",
+  label: "Energy-Reactive",
+  sample(ctx) {
+    const level = Math.min(1, Math.max(0, ctx.energy?.level ?? 0));
+    const { depth } = INTENSITY_PARAMS[ctx.intensity];
+    const c = centroid(ctx.devices);
+    const drift = gentleDriftPreset.sample(ctx);
+    const active = ctx.devices.filter((d) => d.active);
+    let x = c.x;
+    let y = c.y;
+    if (active.length > 0) {
+      const beat = Math.max(0, Math.floor(ctx.energy?.beatCount ?? 0));
+      const target = active[beat % active.length]!.position;
+      const reach = level * (0.4 + 0.6 * depth);
+      x += (target.x - c.x) * reach;
+      y += (target.y - c.y) * reach;
+    }
+    // A little drift keeps it alive between beats; it fades with the level, so silence is still.
+    const k = level * 0.3;
+    return {
+      position: { x: x + (drift.position.x - c.x) * k, y: y + (drift.position.y - c.y) * k },
+      velocity: { x: drift.velocity.x * k, y: drift.velocity.y * k },
+    };
+  },
+};
+
 export const PRESETS: Record<SurroundPresetId, SurroundPreset> = {
   noop: noopPreset,
   gentle_drift: gentleDriftPreset,
   room_orbit: roomOrbitPreset,
   zone_split: zoneSplitPreset,
+  energy_reactive: energyReactivePreset,
 };
 
 export function centroid(devices: DevicePose[]): Vec2 {

@@ -352,6 +352,9 @@ export class MessageRouter {
           speed: msg.speed,
         });
         break;
+      case "audio.energy":
+        room.session.setEnergy(msg.level, msg.beatCount);
+        break;
       case "device.set":
         if (!room.hasNode(msg.nodeId)) {
           ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Unknown speaker", msg.id)));

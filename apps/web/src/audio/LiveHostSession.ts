@@ -1,3 +1,4 @@
+import { energyBus } from "./energyBus";
 import { encodePcm16Payload } from "@swarm/core/stream";
 import { LiveStreamHost } from "./LiveStreamHost";
 import { NativeCapture, getTauri, type CapturePrompt, type CaptureState } from "./NativeCapture";
@@ -141,6 +142,7 @@ export class LiveHostSession {
           // context time → host time: this tab's clock + (host offset applied by the room session)
           const hostMs = this.hostNowMs() - (live.currentTime - ev.data.contextTime) * 1000;
           this.host.pushSamples(ev.data.samples, hostMs);
+          energyBus.feed(ev.data.samples);
           let peak = 0;
           for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
           this.set({ level: Math.max(peak, this.state.level * 0.9) });
@@ -172,6 +174,7 @@ export class LiveHostSession {
         onLevel: (l) => {
           const lin = Number.isFinite(l.peakDb) ? 10 ** (l.peakDb / 20) : 0;
           this.set({ level: Math.min(1, lin) });
+          energyBus.feedPeak(Math.min(1, lin), 100);
         },
         onState: (captureState) => this.set({ captureState }),
         onPrompt: (prompt) => this.set({ prompt }),

@@ -366,7 +366,7 @@ export const delayTrimSchema = envelopeBase.extend({
   delayTrimMs: z.number().finite().min(-50).max(50),
 });
 
-export const surroundPresetIdSchema = z.enum(["noop", "gentle_drift", "room_orbit", "zone_split"]);
+export const surroundPresetIdSchema = z.enum(["noop", "gentle_drift", "room_orbit", "zone_split", "energy_reactive"]);
 
 export const surroundSetSchema = envelopeBase.extend({
   type: z.literal("surround.set"),
@@ -374,6 +374,14 @@ export const surroundSetSchema = envelopeBase.extend({
   presetId: surroundPresetIdSchema.optional(),
   intensity: z.enum(["subtle", "balanced", "dramatic"]).optional(),
   speed: z.enum(["slow", "medium", "dynamic"]).optional(),
+});
+
+/** The host's reading of the music: a few scalars, never audio. */
+export const audioEnergySchema = envelopeBase.extend({
+  type: z.literal("audio.energy"),
+  level: z.number().min(0).max(1),
+  beatCount: z.number().int().min(0),
+  beat: z.boolean().optional(),
 });
 
 export const surroundStateSchema = envelopeBase.extend({
@@ -547,6 +555,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   endpointAddSchema,
   endpointRemoveSchema,
   surroundSetSchema,
+  audioEnergySchema,
   deviceSetSchema,
   deviceNormalizeSchema,
   throwIntentSchema,

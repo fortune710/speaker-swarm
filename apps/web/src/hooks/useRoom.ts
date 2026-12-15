@@ -6,8 +6,12 @@ import {
   type Role,
   type ServerMessage,
   type SessionMetrics,
+  type SurroundPresetId,
 } from "@swarm/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AudioEngine } from "../audio/AudioEngine";
+import { EnergyTap } from "../audio/EnergyTap";
+import { energyBus } from "../audio/energyBus";
 import { CalibrationSession, type CalibUiState } from "../audio/CalibrationSession";
 import { RoomAudioSession } from "../audio/RoomAudioSession";
 import { getSignalingClient, type SignalingClient } from "../signaling/SignalingClient";
@@ -38,7 +42,7 @@ export interface LayoutNodeState {
 
 export interface SurroundUiState {
   enabled: boolean;
-  presetId: "noop" | "gentle_drift" | "room_orbit" | "zone_split";
+  presetId: SurroundPresetId;
   intensity: "subtle" | "balanced" | "dramatic";
   speed: "slow" | "medium" | "dynamic";
   epochHostMs: number;
@@ -550,6 +554,22 @@ export function useRoom() {
       audioRef.current = null;
     };
   }, [handleServerMessage]);
+
+  // Energy-Reactive Surround: while the host's preset is on, report the music's loudness and
+  // beats (a few numbers, never audio). Stops when the preset, the surround switch or the room goes.
+  const energyOn =
+    state.session?.role === "host" && state.surround.enabled && state.surround.presetId === "energy_reactive";
+  useEffect(() => {
+    if (!energyOn) return;
+    const engine = AudioEngine.get();
+    energyBus.start((m) => clientRef.current.send(m), engine.ctx.sampleRate);
+    const tap = new EnergyTap(engine.programTap);
+    tap.start();
+    return () => {
+      tap.stop();
+      energyBus.stop();
+    };
+  }, [energyOn]);
 
   // Keep playback host offset aligned with clock sync.
   useEffect(() => {

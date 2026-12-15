@@ -20,6 +20,8 @@ export class AudioEngine {
   private spatialGain: GainNode;
   private masterUserGain: GainNode;
   readonly mixer: DeviceMixer;
+  /** Program audio of a local file, read by Energy-Reactive Surround. Silent: no output. */
+  readonly programTap: AnalyserNode;
   private unlocked = false;
 
   private constructor() {
@@ -29,6 +31,8 @@ export class AudioEngine {
     this.spatialGain.gain.value = 1;
     this.masterUserGain.gain.value = 1;
     this.mixer = new DeviceMixer(this.ctx, ZONE_SPLIT_HZ);
+    this.programTap = this.ctx.createAnalyser();
+    this.programTap.fftSize = 2048;
     this.spatialGain.connect(this.mixer.input);
     this.mixer.output.connect(this.masterUserGain);
     this.masterUserGain.connect(this.ctx.destination);

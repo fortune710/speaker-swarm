@@ -28,6 +28,11 @@ import {
  * In-memory session extras for layout / latency / surround / throws.
  * Durable snapshot is mirrored to StateStore via {@link persistDurable}.
  */
+/** Energy older than this counts as stale (the host sends ~15 a second). */
+const ENERGY_STALE_MS = 1500;
+/** How long the level then takes to fall to zero. */
+const ENERGY_FADE_MS = 1000;
+
 export class RoomSessionController {
   durable: RoomDurableState = defaultRoomDurableState();
   private readonly surround = new SurroundEngine();
@@ -51,6 +56,8 @@ export class RoomSessionController {
       lastHostMs: number;
     }
   >();
+  /** Latest reading of the music from the host (Energy-Reactive). */
+  private energy: { level: number; beatCount: number; atMs: number } | null = null;
   private spatialTimer: ReturnType<typeof setInterval> | null = null;
   private throwRate = new Map<string, { windowStart: number; count: number }>();
   /** Offline detection grace (ms) — used after socket disconnect only. */
@@ -449,6 +456,25 @@ export class RoomSessionController {
     }
   }
 
+  /** The host's reading of the music: a few numbers, a dozen or so times a second. */
+  setEnergy(level: number, beatCount: number): void {
+    this.energy = { level, beatCount, atMs: serverNowMs() };
+    this.ensureSpatialLoop();
+  }
+
+  /**
+   * The latest reading, or silence once the host has gone quiet: the level fades out over a
+   * second after the last update so a stopped stream never leaves the emphasis stuck.
+   */
+  private currentEnergy(now: number): { level: number; beatCount: number } | undefined {
+    const e = this.energy;
+    if (!e) return undefined;
+    const age = now - e.atMs;
+    if (age <= ENERGY_STALE_MS) return { level: e.level, beatCount: e.beatCount };
+    const fade = 1 - (age - ENERGY_STALE_MS) / ENERGY_FADE_MS;
+    return { level: fade > 0 ? e.level * fade : 0, beatCount: e.beatCount };
+  }
+
   tickSpatial(): void {
     const now = serverNowMs();
     const devices = this.devicePoses();
@@ -481,7 +507,7 @@ export class RoomSessionController {
     }
 
     if (this.durable.surround.enabled || this.surround.enableMix(now) > 0) {
-      const frame = this.surround.tick(now, devices);
+      const frame = this.surround.tick(now, devices, this.currentEnergy(now));
       this.room.broadcast({
         v: PROTOCOL_VERSION,
         type: "spatial.frame",

@@ -10,6 +10,7 @@ export * from "./spatial";
 export * from "./surround";
 export * from "./trajectory";
 export * from "./metrics";
+export * from "./analysis";
 
 /** Smoke marker imported by web, server, and AudioWorklet. */
 export const CORE_SMOKE = "swarm-core-ok" as const;

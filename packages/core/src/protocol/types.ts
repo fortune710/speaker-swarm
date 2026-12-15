@@ -54,6 +54,7 @@ export type MessageType =
   | "endpoint.remove"
   | "surround.set"
   | "surround.state"
+  | "audio.energy"
   | "spatial.frame"
   | "device.set"
   | "device.state"
