@@ -2,7 +2,7 @@ import { renderChirp, type ChirpSpec } from "@swarm/core";
 import { AudioEngine } from "./AudioEngine";
 import { MicCapture } from "./MicCapture";
 import type { SignalingClient } from "../signaling/SignalingClient";
-import { splitCalibrationSlots } from "../lib/endpointCalibration";
+import { msUntilHost, splitCalibrationSlots } from "../lib/endpointCalibration";
 import { getOwnedEndpoints } from "../lib/ownedEndpoints";
 import { playEndpointChirp } from "../lib/tauriBridge";
 
@@ -40,7 +40,13 @@ export class CalibrationSession {
     private readonly getNodeId: () => string | undefined,
     private readonly engine: AudioEngine = AudioEngine.get(),
     private readonly native: NativeEmitter = defaultNative,
+    /** Maps a host-clock time to this device's clock (set after clock sync). */
+    private readonly hostToLocal: (hostMs: number) => number = (h) => h,
   ) {}
+
+  private msUntil(hostMs: number): number {
+    return msUntilHost(hostMs, performance.now() + performance.timeOrigin, this.hostToLocal);
+  }
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -96,14 +102,14 @@ export class CalibrationSession {
     );
     // Speakers this app drives natively cannot play a browser chirp: the desktop app plays it.
     for (const slot of nativeSlots) {
-      const delayMs = Math.max(0, slot.hostTimeMs - (performance.now() + performance.timeOrigin));
+      const delayMs = this.msUntil(slot.hostTimeMs);
       void this.native.play(slot.endpointId, delayMs, msg.chirpSpec).catch(() => {
         // The speaker may have just disconnected; it will simply report no measurement.
       });
     }
     // Schedule chirp emits for our slots
     for (const slot of mySlots) {
-      const delay = Math.max(0, slot.hostTimeMs - (performance.now() + performance.timeOrigin));
+      const delay = this.msUntil(slot.hostTimeMs);
       setTimeout(() => {
         void this.emitChirp(msg.chirpSpec);
       }, delay);
@@ -113,8 +119,7 @@ export class CalibrationSession {
     const sr = this.engine.ctx.sampleRate;
     const nowCtx = this.engine.ctx.currentTime;
     const slots = msg.schedule.map((s) => {
-      const relSec =
-        (s.hostTimeMs - (performance.now() + performance.timeOrigin)) / 1000;
+      const relSec = this.msUntil(s.hostTimeMs) / 1000;
       const startFrame = Math.round((nowCtx + relSec) * sr);
       const endFrame = startFrame + Math.round(0.45 * sr);
       return {
@@ -162,7 +167,7 @@ export class CalibrationSession {
 
     const last = msg.schedule[msg.schedule.length - 1];
     const doneAt = last
-      ? Math.max(0, last.hostTimeMs - (performance.now() + performance.timeOrigin) + 600)
+      ? this.msUntil(last.hostTimeMs) + 600
       : 8000;
     setTimeout(() => {
       this.workletNode?.port.removeEventListener("message", onMsg);

@@ -118,3 +118,16 @@ export function freshOffsets(
   }
   return { offsets, seen: next };
 }
+
+/**
+ * Milliseconds from now until a moment given on the room's host clock. `hostToLocal` maps a
+ * host-clock time to this device's clock (after clock sync they differ by seconds or more).
+ * Never negative.
+ */
+export function msUntilHost(
+  hostMs: number,
+  nowLocalMs: number,
+  hostToLocal: (hostMs: number) => number,
+): number {
+  return Math.max(0, hostToLocal(hostMs) - nowLocalMs);
+}
