@@ -1,9 +1,16 @@
 //! Artwork limits: small enough to send in an event, and only safe URL kinds.
 
-/// Larger images are dropped rather than sent through the event channel.
+/// The cover sent to the page is at most this many bytes, after resizing.
 pub const MAX_ARTWORK_BYTES: usize = 300_000;
+/// The cover sent to the page fits inside this many pixels per side.
+pub const MAX_ARTWORK_DIM: u32 = 256;
+/// Largest source file we will read and decode.
+pub const MAX_SOURCE_BYTES: usize = 8_000_000;
+/// Source images wider or taller than this are refused (decompression-bomb guard).
+pub const MAX_SOURCE_DIM: u32 = 4096;
 
-/// PNG or JPEG bytes as a `data:` URL; anything else, empty or oversized is `None`.
+/// PNG or JPEG bytes as a `data:` URL, shrunk to fit `MAX_ARTWORK_DIM`. Anything that is not a
+/// valid PNG or JPEG, or is too large to decode safely, is `None`.
 pub fn data_url(bytes: &[u8]) -> Option<String> {
     use base64::Engine;
     if bytes.is_empty() || bytes.len() > MAX_ARTWORK_BYTES {
@@ -61,25 +68,132 @@ fn percent_decode(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
+    use std::io::Cursor;
 
-    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
-    const JPG: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+    /// A noisy RGB image, so it does not compress to nothing.
+    fn noisy(w: u32, h: u32) -> image::RgbImage {
+        image::RgbImage::from_fn(w, h, |x, y| {
+            image::Rgb([
+                ((x * 7 + y * 13) % 256) as u8,
+                ((x ^ y.wrapping_mul(31)) % 256) as u8,
+                ((x * y + 5) % 256) as u8,
+            ])
+        })
+    }
 
-    #[test]
-    fn png_and_jpeg_become_data_urls() {
-        assert!(data_url(PNG).unwrap().starts_with("data:image/png;base64,"));
-        assert!(data_url(JPG)
-            .unwrap()
-            .starts_with("data:image/jpeg;base64,"));
+    fn encode(img: &image::RgbImage, fmt: image::ImageFormat) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(img.clone())
+            .write_to(&mut Cursor::new(&mut out), fmt)
+            .unwrap();
+        out
+    }
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        encode(&noisy(w, h), image::ImageFormat::Png)
+    }
+    fn jpg(w: u32, h: u32) -> Vec<u8> {
+        encode(&noisy(w, h), image::ImageFormat::Jpeg)
+    }
+
+    /// (mime, width, height) of a data URL this module produced.
+    fn inspect(url: &str) -> (String, u32, u32) {
+        let (head, b64) = url.split_once(";base64,").unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        assert!(bytes.len() <= MAX_ARTWORK_BYTES, "{} bytes", bytes.len());
+        let img = image::load_from_memory(&bytes).unwrap();
+        (
+            head.trim_start_matches("data:").to_string(),
+            img.width(),
+            img.height(),
+        )
     }
 
     #[test]
-    fn unknown_empty_or_oversized_images_are_dropped() {
+    fn a_big_square_cover_is_shrunk_to_the_limit() {
+        let url = data_url(&png(1000, 1000)).unwrap();
+        assert_eq!(inspect(&url), ("image/png".into(), 256, 256));
+    }
+
+    #[test]
+    fn the_aspect_ratio_is_kept() {
+        assert_eq!(
+            inspect(&data_url(&png(400, 200)).unwrap()),
+            ("image/png".into(), 256, 128)
+        );
+        assert_eq!(
+            inspect(&data_url(&png(200, 400)).unwrap()),
+            ("image/png".into(), 128, 256)
+        );
+    }
+
+    #[test]
+    fn a_small_cover_is_never_enlarged() {
+        assert_eq!(
+            inspect(&data_url(&png(64, 48)).unwrap()),
+            ("image/png".into(), 64, 48)
+        );
+    }
+
+    #[test]
+    fn a_jpeg_stays_a_jpeg_and_a_png_stays_a_png() {
+        assert_eq!(
+            inspect(&data_url(&jpg(900, 900)).unwrap()),
+            ("image/jpeg".into(), 256, 256)
+        );
+        assert_eq!(inspect(&data_url(&png(900, 900)).unwrap()).0, "image/png");
+    }
+
+    #[test]
+    fn a_cover_that_was_too_big_in_bytes_now_fits() {
+        let big = png(1000, 1000);
+        assert!(
+            big.len() > MAX_ARTWORK_BYTES,
+            "fixture should exceed the old limit"
+        );
+        assert!(data_url(&big).is_some());
+    }
+
+    #[test]
+    fn an_image_with_a_valid_signature_but_broken_data_is_dropped() {
+        let mut bad = png(100, 100);
+        bad.truncate(bad.len() / 2);
+        assert_eq!(data_url(&bad), None);
+        assert_eq!(
+            data_url(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]),
+            None
+        );
+        assert_eq!(data_url(&[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), None);
+    }
+
+    #[test]
+    fn an_image_far_larger_than_any_cover_is_refused_rather_than_decoded() {
+        // 5000 x 5000 grey: tiny on disk, 25 MB in memory.
+        let img = image::GrayImage::from_pixel(5000, 5000, image::Luma([200]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageLuma8(img)
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        assert!(out.len() < MAX_SOURCE_BYTES);
+        assert_eq!(data_url(&out), None);
+    }
+
+    #[test]
+    fn unknown_empty_or_oversized_files_are_dropped() {
         assert_eq!(data_url(b"<svg onload=alert(1)>"), None);
         assert_eq!(data_url(&[]), None);
-        let mut big = PNG.to_vec();
-        big.resize(MAX_ARTWORK_BYTES + 1, 0);
-        assert_eq!(data_url(&big), None);
+        let mut huge = png(10, 10);
+        huge.resize(MAX_SOURCE_BYTES + 1, 0);
+        assert_eq!(data_url(&huge), None);
+    }
+
+    #[test]
+    fn the_same_bytes_give_the_same_answer_again() {
+        // The footer polls every 2 s; repeating work on an unchanged cover would waste CPU.
+        let bytes = png(800, 800);
+        assert_eq!(data_url(&bytes), data_url(&bytes));
     }
 
     #[test]
@@ -95,25 +209,21 @@ mod tests {
     }
 
     #[test]
-    fn a_local_file_is_inlined_with_spaces_decoded() {
+    fn a_local_file_is_resized_and_inlined_with_spaces_decoded() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("my cover.png");
-        std::fs::write(&p, PNG).unwrap();
+        std::fs::write(&p, png(1200, 800)).unwrap();
         let url = format!("file://{}", p.to_string_lossy().replace(' ', "%20"));
-        assert!(from_art_url(&url)
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
+        assert_eq!(
+            inspect(&from_art_url(&url).unwrap()),
+            ("image/png".into(), 256, 171)
+        );
     }
 
     #[test]
-    fn a_missing_oversized_or_non_image_file_is_dropped() {
+    fn a_missing_or_non_image_file_is_dropped() {
         assert_eq!(from_art_url("file:///definitely/not/here.png"), None);
         let dir = tempfile::tempdir().unwrap();
-        let big = dir.path().join("big.png");
-        let mut bytes = PNG.to_vec();
-        bytes.resize(MAX_ARTWORK_BYTES + 10, 0);
-        std::fs::write(&big, bytes).unwrap();
-        assert_eq!(from_art_url(&format!("file://{}", big.display())), None);
         let txt = dir.path().join("a.png");
         std::fs::write(&txt, b"not an image").unwrap();
         assert_eq!(from_art_url(&format!("file://{}", txt.display())), None);
