@@ -16,6 +16,7 @@ export function SpeakersCard({
   isHost,
   onSetRole,
   onSetDevice,
+  onNormalize,
   onAdd,
 }: {
   nodes: PresenceNode[];
@@ -23,6 +24,8 @@ export function SpeakersCard({
   isHost: boolean;
   onSetRole: (nodeId: string, role: "controller" | "node") => void;
   onSetDevice: (nodeId: string, patch: DevicePatch) => void;
+  /** Host: turn louder speakers down to match the quietest. */
+  onNormalize: () => void;
   onAdd: () => void;
 }) {
   return (
@@ -36,9 +39,21 @@ export function SpeakersCard({
         </>
       }
       action={
-        <Button size="sm" variant="outline" icon={<PlusIcon size={14} />} onClick={onAdd}>
-          Add
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {isHost && nodes.length >= 2 && (
+            <Button
+              size="sm"
+              variant="outline"
+              title="Turn louder speakers down so they all sound equally loud (uses the last calibration)"
+              onClick={onNormalize}
+            >
+              Match volumes
+            </Button>
+          )}
+          <Button size="sm" variant="outline" icon={<PlusIcon size={14} />} onClick={onAdd}>
+            Add
+          </Button>
+        </div>
       }
     >
       <ul className="m-0 flex list-none flex-col p-0">

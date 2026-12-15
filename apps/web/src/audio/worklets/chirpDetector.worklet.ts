@@ -158,6 +158,8 @@ class ChirpDetectorProcessor extends AudioWorkletProcessor {
           tdoaMs: toa.tdoaSec * 1000,
           confidence: slot.bestConfidence,
           peakSample: slot.bestPeakIndex,
+          // Relative loudness of the received chirp (for "Match volumes"); a scalar, never audio.
+          levelDb: 20 * Math.log10(Math.max(1e-9, slot.bestPeakValue ?? 0)),
           rejected: false,
         });
       }

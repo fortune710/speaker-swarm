@@ -622,6 +622,11 @@ export function useRoom() {
     [],
   );
 
+  /** Host-only: even out speaker loudness using the last calibration's readings. */
+  const normalizeVolumes = useCallback(() => {
+    clientRef.current.send({ type: "device.normalize" });
+  }, []);
+
   const setThrowAllowed = useCallback((throwAllowed: boolean) => {
     clientRef.current.send({ type: "room.permissions", throwAllowed });
   }, []);
@@ -697,6 +702,7 @@ export function useRoom() {
       joinRoom,
       setRole,
       setDevice,
+      normalizeVolumes,
       setThrowAllowed,
       leave,
       retryConnect,
@@ -711,6 +717,7 @@ export function useRoom() {
       joinRoom,
       setRole,
       setDevice,
+      normalizeVolumes,
       setThrowAllowed,
       leave,
       retryConnect,

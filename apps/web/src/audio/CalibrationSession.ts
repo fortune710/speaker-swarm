@@ -140,6 +140,7 @@ export class CalibrationSession {
       tdoaMs?: number;
       confidence: number;
       peakSample?: number;
+      levelDb?: number;
     }> = [];
 
     const onMsg = (ev: MessageEvent) => {
@@ -151,6 +152,7 @@ export class CalibrationSession {
         tdoaMs?: number;
         confidence: number;
         peakSample?: number;
+        levelDb?: number;
         rejected?: boolean;
       };
       if (data.type !== "measurement" || data.rejected) return;
@@ -161,6 +163,7 @@ export class CalibrationSession {
         tdoaMs: data.tdoaMs,
         confidence: data.confidence,
         peakSample: data.peakSample,
+        levelDb: data.levelDb,
       });
     };
     this.workletNode?.port.addEventListener("message", onMsg);

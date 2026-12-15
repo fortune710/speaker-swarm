@@ -78,6 +78,7 @@ export function HostLobby() {
     state,
     setRole,
     setDevice,
+    normalizeVolumes,
     setThrowAllowed,
     client,
     clock,
@@ -968,6 +969,7 @@ export function HostLobby() {
               isHost={isHost}
               onSetRole={(nodeId, role) => setRole(nodeId, role)}
               onSetDevice={(nodeId, patch) => setDevice(nodeId, patch)}
+              onNormalize={() => normalizeVolumes()}
               onAdd={() => void copyLink()}
             />
           </>
