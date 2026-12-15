@@ -22,6 +22,10 @@ export function useTestTone() {
       player.pause();
       player.clearLockScreenControls();
     } else {
+      // A finished (non-looping) tone sits at its end, so play() would do
+      // nothing: restart it. A merely paused tone resumes where it stopped.
+      const finished = player.duration > 0 && player.currentTime >= player.duration - 0.05;
+      if (finished) void player.seekTo(0);
       player.play();
       player.setActiveForLockScreen(true, { title: "Swarm Speaker test tone", artist: "440 Hz" });
     }

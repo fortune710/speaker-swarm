@@ -14,3 +14,6 @@ apps/web/public/worklets/*.js
 # Rust / Tauri
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
+
+# Test artifacts written by the server integration tests
+apps/server/.data/

@@ -19,7 +19,7 @@ type OutboundMessage = ClientMessage extends infer M
 export interface SignalingClientOptions {
   url?: string;
   maxBackoffMs?: number;
-  /** After this many failed attempts the pending connect() rejects. */
+  /** After this many failed attempts the pending initial connect() rejects. Recovery of an established session retries indefinitely. */
   maxConnectAttempts?: number;
 }
 
@@ -37,6 +37,8 @@ export class SignalingClient {
   private connectionHandlers = new Set<ConnectionHandler>();
   private intentionalClose = false;
   private attempt = 0;
+  /** True once a socket has opened since connect(); an established session never gives up. */
+  private established = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private waiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
   connected = false;
@@ -45,6 +47,10 @@ export class SignalingClient {
     this.url = opts.url;
     this.maxBackoffMs = opts.maxBackoffMs ?? 8000;
     this.maxConnectAttempts = opts.maxConnectAttempts ?? 4;
+  }
+
+  getUrl(): string | undefined {
+    return this.url;
   }
 
   /** Point at a different server (cloud vs. LAN relay). Drops the current socket. */
@@ -62,8 +68,14 @@ export class SignalingClient {
       this.waiters.push({ resolve, reject });
     });
     if (!this.ws) {
+      // A backoff retry may be pending; this manual attempt replaces it.
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
       this.intentionalClose = false;
       this.attempt = 0;
+      this.established = false;
       this.openSocket();
     }
     return pending;
@@ -84,6 +96,7 @@ export class SignalingClient {
 
     ws.onopen = () => {
       this.connected = true;
+      this.established = true;
       this.attempt = 0;
       this.settle(true);
       for (const h of this.connectionHandlers) h(true);
@@ -112,7 +125,8 @@ export class SignalingClient {
         this.settle(false, new Error("WebSocket closed"));
         return;
       }
-      if (!wasConnected && this.attempt >= this.maxConnectAttempts) {
+      // attempt counts retries only; the initial socket is one more.
+      if (!this.established && this.attempt + 1 >= this.maxConnectAttempts) {
         this.settle(false, new Error("Signaling server unreachable"));
         return;
       }
@@ -148,6 +162,31 @@ export class SignalingClient {
       throw new Error("WebSocket not connected");
     }
     this.ws.send(JSON.stringify({ v: PROTOCOL_VERSION, ...msg }));
+  }
+
+  /**
+   * Replace the socket now. Used when the connection has gone silent: the old
+   * socket may never report closed, so it is abandoned rather than waited for.
+   */
+  forceReconnect(): void {
+    if (!this.url || this.intentionalClose) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const old = this.ws;
+    this.ws = null;
+    if (this.connected) {
+      this.connected = false;
+      for (const h of this.connectionHandlers) h(false);
+    }
+    try {
+      old?.close();
+    } catch {
+      // already gone
+    }
+    this.attempt = 0;
+    this.openSocket();
   }
 
   close(): void {

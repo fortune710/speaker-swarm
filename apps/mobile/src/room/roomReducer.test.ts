@@ -108,6 +108,14 @@ describe("roomReducer", () => {
     expect(s.error).toBe("Something minor");
   });
 
+  test("a fatal rejection clears membership and exposes the error", () => {
+    const s = roomReducer(joined(), { type: "rejected", error: "Room expired" });
+    expect(s.status).toBe("error");
+    expect(s.session).toBeUndefined();
+    expect(s.nodes).toEqual([]);
+    expect(s.error).toBe("Room expired");
+  });
+
   test("clock updates only apply while joined", () => {
     const clock = { offsetMs: 12, medianRttMs: 30, samples: 5 };
     expect(roomReducer(initialRoomState, { type: "clock", clock }).clock.samples).toBe(0);
@@ -146,5 +154,37 @@ describe("computeNodeHealth", () => {
 
   test("an unknown battery level is omitted", () => {
     expect(computeNodeHealth({ visible: true }).batteryLevel).toBeUndefined();
+  });
+});
+
+describe("roomReducer playback", () => {
+  test("starts with idle playback", () => {
+    expect(initialRoomState.playback).toEqual({ status: "idle", assetId: null, skewMs: null });
+  });
+
+  test("playback updates are stored while joined", () => {
+    const s = roomReducer(joined(), {
+      type: "playback",
+      playback: { status: "playing", assetId: "a1", skewMs: 2.5 },
+    });
+    expect(s.playback.status).toBe("playing");
+    expect(s.playback.skewMs).toBe(2.5);
+  });
+
+  test("playback updates are ignored when not in a room", () => {
+    const s = roomReducer(initialRoomState, {
+      type: "playback",
+      playback: { status: "playing", assetId: "a1", skewMs: null },
+    });
+    expect(s.playback.status).toBe("idle");
+  });
+
+  test("leaving or a closed room resets playback", () => {
+    const playing = roomReducer(joined(), {
+      type: "playback",
+      playback: { status: "playing", assetId: "a1", skewMs: 1 },
+    });
+    expect(roomReducer(playing, { type: "left" }).playback.status).toBe("idle");
+    expect(roomReducer(playing, { type: "closed", reason: "idle" }).playback.status).toBe("idle");
   });
 });

@@ -27,6 +27,8 @@ export default function JoinScreen() {
   }
 
   async function onJoin() {
+    // Shared by the button and the keyboard's Go key: never start a second join.
+    if (connecting || joined) return;
     const target = parseJoinInput(code);
     if (!target) {
       setLocalError("Enter a valid 4-character room code.");

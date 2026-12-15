@@ -46,6 +46,12 @@ If background sync or latency targets cannot be met with Expo modules, keep Expo
 shell and move the audio engine into native modules. If Expo itself blocks us, fall back
 to a native Swift/Kotlin wrapper around the shared core.
 
+## Playback layering (P3-03 / P3-04)
+
+The audio engine sits behind `PlayerPort`, a class that takes a `PlayerBackend` class in its
+constructor. expo-audio is the first backend. P3-05 adds AVAudioEngine / Oboe by writing another
+backend; sync logic, interruption handling and the session do not change.
+
 ## Spike results (to fill in on device)
 
 | Check | iOS | Android |
@@ -57,3 +63,18 @@ to a native Swift/Kotlin wrapper around the shared core.
 
 Verified in CI-equivalent checks: `tsc`, `eslint`, and `expo export` for iOS and Android
 (bundles `@swarm/core` and Uniwind).
+
+## Device acceptance (P3-03 / P3-04): none of these have been run on a device yet
+
+| Check | iOS | Android (Pixel) | Android (Samsung / Xiaomi) |
+| --- | --- | --- | --- |
+| Playing 30 min, screen locked, skew ≤15 ms vs a reference node | _pending_ | _pending_ | _pending_ |
+| Phone call mid-play: resumes and re-syncs within 3 s | _pending_ | _pending_ | _pending_ |
+| Siri / another app takes the audio | _pending_ | _pending_ | _pending_ |
+| Lock-screen controls shown; pause mutes only this node | _pending_ | _pending_ | _pending_ |
+| Leave from the notification leaves the room | n/a | _pending_ | _pending_ |
+| Battery prompt opens the right settings | n/a | _pending_ | _pending_ |
+| Survives 30 min with the screen off (no OEM kill) | n/a | _pending_ | _pending_ |
+| `setPlaybackRate` of ±0.1 % is honored (otherwise drift falls back to small seeks) | _pending_ | _pending_ | _pending_ |
+| `WIFI_MODE_FULL_LOW_LATENCY` effective with the screen off | n/a | _pending_ | _pending_ |
+

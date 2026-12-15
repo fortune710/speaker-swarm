@@ -40,6 +40,22 @@ export function usePresence<T>(
     });
   }
 
+  // Same key, new value: refresh the live item. Exiting items keep their value.
+  const live =
+    key === null ? undefined : items.find((item) => item.key === key);
+  if (
+    key === currentKey &&
+    live &&
+    !live.exiting &&
+    !Object.is(live.value, value)
+  ) {
+    setItems((previous) =>
+      previous.map((item) =>
+        item.key === key && !item.exiting ? { ...item, value } : item,
+      ),
+    );
+  }
+
   const exitingKeys = items
     .filter((item) => item.exiting)
     .map((item) => item.key)

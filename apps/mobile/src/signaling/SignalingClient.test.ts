@@ -121,6 +121,53 @@ describe("SignalingClient", () => {
     await expect(p).rejects.toThrow("unreachable");
   });
 
+  test("the first socket counts toward maxConnectAttempts", async () => {
+    const client = new SignalingClient({ url: "ws://x/ws", maxBackoffMs: 1, maxConnectAttempts: 1 });
+    const p = client.connect();
+    p.catch(() => {});
+    last().serverClose();
+    await expect(p).rejects.toThrow("unreachable");
+    await tick(20);
+    expect(FakeSocket.instances.length).toBe(1);
+  });
+
+  test("a manual connect() cancels the pending backoff retry", async () => {
+    const client = new SignalingClient({ url: "ws://x/ws", maxBackoffMs: 30 });
+    const first = client.connect();
+    last().open();
+    await first;
+    last().serverClose(); // schedules a retry
+    const before = FakeSocket.instances.length;
+    const again = client.connect();
+    expect(FakeSocket.instances.length).toBe(before + 1);
+    await tick(100);
+    expect(FakeSocket.instances.length).toBe(before + 1);
+    last().open();
+    await again;
+    client.close();
+  });
+
+  test("an established session keeps retrying past maxConnectAttempts", async () => {
+    const client = new SignalingClient({
+      url: "ws://x/ws",
+      maxBackoffMs: 1,
+      maxConnectAttempts: 2,
+    });
+    const p = client.connect();
+    last().open();
+    await p;
+    last().serverClose();
+    for (let i = 0; i < 6; i++) {
+      await tick(20);
+      last().serverClose(); // every replacement socket fails
+    }
+    await tick(20);
+    expect(FakeSocket.instances.length).toBeGreaterThan(4);
+    last().open();
+    expect(client.connected).toBe(true);
+    client.close();
+  });
+
   test("close() stops reconnecting", async () => {
     const client = new SignalingClient({ url: "ws://x/ws", maxBackoffMs: 1 });
     const p = client.connect();
@@ -145,6 +192,44 @@ describe("SignalingClient", () => {
     last().open();
     await p2;
     expect(client.connected).toBe(true);
+  });
+
+  test("getUrl() reports the configured URL and follows setUrl()", () => {
+    const client = new SignalingClient({ url: "ws://old/ws" });
+    expect(client.getUrl()).toBe("ws://old/ws");
+    client.setUrl("ws://new/ws");
+    expect(client.getUrl()).toBe("ws://new/ws");
+    expect(new SignalingClient({}).getUrl()).toBeUndefined();
+  });
+
+  test("forceReconnect() replaces a half-dead socket straight away and reports the blip", async () => {
+    const client = new SignalingClient({ url: "ws://x/ws" });
+    const states: boolean[] = [];
+    client.onConnection((c) => states.push(c));
+    const p = client.connect();
+    last().open();
+    await p;
+    const first = last();
+
+    client.forceReconnect();
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(last()).not.toBe(first);
+    expect(client.connected).toBe(false);
+    last().open();
+    expect(client.connected).toBe(true);
+    expect(states).toEqual([true, false, true]);
+
+    first.serverClose(); // the old socket finally reports closed: must not disturb the new one
+    expect(client.connected).toBe(true);
+  });
+
+  test("forceReconnect() does nothing after an intentional close or with no URL", () => {
+    const client = new SignalingClient({ url: "ws://x/ws" });
+    client.close();
+    client.forceReconnect();
+    expect(FakeSocket.instances).toHaveLength(0);
+    new SignalingClient({}).forceReconnect();
+    expect(FakeSocket.instances).toHaveLength(0);
   });
 
   test("setUrl() with the same URL keeps the connection", async () => {

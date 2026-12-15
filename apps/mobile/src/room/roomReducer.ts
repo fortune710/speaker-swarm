@@ -1,5 +1,7 @@
 import type { NodeHealthStatus, PresenceNode, Role } from "@swarm/core/protocol";
 
+import type { PlaybackState } from "@/playback/PlaybackSession";
+
 export interface RoomSession {
   code: string;
   nodeId: string;
@@ -22,6 +24,7 @@ export interface RoomState {
   throwAllowed: boolean;
   serverReachable: boolean;
   clock: ClockInfo;
+  playback: PlaybackState;
   notice?: string;
 }
 
@@ -31,6 +34,7 @@ export const initialRoomState: RoomState = {
   throwAllowed: false,
   serverReachable: false,
   clock: { offsetMs: 0, medianRttMs: 0, samples: 0 },
+  playback: { status: "idle", assetId: null, skewMs: null },
 };
 
 export type RoomAction =
@@ -41,7 +45,9 @@ export type RoomAction =
   | { type: "permissions"; throwAllowed: boolean }
   | { type: "closed"; reason: "host_left" | "idle" | "explicit" }
   | { type: "failed"; error: string }
+  | { type: "rejected"; error: string }
   | { type: "clock"; clock: ClockInfo }
+  | { type: "playback"; playback: PlaybackState }
   | { type: "reachable"; reachable: boolean }
   | { type: "left" };
 
@@ -103,8 +109,20 @@ export function roomReducer(state: RoomState, action: RoomAction): RoomState {
         error: action.error,
       };
 
+    case "rejected":
+      // The server refused our membership (room gone): drop the session, keep the reason.
+      return {
+        ...initialRoomState,
+        status: "error",
+        serverReachable: state.serverReachable,
+        error: action.error,
+      };
+
     case "clock":
       return state.status === "joined" ? { ...state, clock: action.clock } : state;
+
+    case "playback":
+      return state.status === "joined" ? { ...state, playback: action.playback } : state;
 
     case "reachable":
       return { ...state, serverReachable: action.reachable };

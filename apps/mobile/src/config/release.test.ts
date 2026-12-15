@@ -8,7 +8,10 @@ const repo = join(root, "../..");
 const json = (p: string) => JSON.parse(readFileSync(join(root, p), "utf8"));
 const appJson = () => json("app.json").expo;
 
-function plugin(name: string): Record<string, Record<string, unknown>> | undefined {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PluginOptions = Record<string, any>;
+
+function plugin(name: string): PluginOptions | undefined {
   const entry = appJson().plugins.find((p: unknown) => Array.isArray(p) && p[0] === name);
   return entry?.[1];
 }
@@ -34,6 +37,27 @@ describe("app identity", () => {
   test("the mic prompt carries the calibration-only explanation", () => {
     const text = String(plugin("expo-audio")?.microphonePermission).toLowerCase();
     expect(text).toContain("calibration");
+  });
+});
+
+describe("background audio configuration (P3-03 / P3-04)", () => {
+  test("expo-audio background playback is on (iOS UIBackgroundModes audio, Android media service)", () => {
+    expect(plugin("expo-audio")?.enableBackgroundPlayback).toBe(true);
+  });
+
+  test("background recording stays off: the mic is for calibration only", () => {
+    expect(plugin("expo-audio")?.enableBackgroundRecording).toBe(false);
+  });
+
+  test("Android declares what the foreground audio service and sync locks need", () => {
+    const permissions: string[] = appJson().android.permissions;
+    expect(permissions).toContain("android.permission.POST_NOTIFICATIONS");
+    expect(permissions).toContain("android.permission.WAKE_LOCK");
+    expect(permissions).toContain("android.permission.MODIFY_AUDIO_SETTINGS");
+  });
+
+  test("notifications are configured for the persistent Leave notification", () => {
+    expect(plugin("expo-notifications")).toBeDefined();
   });
 });
 
@@ -121,5 +145,39 @@ describe("native audio module scaffold (Swift / Kotlin bridges)", () => {
     expect(existsSync(join(root, mod, "ios/SwarmAudio.podspec"))).toBe(true);
     expect(existsSync(join(root, mod, "android/build.gradle"))).toBe(true);
     expect(existsSync(join(root, mod, "index.ts"))).toBe(true);
+  });
+});
+
+describe("Android sync locks in the native module", () => {
+  const kotlin = () =>
+    readFileSync(
+      join(
+        root,
+        "modules/swarm-audio/android/src/main/java/app/swarmspeaker/audio/SwarmAudioModule.kt",
+      ),
+      "utf8",
+    );
+
+  test("exposes acquire and release", () => {
+    expect(kotlin()).toContain('Function("acquireSyncLocks")');
+    expect(kotlin()).toContain('Function("releaseSyncLocks")');
+  });
+
+  test("takes a partial wake lock and a Wi-Fi lock, and drops them when the module is destroyed", () => {
+    const k = kotlin();
+    expect(k).toContain("PARTIAL_WAKE_LOCK");
+    expect(k).toContain("createWifiLock");
+    expect(k).toContain("OnDestroy");
+  });
+
+  test("can tell whether the app is already exempt from battery optimization", () => {
+    expect(kotlin()).toContain('Function("isIgnoringBatteryOptimizations")');
+    expect(kotlin()).toContain("isIgnoringBatteryOptimizations(");
+  });
+
+  test("the typed JS surface declares the lock functions", () => {
+    const ts = readFileSync(join(root, "modules/swarm-audio/src/SwarmAudioModule.ts"), "utf8");
+    expect(ts).toContain("acquireSyncLocks");
+    expect(ts).toContain("releaseSyncLocks");
   });
 });

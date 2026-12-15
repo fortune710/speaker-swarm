@@ -1,6 +1,7 @@
 import { ClockService } from "@swarm/core/clock";
 import type { ServerMessage } from "@swarm/core/protocol";
 import * as Battery from "expo-battery";
+import * as Notifications from "expo-notifications";
 import * as Device from "expo-device";
 import {
   createContext,
@@ -12,14 +13,26 @@ import {
   useReducer,
   useRef,
 } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 
+import { createLeaveNotification } from "@/android/leaveNotification";
+import { createSyncLocks } from "@/android/syncLocks";
+import { configureAudioSession } from "@/audio/session";
 import { defaultSignalingUrl } from "@/config/server";
-import { type JoinTarget, signalingUrlForOrigin } from "@/lib/joinLink";
+import {
+  type JoinTarget,
+  originForSignalingUrl,
+  signalingUrlForOrigin,
+} from "@/lib/joinLink";
+import { syncLocksNative } from "../../modules/swarm-audio";
+import { createPlayerPort } from "@/playback/createPlayerPort";
+import { KeepAlive } from "@/playback/KeepAlive";
+import { realTimers } from "@/playback/timers";
 import { SignalingClient } from "@/signaling/SignalingClient";
 
 import { nowMs } from "./clock";
 import { describeJoinError } from "./errors";
+import { createRoomPlayback, type RoomPlayback } from "./roomPlayback";
 import {
   computeNodeHealth,
   initialRoomState,
@@ -32,67 +45,141 @@ interface RoomApi {
   state: RoomState;
   join: (target: JoinTarget) => Promise<void>;
   leave: () => void;
+  /** Re-align playback with the room and restart it (after another app took the audio). */
+  resumePlayback: () => void;
 }
 
 const RoomContext = createContext<RoomApi | null>(null);
 
 export function useRoomContext(): RoomApi {
   const ctx = useContext(RoomContext);
-  if (!ctx) throw new Error("useRoomContext must be used inside <RoomProvider>");
+  if (!ctx)
+    throw new Error("useRoomContext must be used inside <RoomProvider>");
   return ctx;
 }
 
 /**
- * Owns the signaling connection for this device and joins rooms as a speaker node.
- * Audio playback of room assets arrives with P3-03 / P3-05; this shell covers
- * connection, presence, clock sync and node health.
+ * Owns the signaling connection for this device and joins rooms as a speaker node:
+ * connection, presence, clock sync, node health and synchronized playback of the
+ * room's audio (see `roomPlayback`).
  */
 export function RoomProvider({ children }: PropsWithChildren) {
   const clientRef = useRef(new SignalingClient({ url: defaultSignalingUrl() }));
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
+  const playbackRef = useRef<RoomPlayback | null>(null);
+  const keepAliveRef = useRef<KeepAlive | null>(null);
+  const reportHealthRef = useRef<(() => void) | undefined>(undefined);
+  const leaveRef = useRef<() => void>(() => {});
+  const leaveNotificationRef = useRef(
+    createLeaveNotification({
+      api: Notifications as unknown as Parameters<typeof createLeaveNotification>[0]["api"],
+      platform: Platform.OS,
+      leave: () => leaveRef.current(),
+    }),
+  );
   const [state, dispatch] = useReducer(roomReducer, initialRoomState);
 
-  const handleMessage = useCallback((msg: ServerMessage) => {
-    switch (msg.type) {
-      case "room.joined": {
-        const session: RoomSession = {
-          code: msg.code,
-          nodeId: msg.nodeId,
-          role: msg.role,
-          resumeToken: msg.resumeToken,
-          joinToken: sessionRef.current?.joinToken,
-        };
-        sessionRef.current = session;
-        dispatch({ type: "joined", session, nodes: msg.nodes, throwAllowed: msg.throwAllowed });
-        clockRef.current?.start();
-        clockRef.current?.burst();
-        break;
-      }
-      case "presence.update":
-        dispatch({ type: "presence", nodes: msg.nodes });
-        break;
-      case "presence.delta":
-        dispatch({
-          type: "presenceDelta",
-          added: msg.added,
-          updated: msg.updated,
-          removed: msg.removed,
-        });
-        break;
-      case "room.permissions":
-        dispatch({ type: "permissions", throwAllowed: msg.throwAllowed });
-        break;
-      case "room.closed":
-        sessionRef.current = undefined;
-        clockRef.current?.stop();
-        dispatch({ type: "closed", reason: msg.reason });
-        break;
-      case "error":
-        dispatch({ type: "failed", error: describeJoinError(msg.code, msg.message) });
-        break;
-    }
+  const stopPlayback = useCallback(() => {
+    playbackRef.current?.dispose();
+    playbackRef.current = null;
   }, []);
+
+  const startPlayback = useCallback((roomCode: string) => {
+    if (playbackRef.current) return; // resumed after a reconnect: keep the running session
+    const client = clientRef.current;
+    const clock = clockRef.current;
+    if (!clock) return;
+    void configureAudioSession();
+    playbackRef.current = createRoomPlayback({
+      clock,
+      origin: () => originForSignalingUrl(client.getUrl()),
+      send: (m) => {
+        try {
+          client.send(m);
+        } catch {
+          // not connected; the host re-sends asset state when we rejoin
+        }
+      },
+      roomCode,
+      locks: createSyncLocks({ native: syncLocksNative, platform: Platform.OS }),
+      onAudioReset: () => void configureAudioSession(),
+      onChange: (playback) => dispatch({ type: "playback", playback }),
+      createPlayer: () => createPlayerPort().port,
+    });
+  }, []);
+
+  const handleMessage = useCallback(
+    (msg: ServerMessage) => {
+      keepAliveRef.current?.touch();
+      playbackRef.current?.handleMessage(msg);
+      switch (msg.type) {
+        case "room.joined": {
+          const session: RoomSession = {
+            code: msg.code,
+            nodeId: msg.nodeId,
+            role: msg.role,
+            resumeToken: msg.resumeToken,
+            joinToken: sessionRef.current?.joinToken,
+          };
+          sessionRef.current = session;
+          dispatch({
+            type: "joined",
+            session,
+            nodes: msg.nodes,
+            throwAllowed: msg.throwAllowed,
+          });
+          clockRef.current?.start();
+          clockRef.current?.burst();
+          // After a resume the status stays "joined", so the health effect won't rerun.
+          reportHealthRef.current?.();
+          startPlayback(msg.code);
+          keepAliveRef.current?.start();
+          void leaveNotificationRef.current.show(msg.code);
+          break;
+        }
+        case "presence.update":
+          dispatch({ type: "presence", nodes: msg.nodes });
+          break;
+        case "presence.delta":
+          dispatch({
+            type: "presenceDelta",
+            added: msg.added,
+            updated: msg.updated,
+            removed: msg.removed,
+          });
+          break;
+        case "room.permissions":
+          dispatch({ type: "permissions", throwAllowed: msg.throwAllowed });
+          break;
+        case "room.closed":
+          sessionRef.current = undefined;
+          stopPlayback();
+          keepAliveRef.current?.stop();
+          void leaveNotificationRef.current.hide();
+          clockRef.current?.stop();
+          dispatch({ type: "closed", reason: msg.reason });
+          break;
+        case "error": {
+          const error = describeJoinError(msg.code, msg.message);
+          const fatal = msg.code === "ROOM_NOT_FOUND" || msg.code === "ROOM_EXPIRED";
+          if (fatal && sessionRef.current) {
+            // A resume was refused: the room is gone, so tear everything down.
+            sessionRef.current = undefined;
+            stopPlayback();
+            keepAliveRef.current?.stop();
+            void leaveNotificationRef.current.hide();
+            clockRef.current?.stop();
+            dispatch({ type: "rejected", error });
+          } else {
+            dispatch({ type: "failed", error });
+          }
+          break;
+        }
+      }
+    },
+    [startPlayback, stopPlayback],
+  );
 
   useEffect(() => {
     const client = clientRef.current;
@@ -109,7 +196,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
         },
         onPong: (handler) => {
           offPong.current = client.onMessage((m) => {
-            if (m.type === "clock.pong") handler({ t0: m.t0, t1: m.t1, t2: m.t2 });
+            if (m.type === "clock.pong")
+              handler({ t0: m.t0, t1: m.t1, t2: m.t2 });
           });
         },
         offPong: () => offPong.current?.(),
@@ -117,13 +205,30 @@ export function RoomProvider({ children }: PropsWithChildren) {
       clock: { now: nowMs },
     });
 
-    const unsubMessage = client.onMessage((m) => handleMessage(m as ServerMessage));
+    // A phone in a pocket can lose its socket without being told: replace it after 20 s of silence.
+    keepAliveRef.current = new KeepAlive({
+      timers: realTimers,
+      now: nowMs,
+      onStale: () => client.forceReconnect(),
+    });
+
+    const unsubMessage = client.onMessage((m) =>
+      handleMessage(m as ServerMessage),
+    );
 
     let seenDisconnect = false;
     const unsubConnection = client.onConnection((connected) => {
       dispatch({ type: "reachable", reachable: connected });
       if (!connected) {
         seenDisconnect = true;
+        // No pongs while offline; room.joined restarts sampling after the resume.
+        clockRef.current?.stop();
+        // A join still waiting for room.joined has no resume token, so nothing can
+        // recover it: fail it so the user can retry instead of waiting forever.
+        if (sessionRef.current && !sessionRef.current.resumeToken) {
+          sessionRef.current = undefined;
+          dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+        }
         return;
       }
       // Reconnected mid-session: rejoin with the resume token so the host keeps our slot.
@@ -145,11 +250,16 @@ export function RoomProvider({ children }: PropsWithChildren) {
 
     // Refresh the clock readout while joined.
     const clockTimer = setInterval(() => {
+      playbackRef.current?.notifyClock();
       const q = clockRef.current?.quality();
       if (!q || q.samples === 0) return;
       dispatch({
         type: "clock",
-        clock: { offsetMs: q.offsetMs, medianRttMs: q.medianRttMs, samples: q.samples },
+        clock: {
+          offsetMs: q.offsetMs,
+          medianRttMs: q.medianRttMs,
+          samples: q.samples,
+        },
       });
     }, 1000);
 
@@ -157,10 +267,13 @@ export function RoomProvider({ children }: PropsWithChildren) {
       clearInterval(clockTimer);
       unsubMessage();
       unsubConnection();
+      stopPlayback();
+      keepAliveRef.current?.stop();
+      void leaveNotificationRef.current.hide();
       clockRef.current?.stop();
       client.close();
     };
-  }, [handleMessage]);
+  }, [handleMessage, stopPlayback]);
 
   // Node health (DEF-206): degraded while backgrounded, low_battery near empty.
   useEffect(() => {
@@ -180,6 +293,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
       }
     };
 
+    reportHealthRef.current = report;
     const appState = AppState.addEventListener("change", report);
     const battery = Battery.addBatteryLevelListener(({ batteryLevel }) => {
       level = batteryLevel >= 0 ? batteryLevel : undefined;
@@ -191,9 +305,21 @@ export function RoomProvider({ children }: PropsWithChildren) {
     });
 
     return () => {
+      reportHealthRef.current = undefined;
       appState.remove();
       battery.remove();
     };
+  }, [state.status]);
+
+  // Coming back to the foreground: refresh the clock estimate right away (timers may have been throttled).
+  useEffect(() => {
+    if (state.status !== "joined") return;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next !== "active") return;
+      clockRef.current?.burst();
+      playbackRef.current?.notifyClock();
+    });
+    return () => sub.remove();
   }, [state.status]);
 
   const join = useCallback(async (target: JoinTarget) => {
@@ -230,10 +356,22 @@ export function RoomProvider({ children }: PropsWithChildren) {
       // already disconnected
     }
     sessionRef.current = undefined;
+    stopPlayback();
+    keepAliveRef.current?.stop();
+    void leaveNotificationRef.current.hide();
     clockRef.current?.stop();
     dispatch({ type: "left" });
-  }, []);
+  }, [stopPlayback]);
 
-  const api = useMemo(() => ({ state, join, leave }), [state, join, leave]);
+  useEffect(() => {
+    leaveRef.current = leave;
+  }, [leave]);
+
+  const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
+
+  const api = useMemo(
+    () => ({ state, join, leave, resumePlayback }),
+    [state, join, leave, resumePlayback],
+  );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }

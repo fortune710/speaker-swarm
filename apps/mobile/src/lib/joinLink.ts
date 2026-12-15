@@ -46,3 +46,29 @@ export function signalingUrlForOrigin(origin: string): string {
   const scheme = url.protocol === "https:" ? "wss:" : "ws:";
   return `${scheme}//${url.host}/ws`;
 }
+
+/** http(s) origin of the server behind a ws(s) signaling URL. */
+export function originForSignalingUrl(signalingUrl: string | undefined): string | undefined {
+  if (!signalingUrl) return undefined;
+  try {
+    const url = new URL(signalingUrl);
+    const scheme = url.protocol === "wss:" ? "https:" : "http:";
+    return `${scheme}//${url.host}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The server announces assets as paths like `/rooms/ABCD/assets/id`; the
+ * player needs an absolute URL. Returns null when a relative path has no origin to resolve against.
+ */
+export function resolveAssetUrl(url: string, origin: string | undefined): string | null {
+  if (/^https?:\/\//i.test(url)) return url;
+  if (!origin) return null;
+  try {
+    return new URL(url, origin).toString();
+  } catch {
+    return null;
+  }
+}

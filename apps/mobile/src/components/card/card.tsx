@@ -102,6 +102,11 @@ export function Card({
     selection.value = animate ? withTiming(target, SELECT_FADE) : target;
   }, [animate, selected, selection]);
 
+  // Animation switched off (or card disabled) mid-press: drop the pressed scale.
+  useEffect(() => {
+    if (!animate || disabled) scale.value = 1;
+  }, [animate, disabled, scale]);
+
   const pressStyle = useAnimatedStyle(
     () => ({
       transform: [{ scale: scale.value }],
@@ -112,6 +117,11 @@ export function Card({
   );
   const ringStyle = useAnimatedStyle(() => ({ opacity: selection.value }));
 
+  const mergedAccessibilityState = {
+    ...accessibilityState,
+    selected,
+    disabled: disabled ?? false,
+  };
   const surface = `rounded-2xl border ${VARIANTS[variant]} ${ROOT_SIZES[size]} ${disabled ? "opacity-50" : ""} ${className}`;
   const ring = (
     <Animated.View
@@ -125,6 +135,7 @@ export function Card({
         <View
           {...(props as ViewProps)}
           ref={ref}
+          accessibilityState={mergedAccessibilityState}
           className={surface}
           style={style}
         >
@@ -143,11 +154,7 @@ export function Card({
           ref={ref}
           accessible
           disabled={disabled}
-          accessibilityState={{
-            ...accessibilityState,
-            selected,
-            disabled: disabled ?? false,
-          }}
+          accessibilityState={mergedAccessibilityState}
           className={surface}
           style={style}
           onPress={onPress}
@@ -158,7 +165,7 @@ export function Card({
           }}
           onPressOut={(event) => {
             pressed.value = 0;
-            if (animate) scale.value = withSpring(1, motion.press);
+            scale.value = animate ? withSpring(1, motion.press) : 1;
             onPressOut?.(event);
           }}
         >
