@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SignalingClient } from "../signaling/SignalingClient";
+import { offsetsFromLatencyState } from "../lib/endpointCalibration";
+import { setOwnedEndpoints } from "../lib/ownedEndpoints";
 import {
   listOutputEndpoints,
   onOutputEndpointEvent,
@@ -11,13 +14,53 @@ import {
 const REFRESH_MS = 3000;
 
 /** State for the desktop Bluetooth speakers panel. Does nothing unless `enabled`. */
-export function useBluetoothSpeakers(enabled: boolean) {
+export function useBluetoothSpeakers(enabled: boolean, client?: SignalingClient) {
   const [endpoints, setEndpoints] = useState<OutputEndpoint[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [offsets, setOffsets] = useState<Record<string, number>>({});
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const runningRef = useRef(false);
+  const playingIds = useRef<string[]>([]);
+
+  /** Tell the room about the speakers we play to, so they appear on the map and can be calibrated. */
+  const announce = useCallback(
+    (ids: string[]) => {
+      if (!client) return;
+      for (const id of ids) {
+        const name = endpointsRef.current.find((e) => e.id === id)?.name ?? id;
+        client.send({ type: "endpoint.add", endpointId: id, displayName: name, speakerType: "bluetooth_speaker" });
+      }
+    },
+    [client],
+  );
+  const withdraw = useCallback(
+    (ids: string[]) => {
+      if (!client) return;
+      for (const id of ids) client.send({ type: "endpoint.remove", endpointId: id });
+    },
+    [client],
+  );
+
+  // Measured delays come back from the room as latency.state; apply them to the speakers.
+  useEffect(() => {
+    if (!enabled || !client) return;
+    const offMsg = client.onMessage((m) => {
+      if (m.type !== "latency.state" || playingIds.current.length === 0) return;
+      const next = offsetsFromLatencyState(m.nodes, playingIds.current);
+      if (Object.keys(next).length === 0) return;
+      setOffsets((o) => ({ ...o, ...next }));
+      for (const [id, ms] of Object.entries(next)) void setOutputOffset(id, ms).catch(() => undefined);
+    });
+    // After a reconnect the room may have forgotten our speakers: announce them again.
+    const offConn = client.onConnection((up) => {
+      if (up && runningRef.current) announce(playingIds.current);
+    });
+    return () => {
+      offMsg();
+      offConn();
+    };
+  }, [enabled, client, announce]);
 
   const refresh = useCallback(async () => {
     try {
@@ -44,9 +87,13 @@ export function useBluetoothSpeakers(enabled: boolean) {
       cancelled = true;
       clearInterval(t);
       off?.();
-      if (runningRef.current) void stopOutputs();
+      if (runningRef.current) {
+        void stopOutputs();
+        withdraw(playingIds.current);
+        setOwnedEndpoints([]);
+      }
     };
-  }, [enabled, refresh]);
+  }, [enabled, refresh, withdraw]);
 
   const endpointsRef = useRef(endpoints);
   endpointsRef.current = endpoints;
@@ -61,17 +108,23 @@ export function useBluetoothSpeakers(enabled: boolean) {
       await startOutputs(selected);
       for (const id of selected) await setOutputOffset(id, offsets[id] ?? 0);
       runningRef.current = true;
+      playingIds.current = [...selected];
+      setOwnedEndpoints(selected);
+      announce(selected);
       setRunning(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [selected, offsets]);
+  }, [selected, offsets, announce]);
 
   const stop = useCallback(async () => {
     await stopOutputs();
     runningRef.current = false;
+    withdraw(playingIds.current);
+    playingIds.current = [];
+    setOwnedEndpoints([]);
     setRunning(false);
-  }, []);
+  }, [withdraw]);
 
   const setOffset = useCallback(
     async (id: string, ms: number) => {

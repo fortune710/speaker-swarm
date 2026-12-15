@@ -59,6 +59,7 @@ export interface RoomState {
       measuredOutputLatencyMs: number;
       delayTrimMs: number;
       skewWarning: boolean;
+      calibratedAtHostMs?: number;
     }
   >;
   soundPosition: { x: number; y: number } | null;
@@ -246,6 +247,7 @@ export function useRoom() {
               measuredOutputLatencyMs: n.measuredOutputLatencyMs,
               delayTrimMs: n.delayTrimMs,
               skewWarning: n.skewWarning,
+              calibratedAtHostMs: n.calibratedAtHostMs,
             };
           }
           return { ...s, latencyByNode };

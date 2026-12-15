@@ -2,6 +2,20 @@ import { renderChirp, type ChirpSpec } from "@swarm/core";
 import { AudioEngine } from "./AudioEngine";
 import { MicCapture } from "./MicCapture";
 import type { SignalingClient } from "../signaling/SignalingClient";
+import { splitCalibrationSlots } from "../lib/endpointCalibration";
+import { getOwnedEndpoints } from "../lib/ownedEndpoints";
+import { playEndpointChirp } from "../lib/tauriBridge";
+
+/** How this window plays a chirp through a speaker it owns (the desktop app only). */
+export interface NativeEmitter {
+  owned(): readonly string[];
+  play(endpointId: string, delayMs: number, spec: ChirpSpec): Promise<void>;
+}
+
+const defaultNative: NativeEmitter = {
+  owned: getOwnedEndpoints,
+  play: (id, delayMs, spec) => playEndpointChirp(id, delayMs, spec),
+};
 
 export type CalibUiState = {
   active: boolean;
@@ -25,6 +39,7 @@ export class CalibrationSession {
     private readonly client: SignalingClient,
     private readonly getNodeId: () => string | undefined,
     private readonly engine: AudioEngine = AudioEngine.get(),
+    private readonly native: NativeEmitter = defaultNative,
   ) {}
 
   subscribe(fn: Listener): () => void {
@@ -74,7 +89,18 @@ export class CalibrationSession {
     if (!nodeId) return;
     await this.ensureWorklet();
 
-    const mySlots = msg.schedule.filter((s) => s.nodeId === nodeId);
+    const { web: mySlots, native: nativeSlots } = splitCalibrationSlots(
+      msg.schedule,
+      nodeId,
+      this.native.owned(),
+    );
+    // Speakers this app drives natively cannot play a browser chirp: the desktop app plays it.
+    for (const slot of nativeSlots) {
+      const delayMs = Math.max(0, slot.hostTimeMs - (performance.now() + performance.timeOrigin));
+      void this.native.play(slot.endpointId, delayMs, msg.chirpSpec).catch(() => {
+        // The speaker may have just disconnected; it will simply report no measurement.
+      });
+    }
     // Schedule chirp emits for our slots
     for (const slot of mySlots) {
       const delay = Math.max(0, slot.hostTimeMs - (performance.now() + performance.timeOrigin));

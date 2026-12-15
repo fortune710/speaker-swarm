@@ -57,3 +57,18 @@ export async function onOutputEndpointEvent(cb: (e: OutputEndpointEvent) => void
   const { listen } = await import("@tauri-apps/api/event");
   return listen<OutputEndpointEvent>("output://endpoint", (e) => cb(e.payload));
 }
+
+export interface ChirpSpecLike {
+  f0: number;
+  f1: number;
+  durationMs: number;
+  fadeMs: number;
+  amplitude: number;
+}
+
+/**
+ * Play the calibration chirp through one speaker, `delayMs` from now, with none of the
+ * speaker's delay compensation applied (calibration measures the raw delay).
+ */
+export const playEndpointChirp = (id: string, delayMs: number, spec: ChirpSpecLike): Promise<void> =>
+  invoke<void>("output_play_chirp", { id, delayMs, spec });
