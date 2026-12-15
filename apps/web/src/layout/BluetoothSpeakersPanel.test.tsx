@@ -73,8 +73,8 @@ describe("BluetoothSpeakersPanel", () => {
 
   test("start is disabled until a speaker is chosen, and becomes stop while running", () => {
     g.__TAURI_INTERNALS__ = {};
-    expect(html({ selected: [] })).toMatch(/<button[^>]*disabled[^>]*>Play to selected speakers/);
-    expect(html({ selected: ["jbl"] })).not.toMatch(/<button[^>]*disabled[^>]*>Play to selected speakers/);
+    expect(html({ selected: [] })).toMatch(/<button[^>]*\sdisabled=""[^>]*>Play to selected speakers/);
+    expect(html({ selected: ["jbl"] })).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Play to selected speakers/);
     expect(html({ selected: ["jbl"], running: true })).toContain("Stop");
   });
 

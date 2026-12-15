@@ -42,6 +42,7 @@ import { DemoPackStrip } from "../layout/DemoPackStrip";
 import { SurroundCard } from "../layout/SurroundCard";
 import { SpeakersCard, countBluetoothBridges } from "../layout/SpeakersCard";
 import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
+import { BluetoothSpeakers } from "../layout/BluetoothSpeakers";
 import { TransportBar } from "../layout/TransportBar";
 import { MapFrame } from "../layout/MapOverlays";
 import { LiveHostSession, type LiveHostState } from "../audio/LiveHostSession";
@@ -886,6 +887,8 @@ export function HostLobby() {
                       </div>
                     </div>
                   </PanelCard>
+
+                  <BluetoothSpeakers />
                 </>
               )}
             </>
