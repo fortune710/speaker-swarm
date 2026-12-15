@@ -6,7 +6,9 @@ audio in sync (DEF-235 P3-02, DEF-236 P3-03, DEF-237 P3-04). See ADR 0003 for wh
 ## What the shell does
 
 - **Join:** 4-character code, or the in-app QR scanner (`/scan`). A scanned link carries its own
-  server origin, so one build joins both cloud rooms and LAN-relay rooms.
+  server origin, so one build joins cloud rooms. LAN-relay rooms are browser-only for now: the relay
+  serves a self-signed certificate (ADR 0003, LAN relay) and the native client has no trust path
+  for it, so a `wss://` LAN join fails from the app. Use a browser on the phone for LAN mode.
 - **Node session:** WebSocket signaling (`src/signaling`), room state (`src/room`), NTP-style clock sync
   via `@swarm/core/clock`, presence, and node health (degraded when backgrounded, low battery).
 - **Permissions:** microphone (calibration only), camera (QR), notifications. Each is explained in-app
