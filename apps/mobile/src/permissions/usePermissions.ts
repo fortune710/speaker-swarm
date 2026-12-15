@@ -1,7 +1,7 @@
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { Camera } from "expo-camera";
 import * as Notifications from "expo-notifications";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking } from "react-native";
 
 import {
@@ -38,7 +38,15 @@ export function usePermissions() {
     notifications: "undetermined",
   });
 
+  // Bumped each time a request settles, so a refresh that began earlier cannot overwrite it.
+  const settled = useRef<Record<PermissionKind, number>>({
+    microphone: 0,
+    camera: 0,
+    notifications: 0,
+  });
+
   const refresh = useCallback(async () => {
+    const startedAt = { ...settled.current };
     const entries = await Promise.all(
       KINDS.map(async (kind) => {
         try {
@@ -48,7 +56,13 @@ export function usePermissions() {
         }
       }),
     );
-    setStates(Object.fromEntries(entries) as PermissionStates);
+    setStates((current) => {
+      const next = { ...current };
+      for (const [kind, state] of entries) {
+        if (settled.current[kind] === startedAt[kind]) next[kind] = state;
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -68,6 +82,7 @@ export function usePermissions() {
       }
       try {
         const next = toPermissionState(await REQUESTERS[kind]());
+        settled.current[kind] += 1;
         setStates((s) => ({ ...s, [kind]: next }));
       } catch {
         await refresh();
