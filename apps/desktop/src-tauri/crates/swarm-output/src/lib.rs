@@ -21,6 +21,8 @@ pub enum OutputError {
     NotFound(String),
     #[error("endpoint failed: {0}")]
     Stream(String),
+    #[error("invalid setting: {0}")]
+    InvalidSetting(String),
     #[error("offset {offset_ms} ms is larger than the playout delay {playout_ms} ms; raise the playout delay to at least {needed_ms} ms")]
     OffsetTooLarge {
         offset_ms: f64,

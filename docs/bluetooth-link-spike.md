@@ -20,7 +20,7 @@ the spike must clear before any link code is written (plan: "go/no-go before bui
 
 For each pair, with the host app on a laptop and the other end on a phone or a second laptop:
 
-| Pair | Link type | Throughput (KB/s) | One-way latency p50 / p99 (ms) | Loss at 16 KB/s | Max links held at once |
+| Pair | Link type | Sustained throughput (KB/s) | One-way latency p50 / p99 (ms) | Loss at 16 KB/s and 8 KB/s | Max links held at once |
 |---|---|---|---|---|---|
 | macOS host to iPhone | L2CAP | not run | not run | not run | not run |
 | macOS host to Android | L2CAP | not run | not run | not run | not run |
@@ -28,11 +28,19 @@ For each pair, with the host app on a laptop and the other end on a phone or a s
 | Windows host to Android | GATT notify | not run | not run | not run | not run |
 | macOS host to Windows laptop (app) | not run | not run | not run | not run | not run |
 
-Method: the host sends 20 ms frames of 320 bytes (about 16 KB/s, the Opus rate used today) with a
-sequence number and a send timestamp; the device echoes them back; compute round-trip and loss
-over 10 minutes at 1 m and at 5 m with a person walking between. Repeat at 64 kbps (160 bytes per
-frame) because that is the rate planned for Bluetooth-linked nodes. Add devices one at a time and
-record when the first link drops or throughput collapses.
+Method (three separate runs, 10 minutes each at 1 m and at 5 m with a person walking between):
+
+1. **One-way latency.** The host sends 20 ms frames with a sequence number and a send timestamp; the
+   device records its own receive time. Both ends first estimate their clock offset with the room's
+   normal clock sync (or, if that is unavailable over the link, with a short ping exchange that is
+   subtracted afterwards). Report p50 and p99 of `receive - send - offset`. Do not halve a round trip: the
+   two directions can differ a lot.
+2. **Loss at the audio rate.** 320-byte frames every 20 ms (about 16 KB/s), then 160-byte frames
+   (about 8 KB/s, the planned rate for Bluetooth-linked nodes). Count missing sequence numbers.
+3. **Sustained throughput.** Send as fast as the link accepts for 60 s, at least at the gate (2x the
+   applicable rate: 32 KB/s and 16 KB/s), and report the achieved rate and any stalls.
+
+Add devices one at a time and record when the first link drops or throughput collapses.
 
 ## Go / no-go bar
 

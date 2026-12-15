@@ -190,4 +190,37 @@ describe("virtual Bluetooth speaker endpoints", () => {
     host.close();
     a.node.close();
   });
+
+  test("an unrelated solve keeps the measurement stamp, a new report gets a new one", async () => {
+    const { host, join } = await room();
+    const a = await join();
+    send(host, add);
+    send(host, { ...add, endpointId: "other", displayName: "other" });
+    await waitFor(a.node, (m) => m.type === "presence.delta" && !!m.added?.some((n: any) => n.nodeId === "ep:other"));
+    send(host, { type: "calib.prepare", sessionId: "s3" });
+    await waitFor(a.node, (m) => m.type === "calib.prepare");
+    const stampOf = (m: Msg) => m.nodes.find((n: any) => n.nodeId === "ep:JBL Flip 6")?.calibratedAtHostMs;
+    const first = waitFor(host, (m) => m.type === "latency.state" && stampOf(m) !== undefined);
+    const report = {
+      type: "calib.report",
+      sessionId: "s3",
+      measurements: [{ emitterNodeId: "ep:JBL Flip 6", rep: 0, toaHostMs: 1180, tdoaMs: 180, confidence: 0.9 }],
+    };
+    send(a.node, report);
+    const s1 = stampOf(await first);
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Removing another speaker re-solves the room, but nothing about this speaker was measured again.
+    const after = waitFor(host, (m) => m.type === "latency.state" && stampOf(m) !== undefined, 600).catch(() => null);
+    send(host, { type: "endpoint.remove", endpointId: "other" });
+    const unrelated = await after;
+    if (unrelated) expect(stampOf(unrelated)).toBe(s1);
+
+    // The same numbers measured again are still a new measurement.
+    const again = waitFor(host, (m) => m.type === "latency.state" && stampOf(m) !== undefined && stampOf(m) !== s1);
+    send(a.node, report);
+    expect(stampOf(await again)).toBeGreaterThan(s1);
+    host.close();
+    a.node.close();
+  });
 });

@@ -50,6 +50,10 @@ import { useToast } from "../hooks/toastContext";
 import { endpointNodeId, measurementOutcome, missingMicMessage } from "../lib/endpointCalibration";
 import { getOwnedEndpoints } from "../lib/ownedEndpoints";
 import { BluetoothSpeakers } from "../layout/BluetoothSpeakers";
+import { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
+import { usePlatform } from "../hooks/usePlatform";
+import { useTauriRuntime } from "../hooks/useTauriRuntime";
+import { canUseNativeOutput } from "../lib/nativeOutput";
 import { TransportBar } from "../layout/TransportBar";
 import { MapFrame } from "../layout/MapOverlays";
 import { LiveHostSession, type LiveHostState } from "../audio/LiveHostSession";
@@ -89,6 +93,14 @@ export function HostLobby() {
     playoutDelayMs: 250,
     level: 0,
   });
+  // Owned here, above the Settings switch, so opening Settings does not stop the speakers.
+  const isTauriRuntime = useTauriRuntime();
+  const { os: platformOs } = usePlatform();
+  const btSpeakers = useBluetoothSpeakers(
+    canUseNativeOutput({ isTauri: isTauriRuntime, os: platformOs }),
+    client,
+    liveState.playoutDelayMs,
+  );
   useEffect(() => {
     const live = new LiveHostSession(client);
     live.hostNowMs = () => performance.now() + (clock.current?.localToHost(performance.timeOrigin) ?? 0);
@@ -929,7 +941,7 @@ export function HostLobby() {
                     </div>
                   </PanelCard>
 
-                  <BluetoothSpeakers client={client} />
+                  <BluetoothSpeakers speakers={btSpeakers} />
                 </>
               )}
             </>

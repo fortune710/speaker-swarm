@@ -29,6 +29,11 @@ pub trait OutputStream: Send {
 /// The one trait each OS backend implements.
 pub trait OutputApi: Send {
     fn list(&self) -> Vec<Endpoint>;
+    /// Like `list`, but `None` when the OS could not be asked. A failed scan is not the same as
+    /// "no speakers": the engine keeps its streams open when it cannot tell.
+    fn try_list(&self) -> Option<Vec<Endpoint>> {
+        Some(self.list())
+    }
     fn open(
         &mut self,
         id: &str,
@@ -70,6 +75,12 @@ struct Slot {
 
 /// `tick` feeds silence only if no frame arrived for this long.
 const TICK_MS: f64 = 20.0;
+
+/// The longest playout delay accepted. Bounds the memory the delay lines can ask for.
+pub const MAX_PLAYOUT_MS: f64 = 10_000.0;
+
+/// Capture silent for this long means it stopped; the next frame re-establishes the delay.
+const GAP_REANCHOR_MS: f64 = 100.0;
 
 pub struct Engine<A: OutputApi> {
     api: A,
@@ -141,6 +152,11 @@ impl<A: OutputApi> Engine<A> {
 
     /// Set how late this endpoint sounds (measured by calibration or nudged by the user).
     pub fn set_offset_ms(&mut self, id: &str, offset_ms: f64) -> Result<(), OutputError> {
+        if !offset_ms.is_finite() || offset_ms < 0.0 {
+            return Err(OutputError::InvalidSetting(
+                "offset must be zero or more".into(),
+            ));
+        }
         schedule::check_offset(offset_ms, self.playout_delay_ms, HEADROOM_MS)?;
         let playout = self.playout_delay_ms;
         let slot = self
@@ -150,8 +166,37 @@ impl<A: OutputApi> Engine<A> {
             .ok_or_else(|| OutputError::NotFound(id.to_string()))?;
         slot.offset_ms = offset_ms;
         if let Some(age) = slot.anchor_age_ms {
-            slot.delay
-                .set_delay_ms((playout - offset_ms - age - slot.target_ms).max(0.0));
+            // Both parts of the delay move: the device queue shrinks if little time is left.
+            let total = (playout - offset_ms - age).max(0.0);
+            let target = DRIFT_TARGET_MS.min(total);
+            if target != slot.target_ms {
+                slot.target_ms = target;
+                slot.drift = DriftController::new(target);
+            }
+            slot.delay.set_delay_ms(total - target);
+        }
+        Ok(())
+    }
+
+    /// The device queue length this endpoint is held at, in ms (set when the first frame arrives).
+    pub fn queue_target_ms(&self, id: &str) -> Option<f64> {
+        self.slots.iter().find(|s| s.id == id).map(|s| s.target_ms)
+    }
+
+    /// Whether live capture has set this endpoint's delay yet.
+    pub fn is_anchored(&self, id: &str) -> bool {
+        self.slots
+            .iter()
+            .find(|s| s.id == id)
+            .is_some_and(|s| s.anchor_age_ms.is_some())
+    }
+
+    /// Refuse a playout delay that is not a sane positive number or would need a huge buffer.
+    pub fn validate_playout(playout_ms: f64) -> Result<(), OutputError> {
+        if !playout_ms.is_finite() || playout_ms <= 0.0 || playout_ms > MAX_PLAYOUT_MS {
+            return Err(OutputError::InvalidSetting(format!(
+                "playout delay must be between 0 and {MAX_PLAYOUT_MS} ms"
+            )));
         }
         Ok(())
     }
@@ -171,8 +216,17 @@ impl<A: OutputApi> Engine<A> {
     /// filled with silence on the first frame and taken off the delay line, so when sound
     /// plays is unchanged.
     pub fn feed(&mut self, capture_host_ms: f64, now_host_ms: f64, interleaved: &[f32]) {
+        let gap = self.last_feed_ms.map(|t| now_host_ms - t);
         self.last_feed_ms = Some(now_host_ms);
         let frames = interleaved.len() / self.channels;
+        if gap.is_some_and(|g| g > GAP_REANCHOR_MS) {
+            // Capture stopped and came back: the device queues drained meanwhile, so rebuild
+            // each endpoint's delay and prefill from this frame.
+            for slot in &mut self.slots {
+                slot.anchor_age_ms = None;
+                slot.delay = DelayLine::new(self.rate, self.channels, 0.0);
+            }
+        }
         let playout = self.playout_delay_ms;
         let rate = self.rate as f64;
         let dt_ms = frames as f64 * 1000.0 / rate;
@@ -181,14 +235,16 @@ impl<A: OutputApi> Engine<A> {
         for slot in &mut self.slots {
             if slot.anchor_age_ms.is_none() {
                 let age = (now_host_ms - capture_host_ms).max(0.0);
-                slot.anchor_age_ms = Some(age);
-                let d = schedule::endpoint_delay_ms(
+                // A frame that is already too late cannot set the delay; wait for one that can.
+                let Some(d) = schedule::endpoint_delay_ms(
                     capture_host_ms,
                     now_host_ms,
                     playout,
                     slot.offset_ms,
-                )
-                .unwrap_or(0.0);
+                ) else {
+                    continue;
+                };
+                slot.anchor_age_ms = Some(age);
                 slot.target_ms = DRIFT_TARGET_MS.min(d);
                 slot.drift = DriftController::new(slot.target_ms);
                 slot.delay.set_delay_ms(d - slot.target_ms);
@@ -210,8 +266,8 @@ impl<A: OutputApi> Engine<A> {
             if out.is_empty() {
                 continue;
             }
-            // What is written now sounds `target_ms` later (the device queue).
-            slot.chirps.mix(now_host_ms + slot.target_ms, &mut out);
+            // What is written now sounds `level_ms` later: whatever is already queued plays first.
+            slot.chirps.mix(now_host_ms + level_ms, &mut out);
             if let Err(e) = slot.stream.write(&out) {
                 failed.push((slot.id.clone(), e.to_string()));
             }
@@ -253,9 +309,26 @@ impl<A: OutputApi> Engine<A> {
         if since < TICK_MS {
             return; // capture is feeding
         }
-        let frames = ((since.min(100.0)) * self.rate as f64 / 1000.0).round() as usize;
-        let silence = vec![0.0; frames.max(1) * self.channels];
-        self.feed(now_host_ms, now_host_ms, &silence);
+        let since = since.min(100.0);
+        let frames = ((since * self.rate as f64 / 1000.0).round() as usize).max(1);
+        let rate = self.rate as f64;
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for slot in &mut self.slots {
+            if slot.chirps.is_idle() {
+                continue;
+            }
+            // Idle audio only: this never touches the live delay, drift or the capture anchor.
+            let level_ms = slot.stream.queued_frames() as f64 * 1000.0 / rate;
+            let mut out = vec![0.0; frames * self.channels];
+            slot.chirps.mix(now_host_ms + level_ms, &mut out);
+            if let Err(e) = slot.stream.write(&out) {
+                failed.push((slot.id.clone(), e.to_string()));
+            }
+        }
+        for (id, reason) in failed {
+            self.slots.retain(|s| s.id != id);
+            self.pending.push(Event::EndpointFailed { id, reason });
+        }
     }
 
     /// True while any chirp is waiting to play or still playing.
@@ -265,8 +338,18 @@ impl<A: OutputApi> Engine<A> {
 
     /// Check for endpoints that appeared or vanished since the last call.
     pub fn poll(&mut self) -> Vec<Event> {
+        let snapshot = self.api.try_list();
+        self.apply_snapshot(snapshot)
+    }
+
+    /// Apply a device scan taken elsewhere (without holding the engine's lock). `None` means the
+    /// scan failed: keep every stream and report nothing.
+    pub fn apply_snapshot(&mut self, snapshot: Option<Vec<Endpoint>>) -> Vec<Event> {
         let mut events = std::mem::take(&mut self.pending);
-        let present: Vec<String> = self.api.list().into_iter().map(|e| e.id).collect();
+        let Some(snapshot) = snapshot else {
+            return events;
+        };
+        let present: Vec<String> = snapshot.into_iter().map(|e| e.id).collect();
         let gone: Vec<String> = self
             .slots
             .iter()
@@ -304,6 +387,8 @@ pub(crate) mod mock {
         /// Everything written, per endpoint.
         pub written: HashMap<String, Vec<f32>>,
         pub failing: Vec<String>,
+        /// Pretend the OS could not enumerate devices.
+        pub fail_list: bool,
         pub opened: Vec<String>,
         pub closed: usize,
         /// Streams with a simulated device clock: id -> (queued frames, clock speed factor).
@@ -394,7 +479,18 @@ pub(crate) mod mock {
     }
 
     impl OutputApi for MockApi {
+        fn try_list(&self) -> Option<Vec<Endpoint>> {
+            if self.0.lock().unwrap().fail_list {
+                None
+            } else {
+                Some(self.list())
+            }
+        }
+
         fn list(&self) -> Vec<Endpoint> {
+            if self.0.lock().unwrap().fail_list {
+                return Vec::new();
+            }
             self.0
                 .lock()
                 .unwrap()
@@ -514,6 +610,132 @@ mod tests {
             e.play_chirp("zzz", 1500.0, vec![0.5]),
             Err(OutputError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn a_live_offset_change_shrinks_the_device_queue_target_too() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api, RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.feed(980.0, 1000.0, &[0.0]); // 20 ms old
+        assert_eq!(e.queue_target_ms("a"), Some(100.0));
+        e.set_offset_ms("a", 200.0).unwrap(); // only 30 ms of buffering is left
+        assert_eq!(e.queue_target_ms("a"), Some(30.0));
+        e.set_offset_ms("a", 0.0).unwrap();
+        assert_eq!(e.queue_target_ms("a"), Some(100.0));
+    }
+
+    #[test]
+    fn negative_offsets_and_absurd_playout_delays_are_refused() {
+        let mut e = Engine::new(MockApi::with(&["a"]), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        assert!(matches!(
+            e.set_offset_ms("a", -5.0),
+            Err(OutputError::InvalidSetting(_))
+        ));
+        assert_eq!(e.offset_ms("a"), Some(0.0));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, 10_001.0] {
+            assert!(Engine::<MockApi>::validate_playout(bad).is_err(), "{bad}");
+        }
+        assert!(Engine::<MockApi>::validate_playout(250.0).is_ok());
+        assert!(Engine::<MockApi>::validate_playout(10_000.0).is_ok());
+    }
+
+    #[test]
+    fn an_idle_chirp_does_not_set_the_live_delay() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api, RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.play_chirp("a", 1100.0, vec![0.5]).unwrap();
+        for i in 0..40 {
+            e.tick(1000.0 + i as f64 * 20.0);
+        }
+        assert!(
+            !e.is_anchored("a"),
+            "calibration must not anchor live timing"
+        );
+        e.feed(1780.0, 1800.0, &[0.0]); // the first live frame, 20 ms old
+        assert!(e.is_anchored("a"));
+        assert_eq!(e.queue_target_ms("a"), Some(100.0));
+    }
+
+    #[test]
+    fn a_chirp_follows_the_real_queue_not_the_target() {
+        let api = MockApi::with(&["a"]);
+        api.set_clock("a", 1.0);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.feed(1000.0, 1000.0, &[0.0]); // prefill 100 ms
+        api.advance_ms(41.0, RATE); // the device drained it to about 60 ms
+        let before = api.0.lock().unwrap().written["a"].len();
+        // sound at now + the real queue (60 ms), not at now + the 100 ms target
+        e.play_chirp("a", 1001.0 + 60.0, vec![0.5]).unwrap();
+        e.feed(1001.0, 1001.0, &[0.0]);
+        let g = api.0.lock().unwrap();
+        let at = g.written["a"]
+            .iter()
+            .position(|v| *v != 0.0)
+            .expect("chirp dropped");
+        assert!(
+            (before..=before + 1).contains(&at),
+            "chirp at {at}, write began at {before}"
+        );
+    }
+
+    #[test]
+    fn a_frame_that_is_already_too_old_does_not_set_the_delay() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        e.feed(700.0, 1000.0, &[0.0]); // 300 ms old with a 250 ms playout delay
+        assert!(!e.is_anchored("a"));
+        assert!(api
+            .0
+            .lock()
+            .unwrap()
+            .written
+            .get("a")
+            .is_none_or(|v| v.is_empty()));
+        e.feed(990.0, 1000.0, &[0.0]); // 10 ms old: schedulable
+        assert!(e.is_anchored("a"));
+        assert_eq!(e.queue_target_ms("a"), Some(100.0));
+    }
+
+    #[test]
+    fn capture_resuming_after_a_gap_refills_the_device_queue() {
+        let api = MockApi::with(&["a"]);
+        api.set_clock("a", 1.0);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        for i in 0..50 {
+            e.feed(1000.0 + i as f64, 1000.0 + i as f64, &[0.0]);
+            api.advance_ms(1.0, RATE);
+        }
+        api.advance_ms(2000.0, RATE); // capture stopped; the device drained everything
+        let before = api.0.lock().unwrap().written["a"].len();
+        e.feed(4000.0, 4000.0, &[0.0]); // capture is back
+        let after = api.0.lock().unwrap().written["a"].len();
+        assert!(
+            after - before >= 100,
+            "queue was not refilled: wrote {}",
+            after - before
+        );
+    }
+
+    #[test]
+    fn a_failed_device_scan_keeps_the_streams_open() {
+        let api = MockApi::with(&["a"]);
+        let mut e = Engine::new(api.clone(), RATE, 1, 250.0);
+        e.start(&ids(&["a"])).unwrap();
+        api.0.lock().unwrap().fail_list = true;
+        assert!(e.poll().is_empty());
+        assert_eq!(e.active(), ids(&["a"]));
+        api.0.lock().unwrap().fail_list = false;
+        assert!(
+            e.poll().is_empty(),
+            "nothing was lost, so nothing comes back"
+        );
+        assert_eq!(e.active(), ids(&["a"]));
     }
 
     #[test]

@@ -456,7 +456,13 @@ export function useRoom() {
     };
     const unsubBinary = client.onBinary((b) => audioRef.current?.onLiveFrame(b));
 
-    calibRef.current = new CalibrationSession(client, () => sessionRef.current?.nodeId);
+    calibRef.current = new CalibrationSession(
+      client,
+      () => sessionRef.current?.nodeId,
+      undefined,
+      undefined,
+      (hostMs) => clockRef.current?.hostToLocal(hostMs) ?? hostMs,
+    );
     const unsubCalib = calibRef.current.subscribe((calib) => {
       setState((s) => ({ ...s, calib }));
     });

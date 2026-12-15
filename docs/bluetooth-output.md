@@ -106,3 +106,11 @@ microphone (about 3 ms per metre), so keep the microphone close for the best res
 DEF-225 proposed one CoreAudio Aggregate device on macOS. We use one stream per speaker on every OS
 instead, because an Aggregate device cannot delay each member separately. The Linear ticket text still
 describes the Aggregate device and should be updated by whoever owns it.
+
+## Known limit: playing to the device that is being captured
+
+If the room captures the same device a speaker plays to, the sound is captured again and repeats.
+The app refuses to start playback to a device whose id is exactly the capture source. On Windows the
+capture also excludes this app's own audio where the OS supports it, which is the main protection;
+on older Windows builds, or when the ids differ in form, the overlap is not detected. Keep the
+capture source and the Bluetooth speakers on different devices. Not verified on real hardware.

@@ -4,6 +4,7 @@ import {
   freshOffsets,
   endpointNodeId,
   measurementOutcome,
+  msUntilHost,
   missingMicMessage,
   offsetsFromLatencyState,
   splitCalibrationSlots,
@@ -112,5 +113,19 @@ describe("freshOffsets", () => {
   test("ignores speakers that are not playing and entries with no stamp", () => {
     const r = freshOffsets([n("ep:B", 90, 5), n("ep:A", 150)], ["A"], {});
     expect(r.offsets).toEqual({});
+  });
+});
+
+describe("msUntilHost", () => {
+  test("converts from the host clock, not from the local one", () => {
+    // the host clock runs 5000 ms ahead of this device
+    const hostToLocal = (h: number) => h - 5000;
+    expect(msUntilHost(106_500, 100_000, hostToLocal)).toBe(1500);
+  });
+  test("a moment already past is zero, not negative", () => {
+    expect(msUntilHost(1000, 100_000, (h) => h)).toBe(0);
+  });
+  test("without sync (identity) it is the plain difference", () => {
+    expect(msUntilHost(101_000, 100_000, (h) => h)).toBe(1000);
   });
 });
