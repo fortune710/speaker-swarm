@@ -1,0 +1,3 @@
+[install]
+# React Native / Metro needs a flat, hoisted node_modules (no symlinked isolated store).
+linker = "hoisted"
