@@ -121,6 +121,27 @@ describe("SignalingClient", () => {
     await expect(p).rejects.toThrow("unreachable");
   });
 
+  test("an established session keeps retrying past maxConnectAttempts", async () => {
+    const client = new SignalingClient({
+      url: "ws://x/ws",
+      maxBackoffMs: 1,
+      maxConnectAttempts: 2,
+    });
+    const p = client.connect();
+    last().open();
+    await p;
+    last().serverClose();
+    for (let i = 0; i < 6; i++) {
+      await tick(20);
+      last().serverClose(); // every replacement socket fails
+    }
+    await tick(20);
+    expect(FakeSocket.instances.length).toBeGreaterThan(4);
+    last().open();
+    expect(client.connected).toBe(true);
+    client.close();
+  });
+
   test("close() stops reconnecting", async () => {
     const client = new SignalingClient({ url: "ws://x/ws", maxBackoffMs: 1 });
     const p = client.connect();

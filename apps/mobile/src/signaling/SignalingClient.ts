@@ -19,7 +19,7 @@ type OutboundMessage = ClientMessage extends infer M
 export interface SignalingClientOptions {
   url?: string;
   maxBackoffMs?: number;
-  /** After this many failed attempts the pending connect() rejects. */
+  /** After this many failed attempts the pending initial connect() rejects. Recovery of an established session retries indefinitely. */
   maxConnectAttempts?: number;
 }
 
@@ -37,6 +37,8 @@ export class SignalingClient {
   private connectionHandlers = new Set<ConnectionHandler>();
   private intentionalClose = false;
   private attempt = 0;
+  /** True once a socket has opened since connect(); an established session never gives up. */
+  private established = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private waiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
   connected = false;
@@ -68,6 +70,7 @@ export class SignalingClient {
     if (!this.ws) {
       this.intentionalClose = false;
       this.attempt = 0;
+      this.established = false;
       this.openSocket();
     }
     return pending;
@@ -88,6 +91,7 @@ export class SignalingClient {
 
     ws.onopen = () => {
       this.connected = true;
+      this.established = true;
       this.attempt = 0;
       this.settle(true);
       for (const h of this.connectionHandlers) h(true);
@@ -116,7 +120,7 @@ export class SignalingClient {
         this.settle(false, new Error("WebSocket closed"));
         return;
       }
-      if (!wasConnected && this.attempt >= this.maxConnectAttempts) {
+      if (!this.established && this.attempt >= this.maxConnectAttempts) {
         this.settle(false, new Error("Signaling server unreachable"));
         return;
       }
