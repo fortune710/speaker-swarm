@@ -14,10 +14,10 @@ const node = (over: Partial<PresenceNode> = {}): PresenceNode => ({
 
 const noop = () => undefined;
 
-function render(n: PresenceNode, isHost: boolean) {
+function render(n: PresenceNode, isHost: boolean, onCalibrate?: () => void) {
   return renderToStaticMarkup(
     <ul>
-      <SpeakerRow node={n} isBt={false} isHost={isHost} onSetRole={noop} onSetDevice={noop} />
+      <SpeakerRow node={n} isBt={false} isHost={isHost} onSetRole={noop} onSetDevice={noop} onCalibrate={onCalibrate} />
     </ul>,
   );
 }
@@ -66,5 +66,17 @@ describe("SpeakerRow device controls", () => {
 
   test("a muted speaker reads as muted in its sub-label", () => {
     expect(render(node({ muted: true }), true)).toContain("Muted");
+  });
+});
+
+describe("SpeakerRow quick re-calibration", () => {
+  test("the host gets a Re-calibrate button when it is available", () => {
+    const html = render(node(), true, noop);
+    expect(html).toMatch(/<button[^>]*aria-label="Re-calibrate this device"/);
+  });
+
+  test("it is hidden for guests and when the room cannot calibrate one device yet", () => {
+    expect(render(node(), false, noop)).not.toContain("Re-calibrate this device");
+    expect(render(node(), true)).not.toContain("Re-calibrate this device");
   });
 });

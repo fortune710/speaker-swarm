@@ -114,3 +114,13 @@ describe("audio.energy message", () => {
     expect(clientMessageSchema.safeParse({ v, type: "surround.set", presetId: "energy_reactive" }).success).toBe(true);
   });
 });
+
+describe("calib.single message", () => {
+  test("names one speaker and is host-only", () => {
+    expect(clientMessageSchema.safeParse({ v, type: "calib.single", nodeId: "n1" }).success).toBe(true);
+    expect(clientMessageSchema.safeParse({ v, type: "calib.single" }).success).toBe(false);
+    expect(can("host", "calib.single")).toBe(true);
+    expect(can("node", "calib.single")).toBe(false);
+    expect(can("controller", "calib.single")).toBe(false);
+  });
+});
