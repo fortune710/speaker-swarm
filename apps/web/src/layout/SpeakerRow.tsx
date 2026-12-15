@@ -19,7 +19,13 @@ export function deviceKindFor(node: PresenceNode, isBt: boolean): DeviceKind {
   return "phone";
 }
 
-function roleLabel(node: PresenceNode, isBt: boolean): string {
+export function isBluetoothNode(node: PresenceNode, latencyMs: number): boolean {
+  void node;
+  void latencyMs;
+  return false;
+}
+
+export function roleLabel(node: PresenceNode, isBt: boolean): string {
   if (isBt) return "BT bridge";
   if (node.role === "host") return "Host";
   if (node.role === "controller") return "Co-controller";
