@@ -208,6 +208,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
       dispatch({ type: "reachable", reachable: connected });
       if (!connected) {
         seenDisconnect = true;
+        // No pongs while offline; room.joined restarts sampling after the resume.
+        clockRef.current?.stop();
         return;
       }
       // Reconnected mid-session: rejoin with the resume token so the host keeps our slot.
