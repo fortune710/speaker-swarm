@@ -815,6 +815,7 @@ export function HostLobby() {
                 <RoomMap
                   devices={mapDevices}
                   sounds={sounds}
+                  spotlightNodeIds={state.spotlightNodeIds}
                   height={340}
                   interactive={isHost}
                   showHint={false}
@@ -943,6 +944,14 @@ export function HostLobby() {
                         Soundboard one-shots
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          active={selectedThrowSound === "program"}
+                          title="Swipe toward a speaker to hand it the music for a few seconds"
+                          onClick={() => setSelectedThrowSound("program")}
+                        >
+                          Hand off the music
+                        </Button>
                         {SOUNDBOARD_IDS.map((id) => (
                           <Button
                             key={id}

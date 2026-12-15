@@ -36,6 +36,8 @@ export interface RoomMapProps {
   showHint?: boolean;
   /** Inner padding in px around the devices (room for labels). Default 28. */
   pad?: number;
+  /** Speakers holding the hand-off spotlight; they pulse until it eases back. */
+  spotlightNodeIds?: readonly string[];
 }
 
 export interface MapTransform {
@@ -117,6 +119,7 @@ export function RoomMap({
   onSwipe,
   showHint = true,
   pad = 28,
+  spotlightNodeIds,
 }: RoomMapProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(widthProp ?? 360);
@@ -303,6 +306,16 @@ export function RoomMap({
                     r={Math.min(60, (d.uncertaintyM ?? 0.5) * transform.metersToPx)}
                     fill="rgba(30,215,96,0.08)"
                     stroke="rgba(30,215,96,0.28)"
+                  />
+                )}
+                {spotlightNodeIds?.includes(d.nodeId) && (
+                  <circle
+                    data-spotlight="true"
+                    r={r + 10}
+                    fill="rgba(30,215,96,0.12)"
+                    stroke="#1ed760"
+                    strokeWidth={2}
+                    className="animate-pulse"
                   />
                 )}
                 {uncertain && (

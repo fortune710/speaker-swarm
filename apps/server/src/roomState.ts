@@ -4,7 +4,12 @@ import {
   applyLayoutTransform,
   applySkewWarnings,
   buildSingleDeviceSchedule,
+  applySpotlight,
   clampTrim,
+  flickTargetDevice,
+  spotlightDurationMs,
+  spotlightEnvelope,
+  SPOTLIGHT_TIMING,
   delayMsToMeters,
   placeDevice,
   type PlacementAnchor,
@@ -33,6 +38,8 @@ import {
  * In-memory session extras for layout / latency / surround / throws.
  * Durable snapshot is mirrored to StateStore via {@link persistDurable}.
  */
+/** `throw.intent` with this sound hands the spotlight to a speaker instead of throwing a sound. */
+const PROGRAM_SOUND_ID = "program";
 /** How long a quick calibration waits for devices to say they are listening. */
 const SINGLE_READY_TIMEOUT_MS = 3000;
 /** After the last chirp, how long reports can still arrive before the session is closed. */
@@ -54,6 +61,8 @@ export class RoomSessionController {
   private levelObservations = new Map<string, LevelObservation>();
   /** Active calibration session; reports for other ids are ignored. */
   private activeCalibSessionId: string | null = null;
+  /** Hand-off spotlight in progress (DEF-232): who has it and since when. */
+  private spotlight: { targetIds: string[]; startedMs: number } | null = null;
   /** A quick one-device calibration in progress (DEF-231). */
   private single: {
     sessionId: string;
@@ -736,8 +745,18 @@ export class RoomSessionController {
       if (!t.state.alive) this.throws.delete(id);
     }
 
-    if (this.durable.surround.enabled || this.surround.enableMix(now) > 0) {
+    if (this.durable.surround.enabled || this.surround.enableMix(now) > 0 || this.spotlight) {
       const frame = this.surround.tick(now, devices, this.currentEnergy(now));
+      const sp = this.spotlight;
+      if (sp) {
+        const elapsed = now - sp.startedMs;
+        frame.mixes = applySpotlight(frame.mixes, sp.targetIds, spotlightEnvelope(elapsed), frame.floor);
+        // The frame that ends it is the first one back at the room's own mix.
+        if (elapsed >= spotlightDurationMs()) {
+          this.broadcastSpotlight(false);
+          this.spotlight = null;
+        }
+      }
       this.room.broadcast({
         v: PROTOCOL_VERSION,
         type: "spatial.frame",
@@ -806,6 +825,11 @@ export class RoomSessionController {
     hostTimeMs: number,
   ): void {
     if (!this.allowThrow(fromNodeId)) return;
+    // A swipe of the music itself hands the spotlight over instead of flinging a sound.
+    if (soundId === PROGRAM_SOUND_ID) {
+      this.startSpotlight(origin, velocity, targetNodeId);
+      return;
+    }
     const throwId = `${fromNodeId}-${hostTimeMs}`;
     const target = targetNodeId
       ? this.durable.layoutNodes.find((n) => n.nodeId === targetNodeId)?.position
@@ -828,6 +852,40 @@ export class RoomSessionController {
       alive: state.alive,
       hostTimeMs,
       mixes,
+    });
+  }
+
+  /**
+   * Hand the spotlight to a speaker: the one named, or the one the swipe points toward. The
+   * emphasis moves there within a frame or two, holds, and eases back to the room's own mix.
+   */
+  private startSpotlight(
+    origin: { x: number; y: number },
+    velocity: { x: number; y: number },
+    targetNodeId: string | undefined,
+  ): void {
+    const poses = this.devicePoses().filter((d) => d.active);
+    const target =
+      targetNodeId && poses.some((d) => d.nodeId === targetNodeId)
+        ? targetNodeId
+        : flickTargetDevice(origin, velocity, poses);
+    if (!target) return;
+    const now = serverNowMs();
+    this.spotlight = { targetIds: [target], startedMs: now };
+    this.broadcastSpotlight(true);
+    this.ensureSpatialLoop();
+    this.tickSpatial();
+  }
+
+  private broadcastSpotlight(active: boolean): void {
+    const s = this.spotlight;
+    this.room.broadcast({
+      v: PROTOCOL_VERSION,
+      type: "spotlight.state",
+      active,
+      targetNodeIds: s?.targetIds ?? [],
+      startedHostMs: s?.startedMs ?? 0,
+      ...SPOTLIGHT_TIMING,
     });
   }
 

@@ -102,7 +102,7 @@ describe("Throw-to-Hand-Off (DEF-232)", () => {
       type: "throw.intent",
       soundId: "program",
       origin: { x: 2, y: 1.5 },
-      velocity: { x: 6, y: 0.2 },
+      velocity: { x: 6, y: -1.5 },
       hostTimeMs: Date.now(),
     });
     const state = await until(() => hostIn.find((m) => m.type === "spotlight.state" && m.active === true));

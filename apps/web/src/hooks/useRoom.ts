@@ -60,6 +60,8 @@ export interface RoomState {
   layout: LayoutNodeState[];
   layoutTransform: { rotationRad: number; flipX: boolean; flipY: boolean };
   surround: SurroundUiState;
+  /** Speakers holding the hand-off spotlight right now (empty when none). */
+  spotlightNodeIds: string[];
   latencyByNode: Record<
     string,
     {
@@ -128,6 +130,7 @@ export function useRoom() {
     layout: [],
     layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
     surround: defaultSurround,
+    spotlightNodeIds: [],
     latencyByNode: {},
     soundPosition: null,
     throws: [],
@@ -305,6 +308,9 @@ export function useRoom() {
         audioRef.current?.onSpatialFrame(msg.mixes);
         nativeMix.onSpatialFrame(msg.mixes);
         setState((s) => ({ ...s, soundPosition: msg.position }));
+        break;
+      case "spotlight.state":
+        setState((s) => ({ ...s, spotlightNodeIds: msg.active ? msg.targetNodeIds : [] }));
         break;
       case "throw.state":
         void audioRef.current?.onThrowState(msg);
@@ -681,6 +687,7 @@ export function useRoom() {
       layout: [],
       layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
       surround: defaultSurround,
+      spotlightNodeIds: [],
       latencyByNode: {},
       soundPosition: null,
       throws: [],

@@ -457,6 +457,17 @@ export const throwIntentSchema = envelopeBase.extend({
   hostTimeMs: z.number(),
 });
 
+/** The hand-off spotlight started or ended; clients use it for visual feedback only. */
+export const spotlightStateSchema = envelopeBase.extend({
+  type: z.literal("spotlight.state"),
+  active: z.boolean(),
+  targetNodeIds: z.array(z.string().min(1)),
+  startedHostMs: z.number(),
+  rampMs: z.number(),
+  holdMs: z.number(),
+  releaseMs: z.number(),
+});
+
 export const throwStateSchema = envelopeBase.extend({
   type: z.literal("throw.state"),
   throwId: z.string().min(1),
@@ -604,6 +615,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   spatialFrameSchema,
   deviceStateSchema,
   throwStateSchema,
+  spotlightStateSchema,
   demoPlaySchema,
   streamStartSchema,
   streamStopSchema,

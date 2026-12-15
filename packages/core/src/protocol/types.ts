@@ -62,6 +62,7 @@ export type MessageType =
   | "device.normalize"
   | "throw.intent"
   | "throw.state"
+  | "spotlight.state"
   | "node.health"
   | "demo.play"
   | "stream.start"
