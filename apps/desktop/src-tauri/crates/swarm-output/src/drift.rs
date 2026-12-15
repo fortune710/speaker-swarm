@@ -13,6 +13,10 @@ pub struct DriftController {
 
 /// The correction never exceeds this, so a glitch cannot produce audible pitch change.
 pub const MAX_PPM: f64 = 500.0;
+/// Proportional gain: parts per million of correction per millisecond of buffer error.
+const KP: f64 = 5.0;
+/// Integral gain: ppm per (millisecond x second); removes the steady offset a pure P loop leaves.
+const KI: f64 = 0.01;
 
 impl DriftController {
     pub fn new(target_ms: f64) -> Self {
@@ -25,8 +29,13 @@ impl DriftController {
     /// Given the current buffer level, return the input-frames-per-output-frame ratio
     /// (1.0 = no change; above 1.0 consumes input faster to drain a buffer that is too full).
     pub fn update(&mut self, level_ms: f64, dt_ms: f64) -> f64 {
-        let _ = (level_ms, dt_ms, self.target_ms, self.integral);
-        todo!()
+        let err = level_ms - self.target_ms;
+        self.integral += err * dt_ms / 1000.0;
+        // Anti-windup: the integral term alone may never ask for more than the cap.
+        let limit = MAX_PPM / KI;
+        self.integral = self.integral.clamp(-limit, limit);
+        let ppm = (KP * err + KI * self.integral).clamp(-MAX_PPM, MAX_PPM);
+        1.0 + ppm * 1e-6
     }
 }
 

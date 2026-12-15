@@ -1,5 +1,7 @@
 //! One output stream per endpoint, each with its own delay.
 
+use crate::delay::DelayLine;
+use crate::schedule;
 use crate::OutputError;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,7 +21,12 @@ pub trait OutputStream: Send {
 /// The one trait each OS backend implements.
 pub trait OutputApi: Send {
     fn list(&self) -> Vec<Endpoint>;
-    fn open(&mut self, id: &str, rate: u32, channels: usize) -> Result<Box<dyn OutputStream>, OutputError>;
+    fn open(
+        &mut self,
+        id: &str,
+        rate: u32,
+        channels: usize,
+    ) -> Result<Box<dyn OutputStream>, OutputError>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,52 +39,152 @@ pub enum Event {
     EndpointBack(String),
 }
 
+/// Room a frame needs beyond an endpoint's offset (one capture frame of age and jitter).
+pub const HEADROOM_MS: f64 = 20.0;
+
+struct Slot {
+    id: String,
+    stream: Box<dyn OutputStream>,
+    delay: DelayLine,
+    offset_ms: f64,
+    /// Age of the first frame when the delay was set; kept so later offset changes stay consistent.
+    anchor_age_ms: Option<f64>,
+}
+
 pub struct Engine<A: OutputApi> {
-    _api: A,
+    api: A,
+    rate: u32,
+    channels: usize,
+    playout_delay_ms: f64,
+    slots: Vec<Slot>,
+    /// Endpoints that vanished while active; announced again when they return.
+    lost: Vec<String>,
+    pending: Vec<Event>,
 }
 
 impl<A: OutputApi> Engine<A> {
     pub fn new(api: A, rate: u32, channels: usize, playout_delay_ms: f64) -> Self {
-        let _ = (rate, channels, playout_delay_ms);
-        Self { _api: api }
+        Self {
+            api,
+            rate,
+            channels,
+            playout_delay_ms,
+            slots: Vec::new(),
+            lost: Vec::new(),
+            pending: Vec::new(),
+        }
     }
 
     /// Open a stream on each endpoint. All or nothing: a missing endpoint opens none.
     /// Calling again with the same ids is a no-op.
     pub fn start(&mut self, ids: &[String]) -> Result<(), OutputError> {
-        let _ = ids;
-        todo!()
+        let mut opened: Vec<Slot> = Vec::new();
+        for id in ids {
+            if self.slots.iter().any(|s| &s.id == id) || opened.iter().any(|s| &s.id == id) {
+                continue;
+            }
+            // On error `opened` is dropped here, which closes the streams already opened.
+            let stream = self.api.open(id, self.rate, self.channels)?;
+            opened.push(Slot {
+                id: id.clone(),
+                stream,
+                delay: DelayLine::new(self.rate, self.channels, 0.0),
+                offset_ms: 0.0,
+                anchor_age_ms: None,
+            });
+        }
+        self.slots.extend(opened);
+        Ok(())
     }
 
     /// Close every stream. Safe to call twice.
     pub fn stop(&mut self) {
-        todo!()
+        self.slots.clear();
+        self.lost.clear();
+        self.pending.clear();
     }
 
     pub fn active(&self) -> Vec<String> {
-        todo!()
+        self.slots.iter().map(|s| s.id.clone()).collect()
     }
 
     pub fn offset_ms(&self, id: &str) -> Option<f64> {
-        let _ = id;
-        todo!()
+        self.slots.iter().find(|s| s.id == id).map(|s| s.offset_ms)
     }
 
     /// Set how late this endpoint sounds (measured by calibration or nudged by the user).
     pub fn set_offset_ms(&mut self, id: &str, offset_ms: f64) -> Result<(), OutputError> {
-        let _ = (id, offset_ms);
-        todo!()
+        schedule::check_offset(offset_ms, self.playout_delay_ms, HEADROOM_MS)?;
+        let playout = self.playout_delay_ms;
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| OutputError::NotFound(id.to_string()))?;
+        slot.offset_ms = offset_ms;
+        if let Some(age) = slot.anchor_age_ms {
+            slot.delay
+                .set_delay_ms((playout - offset_ms - age).max(0.0));
+        }
+        Ok(())
     }
 
     /// Feed one captured frame (interleaved) to every active endpoint.
     pub fn feed(&mut self, capture_host_ms: f64, now_host_ms: f64, interleaved: &[f32]) {
-        let _ = (capture_host_ms, now_host_ms, interleaved);
-        todo!()
+        let frames = interleaved.len() / self.channels;
+        let playout = self.playout_delay_ms;
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for slot in &mut self.slots {
+            if slot.anchor_age_ms.is_none() {
+                let age = (now_host_ms - capture_host_ms).max(0.0);
+                slot.anchor_age_ms = Some(age);
+                let d = schedule::endpoint_delay_ms(
+                    capture_host_ms,
+                    now_host_ms,
+                    playout,
+                    slot.offset_ms,
+                )
+                .unwrap_or(0.0);
+                slot.delay.set_delay_ms(d);
+            }
+            slot.delay.push(interleaved);
+            let out = slot.delay.pop(frames);
+            if let Err(e) = slot.stream.write(&out) {
+                failed.push((slot.id.clone(), e.to_string()));
+            }
+        }
+        for (id, reason) in failed {
+            self.slots.retain(|s| s.id != id);
+            self.pending.push(Event::EndpointFailed { id, reason });
+        }
     }
 
     /// Check for endpoints that appeared or vanished since the last call.
     pub fn poll(&mut self) -> Vec<Event> {
-        todo!()
+        let mut events = std::mem::take(&mut self.pending);
+        let present: Vec<String> = self.api.list().into_iter().map(|e| e.id).collect();
+        let gone: Vec<String> = self
+            .slots
+            .iter()
+            .filter(|s| !present.contains(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        for id in gone {
+            self.slots.retain(|s| s.id != id);
+            self.lost.push(id.clone());
+            events.push(Event::EndpointLost(id));
+        }
+        let back: Vec<String> = self
+            .lost
+            .iter()
+            .filter(|id| present.contains(id))
+            .cloned()
+            .collect();
+        for id in back {
+            self.lost.retain(|l| l != &id);
+            events.push(Event::EndpointBack(id));
+        }
+        events
     }
 }
 
@@ -119,7 +226,10 @@ pub(crate) mod mock {
             if g.failing.contains(&self.id) {
                 return Err(OutputError::Stream("device gone".into()));
             }
-            g.written.entry(self.id.clone()).or_default().extend_from_slice(s);
+            g.written
+                .entry(self.id.clone())
+                .or_default()
+                .extend_from_slice(s);
             Ok(())
         }
     }
@@ -145,7 +255,12 @@ pub(crate) mod mock {
                 })
                 .collect()
         }
-        fn open(&mut self, id: &str, _rate: u32, _ch: usize) -> Result<Box<dyn OutputStream>, OutputError> {
+        fn open(
+            &mut self,
+            id: &str,
+            _rate: u32,
+            _ch: usize,
+        ) -> Result<Box<dyn OutputStream>, OutputError> {
             let mut g = self.0.lock().unwrap();
             if !g.present.iter().any(|p| p == id) {
                 return Err(OutputError::NotFound(id.to_string()));
@@ -181,7 +296,10 @@ mod tests {
 
     fn first_sound(api: &MockApi, id: &str) -> usize {
         let g = api.0.lock().unwrap();
-        g.written[id].iter().position(|v| *v != 0.0).expect("no sound written")
+        g.written[id]
+            .iter()
+            .position(|v| *v != 0.0)
+            .expect("no sound written")
     }
 
     #[test]
@@ -226,7 +344,13 @@ mod tests {
         api.0.lock().unwrap().present.retain(|p| p != "b");
         assert_eq!(e.poll(), vec![Event::EndpointLost("b".into())]);
         assert_eq!(e.active(), vec!["a".to_string()]);
-        let before = api.0.lock().unwrap().written.get("a").map_or(0, |v| v.len());
+        let before = api
+            .0
+            .lock()
+            .unwrap()
+            .written
+            .get("a")
+            .map_or(0, |v| v.len());
         e.feed(0.0, 0.0, &[0.5; 20]);
         let after = api.0.lock().unwrap().written["a"].len();
         assert!(after > before, "a stopped playing");
@@ -266,7 +390,8 @@ mod tests {
             Err(OutputError::NotFound("ghost".into()))
         );
         assert!(e.active().is_empty());
-        assert_eq!(api.0.lock().unwrap().closed, api.0.lock().unwrap().opened.len());
+        let g = api.0.lock().unwrap();
+        assert_eq!(g.closed, g.opened.len());
     }
 
     #[test]

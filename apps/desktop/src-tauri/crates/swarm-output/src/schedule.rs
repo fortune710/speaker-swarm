@@ -12,20 +12,30 @@ pub fn endpoint_delay_ms(
     playout_delay_ms: f64,
     offset_ms: f64,
 ) -> Option<f64> {
-    let _ = (capture_host_ms, now_host_ms, playout_delay_ms, offset_ms);
-    todo!()
+    let d = capture_host_ms + playout_delay_ms - offset_ms - now_host_ms;
+    (d >= 0.0).then_some(d)
 }
 
 /// Smallest shared playout delay that can accommodate every endpoint, with headroom
 /// for the frame's age and jitter.
 pub fn min_playout_delay_ms(offsets_ms: &[f64], headroom_ms: f64) -> f64 {
-    let _ = (offsets_ms, headroom_ms);
-    todo!()
+    offsets_ms.iter().copied().fold(0.0, f64::max) + headroom_ms
 }
 
-pub fn check_offset(offset_ms: f64, playout_delay_ms: f64, headroom_ms: f64) -> Result<(), OutputError> {
-    let _ = (offset_ms, playout_delay_ms, headroom_ms);
-    todo!()
+pub fn check_offset(
+    offset_ms: f64,
+    playout_delay_ms: f64,
+    headroom_ms: f64,
+) -> Result<(), OutputError> {
+    let needed_ms = offset_ms.max(0.0) + headroom_ms;
+    if needed_ms > playout_delay_ms {
+        return Err(OutputError::OffsetTooLarge {
+            offset_ms,
+            playout_ms: playout_delay_ms,
+            needed_ms,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
