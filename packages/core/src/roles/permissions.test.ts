@@ -23,6 +23,8 @@ const CONTROL_TYPES: MessageType[] = [
   "stream.start",
   "stream.stop",
   "stream.config",
+  "endpoint.add",
+  "endpoint.remove",
 ];
 
 describe("permissions matrix (host-only controls)", () => {
