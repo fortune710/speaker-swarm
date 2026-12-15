@@ -16,14 +16,14 @@ export interface NativeSlot {
 
 /** The room-wide node id the server gives a speaker. */
 export function endpointNodeId(endpointId: string): string {
-  void endpointId;
-  throw new Error("not implemented");
+  return `${ENDPOINT_PREFIX}${endpointId}`;
 }
 
 /** The speaker's own id from its node id, or null if the node is not a speaker. */
 export function endpointIdFromNodeId(nodeId: string): string | null {
-  void nodeId;
-  throw new Error("not implemented");
+  return nodeId.startsWith(ENDPOINT_PREFIX) && nodeId.length > ENDPOINT_PREFIX.length
+    ? nodeId.slice(ENDPOINT_PREFIX.length)
+    : null;
 }
 
 /**
@@ -35,9 +35,14 @@ export function offsetsFromLatencyState(
   nodes: ReadonlyArray<{ nodeId: string; measuredOutputLatencyMs: number; delayTrimMs: number }>,
   active: readonly string[],
 ): Record<string, number> {
-  void nodes;
-  void active;
-  throw new Error("not implemented");
+  const out: Record<string, number> = {};
+  for (const n of nodes) {
+    const id = endpointIdFromNodeId(n.nodeId);
+    if (id === null || !active.includes(id)) continue;
+    const ms = n.measuredOutputLatencyMs + n.delayTrimMs;
+    if (Number.isFinite(ms)) out[id] = Math.max(0, ms);
+  }
+  return out;
 }
 
 /**
@@ -49,10 +54,19 @@ export function splitCalibrationSlots(
   myNodeId: string | undefined,
   ownedEndpointIds: readonly string[],
 ): { web: CalibSlot[]; native: NativeSlot[] } {
-  void schedule;
-  void myNodeId;
-  void ownedEndpointIds;
-  throw new Error("not implemented");
+  const web: CalibSlot[] = [];
+  const native: NativeSlot[] = [];
+  for (const slot of schedule) {
+    if (myNodeId !== undefined && slot.nodeId === myNodeId) {
+      web.push(slot);
+      continue;
+    }
+    const id = endpointIdFromNodeId(slot.nodeId);
+    if (id !== null && ownedEndpointIds.includes(id)) {
+      native.push({ endpointId: id, hostTimeMs: slot.hostTimeMs, rep: slot.rep });
+    }
+  }
+  return { web, native };
 }
 
 /** Which speakers got a fresh measurement since `before`. */
@@ -61,13 +75,16 @@ export function measurementOutcome(
   before: Readonly<Record<string, number | undefined>>,
   after: Readonly<Record<string, number | undefined>>,
 ): { measured: string[]; missing: string[] } {
-  void endpointIds;
-  void before;
-  void after;
-  throw new Error("not implemented");
+  const measured: string[] = [];
+  const missing: string[] = [];
+  for (const id of endpointIds) {
+    const key = endpointNodeId(id);
+    const now = after[key];
+    (now !== undefined && now !== before[key] ? measured : missing).push(id);
+  }
+  return { measured, missing };
 }
 
 export function missingMicMessage(names: readonly string[]): string {
-  void names;
-  throw new Error("not implemented");
+  return `No microphone heard ${names.join(", ")}. Allow this computer's microphone, or have a phone join the room, then calibrate again.`;
 }

@@ -14,18 +14,18 @@ export interface NodeLatency {
 
 /** The protocol carries no device type, so infer a glyph from role/latency. */
 export function deviceKindFor(node: PresenceNode, isBt: boolean): DeviceKind {
-  if (isBt) return "speaker";
+  if (isBt || node.speakerType === "bluetooth_speaker") return "speaker";
   if (node.role === "host") return "laptop";
   return "phone";
 }
 
+/** A speaker the host drives natively, or any node whose delay looks like a Bluetooth bridge. */
 export function isBluetoothNode(node: PresenceNode, latencyMs: number): boolean {
-  void node;
-  void latencyMs;
-  return false;
+  return node.speakerType === "bluetooth_speaker" || latencyMs >= BT_BRIDGE_MS;
 }
 
 export function roleLabel(node: PresenceNode, isBt: boolean): string {
+  if (node.speakerType === "bluetooth_speaker") return "Bluetooth speaker";
   if (isBt) return "BT bridge";
   if (node.role === "host") return "Host";
   if (node.role === "controller") return "Co-controller";
