@@ -16,9 +16,9 @@ export interface LanRoomInfo {
   port: number;
 }
 
-async function invoke<T>(cmd: string): Promise<T> {
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke: tauriInvoke } = await import("@tauri-apps/api/core");
-  return tauriInvoke<T>(cmd);
+  return tauriInvoke<T>(cmd, args);
 }
 
 export const startLanRelay = (): Promise<RelayInfo> => invoke<RelayInfo>("lan_relay_start");
@@ -26,3 +26,34 @@ export const stopLanRelay = (): Promise<void> => invoke<void>("lan_relay_stop");
 export const getLanRooms = (): Promise<LanRoomInfo[]> => invoke<LanRoomInfo[]>("lan_rooms");
 
 export const getLanRelayStatus = (): Promise<RelayInfo | null> => invoke<RelayInfo | null>("lan_relay_status");
+
+/** An audio output the desktop app can play to (a Bluetooth speaker, headphones, built-in). */
+export interface OutputEndpoint {
+  id: string;
+  name: string;
+  bluetooth: boolean;
+  isDefault: boolean;
+}
+
+export type OutputEndpointEvent =
+  | { kind: "lost"; id: string }
+  | { kind: "back"; id: string }
+  | { kind: "failed"; id: string; reason: string };
+
+export const listOutputEndpoints = (): Promise<OutputEndpoint[]> =>
+  invoke<OutputEndpoint[]>("output_list_endpoints");
+
+export const startOutputs = (ids: string[], playoutDelayMs?: number): Promise<void> =>
+  invoke<void>("output_start", { ids, playoutDelayMs });
+
+export const stopOutputs = (): Promise<void> => invoke<void>("output_stop");
+
+/** How late this speaker sounds on its own, in ms; the app feeds it that much earlier. */
+export const setOutputOffset = (id: string, offsetMs: number): Promise<void> =>
+  invoke<void>("output_set_offset", { id, offsetMs });
+
+/** Subscribe to speakers disappearing, returning, or failing. Resolves to an unsubscribe. */
+export async function onOutputEndpointEvent(cb: (e: OutputEndpointEvent) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<OutputEndpointEvent>("output://endpoint", (e) => cb(e.payload));
+}
