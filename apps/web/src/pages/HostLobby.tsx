@@ -9,6 +9,9 @@ import { Button } from "../components/ui/Button";
 import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
+import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
+import { cloudBase } from "../lib/cloud";
+import { buildJoinUrl } from "../lib/localMode";
 import { useFavorites } from "../lib/hooks/useFavorites";
 import {
   advanceTo,
@@ -122,12 +125,43 @@ export function HostLobby() {
   const code = session?.code ?? routeCode ?? "";
   const joinToken = session?.joinToken ?? "";
 
-  const joinUrl = useMemo(() => {
-    const origin = window.location.origin;
-    const q = new URLSearchParams({ c: code });
-    if (joinToken) q.set("t", joinToken);
-    return `${origin}/join?${q.toString()}`;
-  }, [code, joinToken]);
+  const local = useLocalMode();
+  const joinUrl = useMemo(
+    () =>
+      buildJoinUrl({
+        code,
+        joinToken,
+        localMode: local.enabled,
+        relayOrigin: local.relayOrigin,
+        locationOrigin: cloudBase().httpOrigin,
+      }),
+    [code, joinToken, local.enabled, local.relayOrigin],
+  );
+  // Same address the QR and copy use, without the join token.
+  const joinDisplay = useMemo(() => {
+    const u = new URL(joinUrl);
+    return `${u.host}/join?c=${code}`;
+  }, [joinUrl, code]);
+  // The relay carries signaling and live audio only, not uploaded files.
+  const assetsUnavailable = local.enabled;
+  const LOCAL_ASSETS_NOTE = "Uploads and demo tracks need the cloud server. In local-network mode, stream live audio instead.";
+
+  /** The relay stops with its room, so a new room needs a fresh one first. */
+  const [recovering, setRecovering] = useState(false);
+  const recoveringRef = useRef(false);
+  async function createRoomAgain() {
+    // Held from the click until createRoom() takes over, so overlapping
+    // clicks cannot send two room.create requests while the relay starts.
+    if (recoveringRef.current) return;
+    recoveringRef.current = true;
+    setRecovering(true);
+    try {
+      if (await local.ensureRelay()) await createRoom();
+    } finally {
+      recoveringRef.current = false;
+      setRecovering(false);
+    }
+  }
 
   useEffect(() => {
     if (session || !code) return;
@@ -147,9 +181,10 @@ export function HostLobby() {
         setNoSavedSession(true);
         return;
       }
-      void client.connect().then(() => {
+      // After a reload, point signaling back at a still-running relay first.
+      void localModeReady().then(() => client.connect()).then(() => {
         if (cancelled) return;
-        client.send({
+        client.sendResume({
           type: "room.join",
           code: parsed.code,
           resumeToken: parsed.resumeToken,
@@ -239,6 +274,10 @@ export function HostLobby() {
 
   async function uploadLocalFile(file: File) {
     setFileError(null);
+    if (assetsUnavailable) {
+      setFileError(LOCAL_ASSETS_NOTE);
+      return;
+    }
     if (file.size > 50 * 1024 * 1024) {
       setFileError("File exceeds 50 MB budget");
       return;
@@ -433,7 +472,7 @@ export function HostLobby() {
   }
 
   async function playDemo(demoId: DemoId, track = true) {
-    if (!isHost || !can("host", "demo.play")) return;
+    if (!isHost || !can("host", "demo.play") || assetsUnavailable) return;
     if (track) moveTo(demoId);
     const wav = buildDemoWav(demoId);
     const res = await fetch(`/rooms/${code}/assets?name=${wav.name}`, {
@@ -606,9 +645,11 @@ export function HostLobby() {
       <RoomNotFound
         onCreateRoom={() => {
           setNoSavedSession(false);
-          void createRoom();
+          void createRoomAgain();
         }}
         onJoinRoom={() => navigate("/join")}
+        error={local.error}
+        busy={recovering}
       />
     );
   }
@@ -618,7 +659,13 @@ export function HostLobby() {
       <section className="grid min-h-dvh place-items-center bg-canvas p-6 text-center">
         <div>
           <p className="text-danger">{state.error}</p>
-          <Button variant="primary" className="mt-4" onClick={() => void createRoom()}>
+          {local.error && <p className="mt-2 text-sm text-danger">{local.error}</p>}
+          <Button
+            variant="primary"
+            className="mt-4"
+            disabled={recovering}
+            onClick={() => void createRoomAgain()}
+          >
             Retry
           </Button>
         </div>
@@ -672,7 +719,7 @@ export function HostLobby() {
             <>
               <div id="panel-room">
                 <RoomHeader
-                  joinLink={`${window.location.host}/join?c=${code}`}
+                  joinLink={joinDisplay}
                   roomTitle={`Room ${code}`}
                   liveCount={liveCount}
                   syncMs={skewReadout}
@@ -767,8 +814,8 @@ export function HostLobby() {
               {isHost && (
                 <>
                   <DemoPackStrip
-                    disabled={!isHost}
-                    fileError={fileError}
+                    disabled={!isHost || assetsUnavailable}
+                    fileError={assetsUnavailable ? LOCAL_ASSETS_NOTE : fileError}
                     onPlayDemo={(id) => void playDemo(id)}
                     onOpenSoundboard={() => {
                       setShowSoundboard(true);

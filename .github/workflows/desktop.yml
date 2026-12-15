@@ -44,14 +44,42 @@ jobs:
       - name: Parity fixtures are up to date with the TS core
         run: bun run scripts/gen-parity-fixtures.ts --check
       - name: Format
-        run: cargo fmt --check -p swarm-core -p swarm-capture
+        run: cargo fmt --check -p swarm-core -p swarm-capture -p swarm-relay
         working-directory: apps/desktop/src-tauri
       - name: Clippy
-        run: cargo clippy -p swarm-core -p swarm-capture --all-targets -- -D warnings
+        run: cargo clippy -p swarm-core -p swarm-capture -p swarm-relay --all-targets -- -D warnings
         working-directory: apps/desktop/src-tauri
       - name: Unit + parity tests
         run: cargo test -p swarm-core
         working-directory: apps/desktop/src-tauri
+      - name: LAN relay tests
+        run: cargo test -p swarm-relay
+        working-directory: apps/desktop/src-tauri
+
+  # DEF-224: relay + discovery must work on every desktop OS. Real mDNS needs
+  # multicast, which hosted runners may not allow, so that one test is
+  # reported but does not fail the job.
+  lan-relay-os:
+    needs: rust-core
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: relay-${{ matrix.os }}
+      - name: Relay lifecycle, TLS and discovery tests
+        run: cargo test -p swarm-relay
+        working-directory: apps/desktop/src-tauri
+      - name: Real mDNS between two instances (needs multicast)
+        run: cargo test -p swarm-relay --test mdns_real -- --ignored
+        working-directory: apps/desktop/src-tauri
+        continue-on-error: true
 
   # Capture logic and the per-OS adapter logic run on every OS. The adapters are
   # tested against mock OS APIs: no real audio daemon or device is involved, so
@@ -101,6 +129,10 @@ jobs:
       # Build only: no tagName/releaseId, so nothing is published. Unsigned
       # until signing/notarization secrets are added (follow-up).
       - uses: tauri-apps/tauri-action@v0
+        env:
+          # The packaged app is not served by the cloud host, so it needs the
+          # public hostname baked in to reach /ws and build invite links.
+          VITE_SITE_ADDRESS: ${{ secrets.SITE_ADDRESS }}
         with:
           projectPath: apps/desktop
           tauriScript: bun run tauri

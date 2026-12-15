@@ -5,6 +5,7 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from "@swarm/core";
+import { cloudBase } from "../lib/cloud";
 
 type Handler = (msg: ServerMessage | AnyMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
@@ -27,7 +28,7 @@ export interface SignalingClientOptions {
  */
 export class SignalingClient {
   private ws: WebSocket | null = null;
-  private readonly url: string;
+  private url: string;
   private readonly maxBackoffMs: number;
   private handlers = new Set<Handler>();
   private connectionHandlers = new Set<ConnectionHandler>();
@@ -41,10 +42,11 @@ export class SignalingClient {
     reject: (err: Error) => void;
   }> = [];
   connected = false;
+  /** A resume `room.join` was sent and has not been answered yet. */
+  private resumeInFlight = false;
 
   constructor(opts: SignalingClientOptions = {}) {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    this.url = opts.url ?? `${proto}//${location.host}/ws`;
+    this.url = opts.url ?? cloudBase().wsUrl;
     this.maxBackoffMs = opts.maxBackoffMs ?? 8000;
   }
 
@@ -74,15 +76,21 @@ export class SignalingClient {
   }
 
   private openSocket(): void {
-    this.ws = new WebSocket(this.url);
-    this.ws.addEventListener("open", () => {
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+    // A retired socket (replaced by setUrl/close) may still fire late events.
+    // Only the current socket may touch connection state or schedule retries.
+    const current = () => this.ws === ws;
+    ws.addEventListener("open", () => {
+      if (!current()) return;
       this.connected = true;
       this.attempt = 0;
       this.settleOpen(true);
       for (const h of this.connectionHandlers) h(true);
     });
-    this.ws.binaryType = "arraybuffer";
-    this.ws.addEventListener("message", (ev) => {
+    ws.binaryType = "arraybuffer";
+    ws.addEventListener("message", (ev) => {
+      if (!current()) return;
       if (typeof ev.data !== "string") {
         for (const h of this.binaryHandlers) h(ev.data as ArrayBuffer);
         return;
@@ -91,14 +99,20 @@ export class SignalingClient {
         const raw = JSON.parse(String(ev.data));
         const parsed = safeParseMessage(raw);
         if (!parsed.success) return;
+        const t = (parsed.data as { type?: string }).type;
+        if (t === "room.joined" || t === "error" || t === "room.closed") {
+          this.resumeInFlight = false;
+        }
         for (const h of this.handlers) h(parsed.data);
       } catch {
         // ignore
       }
     });
-    this.ws.addEventListener("close", () => {
+    ws.addEventListener("close", () => {
+      if (!current()) return;
       const wasConnected = this.connected;
       this.connected = false;
+      this.resumeInFlight = false;
       for (const h of this.connectionHandlers) h(false);
       if (!this.intentionalClose) {
         if (!wasConnected && this.openWaiters.length > 0 && this.attempt >= 5) {
@@ -110,7 +124,7 @@ export class SignalingClient {
         this.settleOpen(false, new Error("WebSocket closed"));
       }
     });
-    this.ws.addEventListener("error", () => {
+    ws.addEventListener("error", () => {
       // close handler drives reconnect / failure
     });
   }
@@ -124,6 +138,13 @@ export class SignalingClient {
       // Keep existing openWaiters across retries
       this.openSocket();
     }, delay);
+  }
+
+  /** Point at a different server (cloud vs the LAN relay). Drops the current socket. */
+  setUrl(url: string): void {
+    if (url === this.url) return;
+    this.close();
+    this.url = url;
   }
 
   onMessage(handler: Handler): () => void {
@@ -156,6 +177,19 @@ export class SignalingClient {
     this.ws.send(JSON.stringify(payload));
   }
 
+  /**
+   * Send a resume `room.join` at most once until it is answered. Both the
+   * room hook (on reconnect) and the host page (on load) want to resume; a
+   * second request would be rejected by the relay and surface as an error.
+   * Returns false when one is already in flight.
+   */
+  sendResume(msg: OutboundMessage): boolean {
+    if (this.resumeInFlight) return false;
+    this.send(msg);
+    this.resumeInFlight = true;
+    return true;
+  }
+
   async sendWhenOpen(msg: OutboundMessage): Promise<void> {
     await this.connect();
     this.send(msg);
@@ -164,8 +198,17 @@ export class SignalingClient {
   close(): void {
     this.intentionalClose = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.ws?.close();
+    // Forget the timer, or every later scheduleReconnect() would bail out.
+    this.reconnectTimer = null;
+    this.resumeInFlight = false; // a reply on the old socket will never come
+    const ws = this.ws;
     this.ws = null;
+    ws?.close();
+    if (this.connected) {
+      this.connected = false;
+      for (const h of this.connectionHandlers) h(false);
+    }
+    this.settleOpen(false, new Error("WebSocket closed"));
   }
 }
 

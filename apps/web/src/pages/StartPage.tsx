@@ -1,16 +1,38 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../brand/BrandLogo";
 import { Button } from "../components/ui/Button";
 import { useRoomContext } from "../hooks/RoomProvider";
+import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
+import { LocalModeToggle } from "../layout/LocalModeToggle";
 import { getSignalingClient } from "../signaling/SignalingClient";
 
 export function StartPage() {
   const { state, createRoom } = useRoomContext();
   const navigate = useNavigate();
+  const local = useLocalMode();
+  // Held from the click until createRoom() takes over, so a second click
+  // cannot send a second room.create while the relay is still starting.
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+
+  async function onCreate() {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    try {
+      if (await local.ensureRelay()) await createRoom();
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }
 
   useEffect(() => {
-    void getSignalingClient().connect();
+    // Warm the socket; a failure surfaces when Create is pressed.
+    void localModeReady()
+      .then(() => getSignalingClient().connect())
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -41,18 +63,20 @@ export function StartPage() {
           <Button
             variant="primary"
             size="lg"
-            disabled={state.status === "connecting"}
-            onClick={() => void createRoom()}
+            disabled={state.status === "connecting" || starting || local.busy}
+            onClick={() => void onCreate()}
           >
-            {state.status === "connecting" ? "Creating…" : "Create room"}
+            {state.status === "connecting" || starting ? "Creating…" : "Create room"}
           </Button>
           <Link
             to="/join"
-            className="inline-flex items-center justify-center rounded-pill border border-border-light bg-transparent px-6 py-3 text-sm font-label text-ink no-underline transition hover:border-ink"
+            className="inline-flex items-center justify-center rounded-pill border border-border-light bg-transparent px-5 py-2.5 text-sm font-bold text-ink no-underline transition hover:border-ink"
           >
             Join room
           </Link>
         </div>
+        <LocalModeToggle enabled={local.enabled} onChange={(on) => void local.setEnabled(on)} disabled={local.busy || starting || state.status === "connecting"} />
+        {local.error && <p className="mt-3 text-sm text-danger">{local.error}</p>}
         {state.error && (
           <p className="mt-6 text-sm text-danger">
             {state.error}{" "}
@@ -61,7 +85,8 @@ export function StartPage() {
                 className="ml-2"
                 size="sm"
                 variant="secondary"
-                onClick={() => void createRoom()}
+                disabled={state.status === "connecting" || starting || local.busy}
+                onClick={() => void onCreate()}
               >
                 Retry
               </Button>

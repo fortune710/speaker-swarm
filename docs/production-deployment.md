@@ -33,6 +33,14 @@ projects. The VPS address is fixed in the workflow.
 | `JOIN_TOKEN_SECRET` | Random string that signs join links: `openssl rand -hex 32`. |
 | `SITE_ADDRESS` | Public hostname only (no scheme, port or path), e.g. `swarm.example.com`. |
 
+The desktop build workflow reads the same `SITE_ADDRESS` secret and passes it to
+the web build as `VITE_SITE_ADDRESS`. A packaged desktop app is not served by
+this host (its page origin is `tauri://localhost`), so without that value it has
+no `/ws` to connect to and cannot build invite links. Local builds can set
+`VITE_SITE_ADDRESS=swarm.example.com` the same way; `tauri dev` leaves it unset
+and uses the dev server's proxy. Uploads and demo tracks from the desktop app
+still need CORS on the server for that origin (not added yet).
+
 Supply secret values through GitHub's UI or a private terminal, never as a
 command argument or in a PR. `.env.example` documents the two application
 values.

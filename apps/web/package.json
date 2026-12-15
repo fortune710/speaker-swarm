@@ -14,6 +14,7 @@
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
     "@swarm/core": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
     "clsx": "^2.1.1",
     "lucide-react": "^1.91.0",
     "motion": "^15.0.2",
