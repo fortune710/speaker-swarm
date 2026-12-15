@@ -68,6 +68,11 @@ export class SignalingClient {
       this.waiters.push({ resolve, reject });
     });
     if (!this.ws) {
+      // A backoff retry may be pending; this manual attempt replaces it.
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
       this.intentionalClose = false;
       this.attempt = 0;
       this.established = false;
@@ -120,7 +125,8 @@ export class SignalingClient {
         this.settle(false, new Error("WebSocket closed"));
         return;
       }
-      if (!this.established && this.attempt >= this.maxConnectAttempts) {
+      // attempt counts retries only; the initial socket is one more.
+      if (!this.established && this.attempt + 1 >= this.maxConnectAttempts) {
         this.settle(false, new Error("Signaling server unreachable"));
         return;
       }

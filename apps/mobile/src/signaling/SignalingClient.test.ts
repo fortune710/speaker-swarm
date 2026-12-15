@@ -121,6 +121,32 @@ describe("SignalingClient", () => {
     await expect(p).rejects.toThrow("unreachable");
   });
 
+  test("the first socket counts toward maxConnectAttempts", async () => {
+    const client = new SignalingClient({ url: "ws://x/ws", maxBackoffMs: 1, maxConnectAttempts: 1 });
+    const p = client.connect();
+    p.catch(() => {});
+    last().serverClose();
+    await expect(p).rejects.toThrow("unreachable");
+    await tick(20);
+    expect(FakeSocket.instances.length).toBe(1);
+  });
+
+  test("a manual connect() cancels the pending backoff retry", async () => {
+    const client = new SignalingClient({ url: "ws://x/ws", maxBackoffMs: 30 });
+    const first = client.connect();
+    last().open();
+    await first;
+    last().serverClose(); // schedules a retry
+    const before = FakeSocket.instances.length;
+    const again = client.connect();
+    expect(FakeSocket.instances.length).toBe(before + 1);
+    await tick(100);
+    expect(FakeSocket.instances.length).toBe(before + 1);
+    last().open();
+    await again;
+    client.close();
+  });
+
   test("an established session keeps retrying past maxConnectAttempts", async () => {
     const client = new SignalingClient({
       url: "ws://x/ws",
