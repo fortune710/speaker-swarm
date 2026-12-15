@@ -55,6 +55,8 @@ export type MessageType =
   | "surround.set"
   | "surround.state"
   | "spatial.frame"
+  | "device.set"
+  | "device.state"
   | "throw.intent"
   | "throw.state"
   | "node.health"

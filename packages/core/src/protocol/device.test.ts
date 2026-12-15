@@ -1,0 +1,72 @@
+import { describe, expect, test } from "bun:test";
+import { can } from "../roles/permissions";
+import { PROTOCOL_VERSION } from "./types";
+import { clientMessageSchema, safeParseMessage, serverMessageSchema } from "./schemas";
+
+const v = PROTOCOL_VERSION;
+
+describe("device.set / device.state", () => {
+  test("device.set accepts a partial update", () => {
+    const ok = clientMessageSchema.safeParse({ v, type: "device.set", nodeId: "n1", muted: true });
+    expect(ok.success).toBe(true);
+    expect(
+      clientMessageSchema.safeParse({
+        v,
+        type: "device.set",
+        nodeId: "n1",
+        solo: true,
+        displayName: "Kitchen",
+        speakerType: "laptop",
+      }).success,
+    ).toBe(true);
+  });
+
+  test("device.set rejects a bad speaker type, an empty or oversized name, and a missing node", () => {
+    expect(
+      clientMessageSchema.safeParse({ v, type: "device.set", nodeId: "n1", speakerType: "toaster" }).success,
+    ).toBe(false);
+    expect(
+      clientMessageSchema.safeParse({ v, type: "device.set", nodeId: "n1", displayName: "" }).success,
+    ).toBe(false);
+    expect(
+      clientMessageSchema.safeParse({ v, type: "device.set", nodeId: "n1", displayName: "x".repeat(41) })
+        .success,
+    ).toBe(false);
+    expect(clientMessageSchema.safeParse({ v, type: "device.set", muted: true }).success).toBe(false);
+  });
+
+  test("device.state is a server message listing every device's settings", () => {
+    const msg = {
+      v,
+      type: "device.state",
+      devices: [{ nodeId: "n1", muted: false, solo: true, levelGain: 0.8, speakerType: "phone" }],
+    };
+    expect(serverMessageSchema.safeParse(msg).success).toBe(true);
+    expect(safeParseMessage(msg).success).toBe(true);
+    expect(
+      serverMessageSchema.safeParse({ ...msg, devices: [{ nodeId: "n1", muted: false, solo: false, levelGain: 3 }] })
+        .success,
+    ).toBe(false);
+  });
+
+  test("only the host may send them", () => {
+    expect(can("host", "device.set")).toBe(true);
+    expect(can("controller", "device.set")).toBe(false);
+    expect(can("node", "device.set")).toBe(false);
+    expect(can("node", "device.state")).toBe(false);
+  });
+
+  test("room.join may carry a speaker-type guess; spatial mixes may carry band gains", () => {
+    expect(
+      clientMessageSchema.safeParse({ v, type: "room.join", code: "ABCD", speakerType: "tablet" }).success,
+    ).toBe(true);
+    const frame = serverMessageSchema.parse({
+      v,
+      type: "spatial.frame",
+      hostTimeMs: 1,
+      position: { x: 0, y: 0 },
+      mixes: [{ nodeId: "a", gain: 0.5, lowGain: 0, highGain: 1 }],
+    });
+    expect(frame.type === "spatial.frame" && frame.mixes[0]!.lowGain).toBe(0);
+  });
+});

@@ -17,3 +17,4 @@ export const CORE_SMOKE = "swarm-core-ok" as const;
 export function coreSmoke(): string {
   return CORE_SMOKE;
 }
+export * from "./devices";

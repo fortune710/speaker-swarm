@@ -55,6 +55,8 @@ export const PERMISSIONS: Record<MessageType, Role[]> = {
   "surround.set": ["host"],
   "surround.state": ["host"],
   "spatial.frame": ["host"],
+  "device.set": ["host"],
+  "device.state": ["host"],
   "demo.play": ["host"],
   "stream.start": ["host"],
   "stream.stop": ["host"],
