@@ -27,3 +27,15 @@ export function effectiveGate(
   if (soloNodeIds.length > 0 && !soloNodeIds.includes(nodeId)) return 0;
   return own?.levelGain ?? 1;
 }
+
+export interface DeviceStateEntry {
+  nodeId: string;
+  muted: boolean;
+  solo: boolean;
+  levelGain: number;
+}
+
+// RED STUB: real implementation lands in the green commit.
+export function gateFromState(_nodeId: string, _devices: readonly DeviceStateEntry[]): number {
+  return 1;
+}

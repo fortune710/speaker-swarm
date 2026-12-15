@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { defaultDeviceSettings, effectiveGate } from "./settings";
+import { defaultDeviceSettings, effectiveGate, gateFromState } from "./settings";
 
 describe("effectiveGate", () => {
   test("untouched device plays at full gain", () => {
@@ -29,5 +29,30 @@ describe("effectiveGate", () => {
   test("level-match gain scales an audible device", () => {
     expect(effectiveGate("a", { a: { levelGain: 0.5 } }, [])).toBe(0.5);
     expect(effectiveGate("a", { a: { levelGain: 0.5 } }, ["b"])).toBe(0);
+  });
+});
+
+describe("gateFromState", () => {
+  const states = [
+    { nodeId: "a", muted: false, solo: false, levelGain: 1 },
+    { nodeId: "b", muted: true, solo: false, levelGain: 1 },
+    { nodeId: "c", muted: false, solo: false, levelGain: 0.5 },
+  ];
+
+  test("reads this device's gate out of a device.state list", () => {
+    expect(gateFromState("a", states)).toBe(1);
+    expect(gateFromState("b", states)).toBe(0);
+    expect(gateFromState("c", states)).toBe(0.5);
+  });
+
+  test("a soloed device silences everyone else", () => {
+    const soloed = states.map((s) => (s.nodeId === "c" ? { ...s, solo: true } : s));
+    expect(gateFromState("a", soloed)).toBe(0);
+    expect(gateFromState("c", soloed)).toBe(0.5);
+  });
+
+  test("an unknown device is left at full gain unless someone is soloed", () => {
+    expect(gateFromState("zzz", states)).toBe(1);
+    expect(gateFromState("zzz", states.map((s) => ({ ...s, solo: s.nodeId === "a" })))).toBe(0);
   });
 });

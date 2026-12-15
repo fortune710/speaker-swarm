@@ -103,3 +103,8 @@ export const OS_LABEL: Record<OS, string> = {
   android: "Android",
   unknown: "your device",
 };
+
+// RED STUB: real implementation lands in the green commit.
+export function guessSpeakerType(_nav: NavigatorLike): "phone" | "tablet" | "laptop" {
+  return "laptop";
+}
