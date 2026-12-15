@@ -167,6 +167,11 @@ pub fn output_set_offset(
     }
 }
 
+/// RED STUB: validation lands in the green commit.
+pub fn validate_mix(_gain: f64, _low: Option<f64>, _high: Option<f64>) -> Result<(), String> {
+    Ok(())
+}
+
 /// The chirp as the web sends it (a subset of the shared `ChirpSpec`).
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -262,6 +267,17 @@ pub fn watch(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mix_must_be_finite_and_between_zero_and_one() {
+        assert!(validate_mix(0.0, None, None).is_ok());
+        assert!(validate_mix(1.0, Some(0.0), Some(1.0)).is_ok());
+        assert!(validate_mix(f64::NAN, None, None).is_err());
+        assert!(validate_mix(-0.1, None, None).is_err());
+        assert!(validate_mix(1.5, None, None).is_err());
+        assert!(validate_mix(0.5, Some(f64::INFINITY), None).is_err());
+        assert!(validate_mix(0.5, None, Some(-1.0)).is_err());
+    }
+
     use super::*;
 
     fn running() -> OutputState {
