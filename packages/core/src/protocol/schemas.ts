@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PROTOCOL_VERSION, ROOM_CODE_ALPHABET } from "./types";
 
 const roleSchema = z.enum(["host", "controller", "node"]);
+export const speakerTypeSchema = z.enum(["phone", "tablet", "laptop", "bluetooth_speaker"]);
 const errorCodeSchema = z.enum([
   "ROOM_NOT_FOUND",
   "ROOM_EXPIRED",
@@ -30,6 +31,10 @@ export const presenceNodeSchema = z.object({
   outputLatencyMs: z.number().optional(),
   delayTrimMs: z.number().optional(),
   skewWarning: z.boolean().optional(),
+  /** What kind of speaker this node is; absent means "unknown/phone-like". */
+  speakerType: speakerTypeSchema.optional(),
+  /** True for a speaker the host drives natively (e.g. a Bluetooth speaker): it has no socket of its own. */
+  virtual: z.boolean().optional(),
 });
 
 export const vec2Schema = z.object({
@@ -335,6 +340,19 @@ export const latencyStateSchema = envelopeBase.extend({
   ),
 });
 
+/** The host registers a speaker it plays to natively (e.g. a Bluetooth speaker paired to the host). */
+export const endpointAddSchema = envelopeBase.extend({
+  type: z.literal("endpoint.add"),
+  endpointId: z.string().min(1).max(128),
+  displayName: z.string().min(1).max(80),
+  speakerType: speakerTypeSchema,
+});
+
+export const endpointRemoveSchema = envelopeBase.extend({
+  type: z.literal("endpoint.remove"),
+  endpointId: z.string().min(1).max(128),
+});
+
 export const delayTrimSchema = envelopeBase.extend({
   type: z.literal("delay.trim"),
   nodeId: z.string().min(1),
@@ -484,6 +502,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   layoutResetSchema,
   latencyReportSchema,
   delayTrimSchema,
+  endpointAddSchema,
+  endpointRemoveSchema,
   surroundSetSchema,
   throwIntentSchema,
   nodeHealthSchema,

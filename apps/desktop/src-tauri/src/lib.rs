@@ -1,5 +1,6 @@
 mod capture;
 mod nowplaying;
+mod output;
 
 use serde::Serialize;
 use std::net::SocketAddr;
@@ -147,12 +148,14 @@ pub fn run() {
     tauri::Builder::default()
         .manage(capture::CaptureState::default())
         .manage(nowplaying::NowPlayingState::new())
+        .manage(output::OutputState::default())
         .manage(Lan {
             relay: Mutex::new(None),
             discovery: discovery.clone(),
         })
         .setup(move |app| {
             nowplaying::watch(app.handle().clone());
+            output::watch(app.handle().clone());
             // Tell the UI when the set of LAN rooms changes.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -179,6 +182,11 @@ pub fn run() {
             capture::capture_stop,
             nowplaying::nowplaying_get,
             nowplaying::nowplaying_set_active,
+            output::output_list_endpoints,
+            output::output_start,
+            output::output_stop,
+            output::output_set_offset,
+            output::output_play_chirp,
             lan_relay_start,
             lan_relay_stop,
             lan_relay_status,
@@ -187,8 +195,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Swarm Speaker desktop")
         .run(|app, event| {
-            // Quitting the app stops the relay and frees its ports.
+            // Quitting the app closes the output streams, stops the relay and frees its ports.
             if let RunEvent::Exit = event {
+                output::stop_all(app);
                 let lan = app.state::<Lan>();
                 tauri::async_runtime::block_on(async {
                     if let Some(h) = lan.relay.lock().await.take() {

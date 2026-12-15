@@ -44,10 +44,10 @@ jobs:
       - name: Parity fixtures are up to date with the TS core
         run: bun run scripts/gen-parity-fixtures.ts --check
       - name: Format
-        run: cargo fmt --check -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying
+        run: cargo fmt --check -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying -p swarm-output
         working-directory: apps/desktop/src-tauri
       - name: Clippy
-        run: cargo clippy -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying --all-targets -- -D warnings
+        run: cargo clippy -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying -p swarm-output --all-targets -- -D warnings
         working-directory: apps/desktop/src-tauri
       - name: Unit + parity tests
         run: cargo test -p swarm-core
@@ -57,6 +57,8 @@ jobs:
         working-directory: apps/desktop/src-tauri
       - name: Now Playing tests
         run: cargo test -p swarm-nowplaying
+      - name: Bluetooth output engine tests (delay, drift, schedule)
+        run: cargo test -p swarm-output
         working-directory: apps/desktop/src-tauri
 
   # DEF-224: relay + discovery must work on every desktop OS. Real mDNS needs

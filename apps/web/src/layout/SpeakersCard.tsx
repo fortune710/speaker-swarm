@@ -2,7 +2,7 @@ import type { PresenceNode } from "@swarm/core";
 import { PlusIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { PanelCard } from "@/components/ui/PanelCard";
-import { BT_BRIDGE_MS, SpeakerRow, type NodeLatency } from "./SpeakerRow";
+import { BT_BRIDGE_MS, SpeakerRow, isBluetoothNode, type NodeLatency } from "./SpeakerRow";
 
 export function SpeakersCard({
   nodes,
@@ -42,7 +42,7 @@ export function SpeakersCard({
               key={n.nodeId}
               node={n}
               latency={lat}
-              isBt={latencyMs >= BT_BRIDGE_MS}
+              isBt={isBluetoothNode(n, latencyMs)}
               isHost={isHost}
               onSetRole={(role) => onSetRole(n.nodeId, role)}
             />

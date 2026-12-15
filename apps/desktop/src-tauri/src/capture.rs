@@ -97,6 +97,8 @@ fn spawn_driver(
         cfg,
         move |out| match out {
             Output::Frame(f) => {
+                // Same frames also drive the native Bluetooth outputs, in-process.
+                crate::output::tap(&app, &f, offset_ms);
                 let Some(ch) = &frames else { return };
                 let payload = if f.silence {
                     Vec::new()

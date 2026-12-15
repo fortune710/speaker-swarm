@@ -10,6 +10,7 @@ import {
 import type { ServerConfig } from "./config";
 import { serverNowMs } from "./config";
 import type { ConnectedClient, Room, ServerWebSocketLike } from "./Room";
+import { MAX_VIRTUAL_ENDPOINTS } from "./Room";
 import type { RoomRegistry } from "./RoomRegistry";
 import { verifyJoinToken } from "./tokens";
 
@@ -318,6 +319,31 @@ export class MessageRouter {
       case "delay.trim":
         room.session.setDelayTrim(msg.nodeId, msg.delayTrimMs);
         break;
+      case "endpoint.add": {
+        const r = room.addVirtualNode(msg.endpointId, msg.displayName, msg.speakerType);
+        if (r === "full") {
+          ws.send(
+            JSON.stringify(
+              errorMsg("BAD_MESSAGE", `A room can hold at most ${MAX_VIRTUAL_ENDPOINTS} speakers`, msg.id),
+            ),
+          );
+          break;
+        }
+        room.broadcast({
+          v: PROTOCOL_VERSION,
+          type: "presence.delta",
+          ...(r.created ? { added: [r.node] } : { updated: [r.node] }),
+        });
+        break;
+      }
+      case "endpoint.remove": {
+        const removed = room.removeVirtualNode(msg.endpointId);
+        if (removed) {
+          room.broadcast({ v: PROTOCOL_VERSION, type: "presence.delta", removed: [removed] });
+          room.session.solveAndBroadcast();
+        }
+        break;
+      }
       case "surround.set":
         room.session.setSurround({
           enabled: msg.enabled,

@@ -49,3 +49,48 @@ export async function onNowPlayingChanged(cb: (n: NowPlayingInfo | null) => void
   const { listen } = await import("@tauri-apps/api/event");
   return listen<NowPlayingInfo | null>("nowplaying://changed", (e) => cb(e.payload));
 }
+/** An audio output the desktop app can play to (a Bluetooth speaker, headphones, built-in). */
+export interface OutputEndpoint {
+  id: string;
+  name: string;
+  bluetooth: boolean;
+  isDefault: boolean;
+}
+
+export type OutputEndpointEvent =
+  | { kind: "lost"; id: string }
+  | { kind: "back"; id: string }
+  | { kind: "failed"; id: string; reason: string };
+
+export const listOutputEndpoints = (): Promise<OutputEndpoint[]> =>
+  invoke<OutputEndpoint[]>("output_list_endpoints");
+
+export const startOutputs = (ids: string[], playoutDelayMs?: number): Promise<void> =>
+  invoke<void>("output_start", { ids, playoutDelayMs });
+
+export const stopOutputs = (): Promise<void> => invoke<void>("output_stop");
+
+/** How late this speaker sounds on its own, in ms; the app feeds it that much earlier. */
+export const setOutputOffset = (id: string, offsetMs: number): Promise<void> =>
+  invoke<void>("output_set_offset", { id, offsetMs });
+
+/** Subscribe to speakers disappearing, returning, or failing. Resolves to an unsubscribe. */
+export async function onOutputEndpointEvent(cb: (e: OutputEndpointEvent) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<OutputEndpointEvent>("output://endpoint", (e) => cb(e.payload));
+}
+
+export interface ChirpSpecLike {
+  f0: number;
+  f1: number;
+  durationMs: number;
+  fadeMs: number;
+  amplitude: number;
+}
+
+/**
+ * Play the calibration chirp through one speaker, `delayMs` from now, with none of the
+ * speaker's delay compensation applied (calibration measures the raw delay).
+ */
+export const playEndpointChirp = (id: string, delayMs: number, spec: ChirpSpecLike): Promise<void> =>
+  invoke<void>("output_play_chirp", { id, delayMs, spec });

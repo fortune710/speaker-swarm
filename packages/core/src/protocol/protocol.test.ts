@@ -59,3 +59,52 @@ describe("protocol", () => {
     }
   });
 });
+
+describe("virtual speaker endpoints (Bluetooth speakers owned by the host)", () => {
+  test("endpoint.add carries an id, a name and a speaker type", () => {
+    const ok = safeParseMessage({
+      v: 1,
+      type: "endpoint.add",
+      endpointId: "JBL Flip 6",
+      displayName: "JBL Flip 6",
+      speakerType: "bluetooth_speaker",
+    });
+    expect(ok.success).toBe(true);
+  });
+
+  test("endpoint.add rejects an unknown speaker type, an empty id and a very long id", () => {
+    const base = { v: 1, type: "endpoint.add", endpointId: "x", displayName: "x" };
+    expect(safeParseMessage({ ...base, speakerType: "toaster" }).success).toBe(false);
+    expect(safeParseMessage({ ...base, endpointId: "", speakerType: "bluetooth_speaker" }).success).toBe(false);
+    expect(
+      safeParseMessage({ ...base, endpointId: "x".repeat(200), speakerType: "bluetooth_speaker" }).success,
+    ).toBe(false);
+  });
+
+  test("endpoint.remove carries the id", () => {
+    expect(safeParseMessage({ v: 1, type: "endpoint.remove", endpointId: "JBL Flip 6" }).success).toBe(true);
+    expect(safeParseMessage({ v: 1, type: "endpoint.remove" }).success).toBe(false);
+  });
+
+  test("presence nodes may say what kind of speaker they are and that the host owns them", () => {
+    const ok = safeParseMessage({
+      v: 1,
+      type: "presence.update",
+      nodes: [
+        {
+          nodeId: "ep:jbl",
+          role: "node",
+          connected: true,
+          lastSeenHostMs: 1,
+          speakerType: "bluetooth_speaker",
+          virtual: true,
+        },
+      ],
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success && ok.data.type === "presence.update") {
+      expect(ok.data.nodes[0]).toMatchObject({ speakerType: "bluetooth_speaker", virtual: true });
+    }
+  });
+});
+
