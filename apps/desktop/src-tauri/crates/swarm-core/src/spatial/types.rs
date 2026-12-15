@@ -6,6 +6,28 @@ pub struct DevicePose {
     pub position: Vec2,
     /// False when offline / degraded — excluded from energy redistribution.
     pub active: bool,
+    /// What kind of speaker this is; Smart Zone Split uses it to pick who plays the bass.
+    pub speaker_type: Option<SpeakerType>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeakerType {
+    Phone,
+    Tablet,
+    Laptop,
+    BluetoothSpeaker,
+}
+
+impl SpeakerType {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "phone" => Some(Self::Phone),
+            "tablet" => Some(Self::Tablet),
+            "laptop" => Some(Self::Laptop),
+            "bluetooth_speaker" => Some(Self::BluetoothSpeaker),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +47,10 @@ pub struct NodeMix {
     pub delay_ms: f64,
     /// Doppler playback rate (1 = none).
     pub playback_rate: f64,
+    /// Absolute bass-band gain, present only for zone presets (replaces `gain`).
+    pub low_gain: Option<f64>,
+    /// Absolute mid/high-band gain, present only for zone presets.
+    pub high_gain: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy)]

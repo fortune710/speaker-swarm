@@ -128,6 +128,8 @@ impl SurroundEngine {
                         pan: 0.0,
                         delay_ms: 0.0,
                         playback_rate: 1.0,
+                        low_gain: None,
+                        high_gain: None,
                     })
                     .collect(),
                 sound_position: sample.position,

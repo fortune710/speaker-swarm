@@ -20,6 +20,7 @@ pub enum SurroundPresetId {
     Noop,
     GentleDrift,
     RoomOrbit,
+    ZoneSplit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +81,11 @@ pub fn sample_preset(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Surro
         },
         SurroundPresetId::GentleDrift => gentle_drift(ctx),
         SurroundPresetId::RoomOrbit => room_orbit(ctx),
+        // RED STUB: Zone Split moves like Gentle Drift once implemented.
+        SurroundPresetId::ZoneSplit => SurroundPresetSample {
+            position: centroid(ctx.devices),
+            velocity: Vec2::new(0.0, 0.0),
+        },
     }
 }
 

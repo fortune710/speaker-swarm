@@ -6,6 +6,7 @@ fn dev(id: &str, x: f64, y: f64, active: bool) -> DevicePose {
         node_id: id.into(),
         position: Vec2::new(x, y),
         active,
+        speaker_type: None,
     }
 }
 fn sound(x: f64, y: f64) -> SoundObject {

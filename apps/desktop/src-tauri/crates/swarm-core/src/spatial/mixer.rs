@@ -59,6 +59,8 @@ pub fn render_spatial_mix(
             pan: (r.dx / (r.dx.abs() + r.dy.abs() + 1e-6)).clamp(-1.0, 1.0),
             delay_ms: r.delay_ms,
             playback_rate: r.playback_rate,
+            low_gain: None,
+            high_gain: None,
         })
         .collect()
 }

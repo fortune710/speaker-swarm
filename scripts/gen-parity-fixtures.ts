@@ -388,6 +388,33 @@ function surroundCases() {
       });
     }
   }
+  // Smart Zone Split needs speaker types to pick who carries the bass.
+  const typed: DevicePose[] = [
+    { nodeId: "a", position: { x: 0, y: 0 }, active: true, speakerType: "laptop" },
+    { nodeId: "b", position: { x: 4, y: 0.5 }, active: true, speakerType: "phone" },
+    { nodeId: "c", position: { x: 4.5, y: 3 }, active: true, speakerType: "bluetooth_speaker" },
+    { nodeId: "d", position: { x: 0.3, y: 3.2 }, active: true, speakerType: "tablet" },
+    { nodeId: "e", position: { x: 2, y: 1.4 }, active: false, speakerType: "laptop" },
+  ];
+  const noBass = typed.map((d) => ({ ...d, speakerType: d.speakerType === "laptop" || d.speakerType === "bluetooth_speaker" ? ("phone" as const) : d.speakerType }));
+  for (const [label, devs] of [["typed", typed], ["noBass", noBass]] as const) {
+    for (const [intensity, speed] of [["subtle", "medium"], ["dramatic", "dynamic"]] as const) {
+      const eng = new SurroundEngine();
+      eng.setPreset("zone_split");
+      eng.setIntensity(intensity);
+      eng.setSpeed(speed);
+      eng.setEnabled(true, 1000);
+      const times = [1000, 1100, 1250, 1500, 2000, 7300, 90_000];
+      const frames = times.map((t) => eng.tick(t, devs));
+      eng.setEnabled(false, 90_500);
+      const afterReverse = [90_500, 90_700, 91_100].map((t) => eng.tick(t, devs));
+      out.push({
+        name: "engine",
+        input: { presetId: "zone_split", intensity, speed, devices: devs, enableAtMs: 1000, times, disableAtMs: 90_500, reverseTimes: [90_500, 90_700, 91_100], label },
+        expected: { frames, afterReverse },
+      });
+    }
+  }
   out.push({ name: "hull", input: { points: devices.map((d) => d.position) }, expected: { hull: convexHull(devices.map((d) => d.position)) } });
   return out;
 }
