@@ -19,7 +19,7 @@ impl DelayLine {
     pub fn new(rate: u32, channels: usize, delay_ms: f64) -> Self {
         let delay_frames = to_frames(rate, delay_ms);
         let mut q = VecDeque::new();
-        q.extend(std::iter::repeat(0.0).take(delay_frames * channels));
+        q.extend(std::iter::repeat_n(0.0, delay_frames * channels));
         Self {
             q,
             channels,
@@ -59,7 +59,7 @@ impl DelayLine {
         let new = to_frames(self.rate, ms);
         if new > self.delay_frames {
             let add = (new - self.delay_frames) * self.channels;
-            self.q.extend(std::iter::repeat(0.0).take(add));
+            self.q.extend(std::iter::repeat_n(0.0, add));
         } else {
             let want = self.delay_frames - new;
             let take = want.min(self.queued_frames());
