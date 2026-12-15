@@ -70,3 +70,29 @@ describe("device.set / device.state", () => {
     expect(frame.type === "spatial.frame" && frame.mixes[0]!.lowGain).toBe(0);
   });
 });
+
+describe("device.normalize and level measurements", () => {
+  test("device.normalize is a host-only request with no body", () => {
+    expect(clientMessageSchema.safeParse({ v, type: "device.normalize" }).success).toBe(true);
+    expect(can("host", "device.normalize")).toBe(true);
+    expect(can("node", "device.normalize")).toBe(false);
+    expect(can("controller", "device.normalize")).toBe(false);
+  });
+
+  test("a calibration measurement may carry a scalar level", () => {
+    const ok = clientMessageSchema.safeParse({
+      v,
+      type: "calib.report",
+      sessionId: "s",
+      measurements: [{ emitterNodeId: "a", rep: 0, toaHostMs: 1, confidence: 0.9, levelDb: -12.5 }],
+    });
+    expect(ok.success).toBe(true);
+    const bad = clientMessageSchema.safeParse({
+      v,
+      type: "calib.report",
+      sessionId: "s",
+      measurements: [{ emitterNodeId: "a", rep: 0, toaHostMs: 1, confidence: 0.9, levelDb: Number.NaN }],
+    });
+    expect(bad.success).toBe(false);
+  });
+});

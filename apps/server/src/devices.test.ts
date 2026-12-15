@@ -156,3 +156,88 @@ describe("per-device controls (DEF-230)", () => {
     expect(devices.find((d) => d.nodeId === r.nodes[0]!.nodeId)?.muted).toBe(true);
   });
 });
+
+describe("Match volumes (DEF-230)", () => {
+  let server: SwarmServer;
+  let base: string;
+  beforeAll(async () => {
+    server = await startServer({ port: 0, resumeGraceMs: 500, idleTimeoutMs: 60_000 });
+    base = `ws://127.0.0.1:${server.port}/ws`;
+  });
+  afterAll(() => server.stop());
+
+  const POS = [
+    { x: 0, y: 0 },
+    { x: 3, y: 0 },
+    { x: 0, y: 4 },
+  ];
+  const SOURCE_DB = [6, 0, 0]; // the first speaker is 6 dB louder than the others
+
+  async function calibratedRoom() {
+    const host = await open(base);
+    send(host, { type: "room.create" });
+    const created = await next(host, (m) => m.type === "room.created");
+    const nodes: Array<{ ws: WebSocket; nodeId: string }> = [];
+    for (let i = 0; i < 3; i++) {
+      const ws = await open(base);
+      const joined = next(ws, (m) => m.type === "room.joined");
+      send(ws, { type: "room.join", code: created.code, joinToken: created.joinToken });
+      nodes.push({ ws, nodeId: (await joined).nodeId as string });
+    }
+    nodes.forEach((n, i) => send(host, { type: "layout.override", nodeId: n.nodeId, position: POS[i] }));
+    send(host, { type: "calib.prepare", sessionId: "s1" });
+    await next(nodes[0]!.ws, (m) => m.type === "calib.prepare");
+    nodes.forEach((rcv, ri) => {
+      const measurements = nodes
+        .map((emit, ei) => ({ emit, ei }))
+        .filter(({ ei }) => ei !== ri)
+        .map(({ emit, ei }) => {
+          const d = Math.hypot(POS[ei]!.x - POS[ri]!.x, POS[ei]!.y - POS[ri]!.y);
+          return {
+            emitterNodeId: emit.nodeId,
+            rep: 0,
+            toaHostMs: 1,
+            tdoaMs: (d / 343) * 1000,
+            confidence: 0.9,
+            levelDb: SOURCE_DB[ei]! - 20 * Math.log10(d),
+          };
+        });
+      send(rcv.ws, { type: "calib.report", sessionId: "s1", measurements });
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    return { host, nodes };
+  }
+
+  test("turns the loud speaker down to match the quiet ones", async () => {
+    const r = await calibratedRoom();
+    const state = next(
+      r.host,
+      (m) =>
+        m.type === "device.state" &&
+        (m.devices as Array<{ levelGain: number }>).some((d) => d.levelGain < 0.99),
+    );
+    send(r.host, { type: "device.normalize" });
+    const devices = (await state).devices as Array<{ nodeId: string; levelGain: number }>;
+    const gain = (i: number) => devices.find((d) => d.nodeId === r.nodes[i]!.nodeId)!.levelGain;
+    expect(gain(0)).toBeGreaterThan(0.45);
+    expect(gain(0)).toBeLessThan(0.56);
+    expect(gain(1)).toBeGreaterThan(0.98);
+    expect(gain(2)).toBeGreaterThan(0.98);
+  });
+
+  test("without a calibration there is nothing to match", async () => {
+    const host = await open(base);
+    send(host, { type: "room.create" });
+    await next(host, (m) => m.type === "room.created");
+    const err = next(host, (m) => m.type === "error");
+    send(host, { type: "device.normalize" });
+    expect((await err).code).toBe("BAD_MESSAGE");
+  });
+
+  test("only the host can ask for it", async () => {
+    const r = await calibratedRoom();
+    const err = next(r.nodes[0]!.ws, (m) => m.type === "error");
+    send(r.nodes[0]!.ws, { type: "device.normalize" });
+    expect((await err).code).toBe("FORBIDDEN");
+  });
+});

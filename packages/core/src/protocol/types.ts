@@ -57,6 +57,7 @@ export type MessageType =
   | "spatial.frame"
   | "device.set"
   | "device.state"
+  | "device.normalize"
   | "throw.intent"
   | "throw.state"
   | "node.health"
