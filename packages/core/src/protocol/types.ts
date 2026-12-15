@@ -50,6 +50,8 @@ export type MessageType =
   | "latency.report"
   | "latency.state"
   | "delay.trim"
+  | "endpoint.add"
+  | "endpoint.remove"
   | "surround.set"
   | "surround.state"
   | "spatial.frame"
@@ -79,6 +81,8 @@ export interface PresenceNode {
   outputLatencyMs?: number;
   delayTrimMs?: number;
   skewWarning?: boolean;
+  speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
+  virtual?: boolean;
 }
 
 export interface EnvelopeBase {

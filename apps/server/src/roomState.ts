@@ -124,6 +124,29 @@ export class RoomSessionController {
         latencyChanged = true;
       }
     }
+    // Pass 1b: a speaker the host drives natively cannot hear itself, so its delay comes from
+    // the room's microphones. The closest mic has the least flight time, so the smallest
+    // confident delay is the best estimate of the speaker's own output latency.
+    const virtualBest = new Map<string, number>();
+    for (const measurements of this.calibMeasurements.values()) {
+      for (const m of measurements) {
+        if (!this.room.isVirtual(m.emitterNodeId)) continue;
+        if (m.confidence < 0.5 || !isFiniteNumber(m.tdoaMs)) continue;
+        const t = Math.max(0, m.tdoaMs);
+        const prev = virtualBest.get(m.emitterNodeId);
+        if (prev === undefined || t < prev) virtualBest.set(m.emitterNodeId, t);
+      }
+    }
+    for (const [id, ms] of virtualBest) {
+      latency[id] = {
+        measuredOutputLatencyMs: ms,
+        delayTrimMs: latency[id]?.delayTrimMs ?? 0,
+        sessionId: "calib-endpoint",
+        calibratedAtHostMs: serverNowMs(),
+        skewWarning: false,
+      };
+      latencyChanged = true;
+    }
     // Clients apply output compensation only from latency.state.
     if (latencyChanged) this.broadcastLatency();
 

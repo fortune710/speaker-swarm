@@ -49,6 +49,9 @@ export interface RoomOptions {
   assetTtlMs?: number;
 }
 
+/** Most speakers a host may drive natively in one room (each is a virtual node on the map). */
+export const MAX_VIRTUAL_ENDPOINTS = 8;
+
 export class Room {
   readonly code: string;
   readonly joinToken: string;
@@ -234,8 +237,63 @@ export class Room {
     return this.toPresence(client);
   }
 
+  /** Speakers the host plays to natively (e.g. Bluetooth); they have no socket of their own. */
+  private virtualNodes = new Map<string, { displayName: string; speakerType: NonNullable<PresenceNode["speakerType"]> }>();
+
+  static virtualId(endpointId: string): string {
+    return `ep:${endpointId}`;
+  }
+
+  isVirtual(nodeId: string): boolean {
+    return this.virtualNodes.has(nodeId);
+  }
+
+  /** `created` is false when the endpoint was already registered (its name/type are refreshed). */
+  addVirtualNode(
+    endpointId: string,
+    displayName: string,
+    speakerType: NonNullable<PresenceNode["speakerType"]>,
+  ): { node: PresenceNode; created: boolean } | "full" {
+    const nodeId = Room.virtualId(endpointId);
+    const exists = this.virtualNodes.has(nodeId);
+    if (!exists && this.virtualNodes.size >= MAX_VIRTUAL_ENDPOINTS) return "full";
+    this.virtualNodes.set(nodeId, { displayName, speakerType });
+    return { node: this.virtualPresence(nodeId), created: !exists };
+  }
+
+  /** Returns the removed node id, or null if there was no such endpoint. */
+  removeVirtualNode(endpointId: string): string | null {
+    const nodeId = Room.virtualId(endpointId);
+    if (!this.virtualNodes.delete(nodeId)) return null;
+    delete this.session.durable.latencyByNode[nodeId];
+    return nodeId;
+  }
+
+  private virtualPresence(nodeId: string): PresenceNode {
+    const v = this.virtualNodes.get(nodeId)!;
+    const lat = this.session.durable.latencyByNode[nodeId];
+    const layout = this.session.durable.layoutNodes.find((n) => n.nodeId === nodeId);
+    return {
+      nodeId,
+      role: "node",
+      displayName: v.displayName,
+      connected: true,
+      lastSeenHostMs: serverNowMs(),
+      calibrated: layout?.calibrated,
+      outputLatencyMs: lat?.measuredOutputLatencyMs,
+      delayTrimMs: lat?.delayTrimMs,
+      skewWarning: lat?.skewWarning,
+      health: "ok",
+      speakerType: v.speakerType,
+      virtual: true,
+    };
+  }
+
   presenceList(): PresenceNode[] {
-    return [...this.clients.values()].map((c) => this.toPresence(c));
+    return [
+      ...[...this.clients.values()].map((c) => this.toPresence(c)),
+      ...[...this.virtualNodes.keys()].map((id) => this.virtualPresence(id)),
+    ];
   }
 
   toPresence(client: ConnectedClient): PresenceNode {
