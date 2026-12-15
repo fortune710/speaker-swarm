@@ -102,6 +102,11 @@ export function Card({
     selection.value = animate ? withTiming(target, SELECT_FADE) : target;
   }, [animate, selected, selection]);
 
+  // Animation switched off (or card disabled) mid-press: drop the pressed scale.
+  useEffect(() => {
+    if (!animate || disabled) scale.value = 1;
+  }, [animate, disabled, scale]);
+
   const pressStyle = useAnimatedStyle(
     () => ({
       transform: [{ scale: scale.value }],
@@ -160,7 +165,7 @@ export function Card({
           }}
           onPressOut={(event) => {
             pressed.value = 0;
-            if (animate) scale.value = withSpring(1, motion.press);
+            scale.value = animate ? withSpring(1, motion.press) : 1;
             onPressOut?.(event);
           }}
         >
