@@ -264,8 +264,8 @@ mod tests {
         let mut s2 = MixStage::new(FS, 1);
         s2.set(1.0, Some(0.0), Some(1.0));
         let treble = run(&mut s2, &sine(2000.0, 48_000, 1));
-        assert!(db(settled_rms(&bass, 1) / 0.7071) < -40.0);
-        assert!(db(settled_rms(&treble, 1) / 0.7071).abs() < 0.5);
+        assert!(db(settled_rms(&bass, 1) / std::f64::consts::FRAC_1_SQRT_2) < -40.0);
+        assert!(db(settled_rms(&treble, 1) / std::f64::consts::FRAC_1_SQRT_2).abs() < 0.5);
     }
 
     #[test]
@@ -276,8 +276,8 @@ mod tests {
         let mut s2 = MixStage::new(FS, 1);
         s2.set(1.0, Some(1.0), Some(0.0));
         let treble = run(&mut s2, &sine(2000.0, 48_000, 1));
-        assert!(db(settled_rms(&bass, 1) / 0.7071).abs() < 0.5);
-        assert!(db(settled_rms(&treble, 1) / 0.7071) < -40.0);
+        assert!(db(settled_rms(&bass, 1) / std::f64::consts::FRAC_1_SQRT_2).abs() < 0.5);
+        assert!(db(settled_rms(&treble, 1) / std::f64::consts::FRAC_1_SQRT_2) < -40.0);
     }
 
     #[test]
@@ -300,7 +300,10 @@ mod tests {
             let mut st = MixStage::new(FS, 1);
             st.set(1.0, Some(0.999_999), Some(1.0));
             let y = run(&mut st, &sine(f, 48_000, 1));
-            assert!(db(settled_rms(&y, 1) / 0.7071).abs() < 0.5, "{f} Hz");
+            assert!(
+                db(settled_rms(&y, 1) / std::f64::consts::FRAC_1_SQRT_2).abs() < 0.5,
+                "{f} Hz"
+            );
         }
         let _ = &mut s;
     }
@@ -311,7 +314,7 @@ mod tests {
         s.set(1.0, Some(0.0), Some(1.0));
         let mut x = vec![0.0f32; 9600];
         for n in 0..4800 {
-            x[n * 2] = (0.3 * (n as f32 * 0.05).sin()) as f32; // left only
+            x[n * 2] = 0.3 * (n as f32 * 0.05).sin(); // left only
         }
         let y = run(&mut s, &x);
         assert!(
