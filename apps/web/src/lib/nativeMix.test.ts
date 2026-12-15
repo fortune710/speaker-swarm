@@ -6,18 +6,22 @@ type Call = [string, number, number | undefined, number | undefined];
 function setup(owned: string[] = ["bt1", "bt2"]) {
   const calls: Call[] = [];
   let fail = false;
+  let clock = 0;
   const sync = new NativeMixSync(
     async (id, gain, low, high) => {
       calls.push([id, gain, low, high]);
       if (fail) throw new Error("endpoint gone");
     },
     () => owned,
+    () => clock,
   );
   return {
     sync,
     calls,
     owned,
     failNext: () => (fail = true),
+    heal: () => (fail = false),
+    advance: (ms: number) => (clock += ms),
     last: (id: string) => [...calls].reverse().find((c) => c[0] === id),
   };
 }
@@ -102,5 +106,29 @@ describe("NativeMixSync", () => {
     sync.reset();
     sync.onSpatialFrame([{ nodeId: "ep:bt1", gain: 0.5 }]);
     expect(calls.length).toBeGreaterThan(n);
+  });
+
+  test("a failed update is retried later, not on every frame", async () => {
+    const { sync, calls, failNext, heal, advance } = setup(["bt1"]);
+    failNext();
+    sync.onSpatialFrame([{ nodeId: "ep:bt1", gain: 0.2 }]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.length).toBe(1);
+    sync.onSpatialFrame([{ nodeId: "ep:bt1", gain: 0.4 }]);
+    expect(calls.length).toBe(1); // backing off
+    heal();
+    advance(1500);
+    sync.onSpatialFrame([{ nodeId: "ep:bt1", gain: 0.4 }]);
+    expect(calls.length).toBe(2);
+    expect(calls[1]).toEqual(["bt1", 0.4, undefined, undefined]);
+  });
+
+  test("refresh resends the current state (outputs just started)", () => {
+    const { sync, calls } = setup(["bt1"]);
+    sync.onDeviceState([state("ep:bt1", { muted: true })]);
+    const n = calls.length;
+    sync.refresh();
+    expect(calls.length).toBe(n + 1);
+    expect(calls[calls.length - 1]).toEqual(["bt1", 0, undefined, undefined]);
   });
 });

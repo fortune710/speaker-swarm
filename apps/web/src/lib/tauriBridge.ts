@@ -74,6 +74,13 @@ export const stopOutputs = (): Promise<void> => invoke<void>("output_stop");
 export const setOutputOffset = (id: string, offsetMs: number): Promise<void> =>
   invoke<void>("output_set_offset", { id, offsetMs });
 
+/**
+ * How loud a speaker plays: `gain` is the broadband level; `low` / `high` are absolute bass and
+ * mid/high band gains for Smart Zone Split (omit both for no split). Changes ramp over ~20 ms.
+ */
+export const setOutputMix = (id: string, gain: number, low?: number, high?: number): Promise<void> =>
+  invoke<void>("output_set_mix", { id, gain, low: low ?? null, high: high ?? null });
+
 /** Subscribe to speakers disappearing, returning, or failing. Resolves to an unsubscribe. */
 export async function onOutputEndpointEvent(cb: (e: OutputEndpointEvent) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
