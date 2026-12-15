@@ -1,5 +1,5 @@
 use crate::solver::Vec2;
-use crate::spatial::DevicePose;
+use crate::spatial::{DevicePose, SpeakerType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurroundIntensity {
@@ -81,11 +81,29 @@ pub fn sample_preset(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Surro
         },
         SurroundPresetId::GentleDrift => gentle_drift(ctx),
         SurroundPresetId::RoomOrbit => room_orbit(ctx),
-        // RED STUB: Zone Split moves like Gentle Drift once implemented.
-        SurroundPresetId::ZoneSplit => SurroundPresetSample {
-            position: centroid(ctx.devices),
-            velocity: Vec2::new(0.0, 0.0),
-        },
+        // Zone Split moves its mids and highs exactly like Gentle Drift.
+        SurroundPresetId::ZoneSplit => gentle_drift(ctx),
+    }
+}
+
+/// Who should carry the bass for a zone preset (`None` for presets without zones): the active
+/// speakers that can reproduce bass. Phones and tablets cannot.
+pub fn bass_node_ids(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Option<Vec<String>> {
+    match id {
+        SurroundPresetId::ZoneSplit => Some(
+            ctx.devices
+                .iter()
+                .filter(|d| {
+                    d.active
+                        && matches!(
+                            d.speaker_type,
+                            Some(SpeakerType::Laptop | SpeakerType::BluetoothSpeaker)
+                        )
+                })
+                .map(|d| d.node_id.clone())
+                .collect(),
+        ),
+        _ => None,
     }
 }
 

@@ -278,7 +278,12 @@ fn zone_engine() -> SurroundEngine {
 #[test]
 fn zone_split_gives_bass_to_laptops_and_bluetooth_speakers_only() {
     use SpeakerType::*;
-    let d = typed(&[Some(Laptop), Some(Phone), Some(BluetoothSpeaker), Some(Tablet)]);
+    let d = typed(&[
+        Some(Laptop),
+        Some(Phone),
+        Some(BluetoothSpeaker),
+        Some(Tablet),
+    ]);
     let f = zone_engine().tick(5000.0, &d);
     let low: Vec<f64> = f.mixes.iter().map(|m| m.low_gain.unwrap()).collect();
     let want = 1.0 / 2f64.sqrt();
@@ -310,13 +315,23 @@ fn zone_split_high_band_carries_the_moving_gain_and_other_presets_have_no_bands(
     e.set_preset(SurroundPresetId::GentleDrift);
     e.set_enabled(true, 0.0);
     let f = e.tick(5000.0, &d);
-    assert!(f.mixes.iter().all(|m| m.low_gain.is_none() && m.high_gain.is_none()));
+    assert!(f
+        .mixes
+        .iter()
+        .all(|m| m.low_gain.is_none() && m.high_gain.is_none()));
 }
 
 #[test]
 fn zone_split_motion_matches_gentle_drift() {
     let d = devices();
-    let c = ctx(&d, 7300.0, 1000.0, SurroundIntensity::Balanced, SurroundSpeed::Medium, 1.0);
+    let c = ctx(
+        &d,
+        7300.0,
+        1000.0,
+        SurroundIntensity::Balanced,
+        SurroundSpeed::Medium,
+        1.0,
+    );
     assert_eq!(
         sample_preset(SurroundPresetId::ZoneSplit, &c),
         sample_preset(SurroundPresetId::GentleDrift, &c)

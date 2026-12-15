@@ -94,17 +94,15 @@ impl SurroundEngine {
         let enable_mix = self.enable_mix(host_time_ms);
         let floor = intensity_params(self.state.intensity).floor;
         let epoch = self.state.epoch_host_ms.unwrap_or(host_time_ms);
-        let sample = sample_preset(
-            self.state.preset_id,
-            &SurroundPresetContext {
-                host_time_ms,
-                epoch_host_ms: epoch,
-                devices,
-                intensity: self.state.intensity,
-                speed: self.state.speed,
-                enable_mix,
-            },
-        );
+        let ctx = SurroundPresetContext {
+            host_time_ms,
+            epoch_host_ms: epoch,
+            devices,
+            intensity: self.state.intensity,
+            speed: self.state.speed,
+            enable_mix,
+        };
+        let sample = sample_preset(self.state.preset_id, &ctx);
 
         let active: Vec<&DevicePose> = devices.iter().filter(|d| d.active).collect();
         let effective_floor = if active.is_empty() {
@@ -154,6 +152,24 @@ impl SurroundEngine {
         if enable_mix < 1.0 {
             for m in mixes.iter_mut() {
                 m.gain = m.gain * enable_mix + flat * (1.0 - enable_mix);
+            }
+        }
+        if let Some(mut bass) = bass_node_ids(self.state.preset_id, &ctx) {
+            // If nobody can carry bass, everybody does: the low end must never vanish.
+            if bass.is_empty() {
+                bass = active.iter().map(|d| d.node_id.clone()).collect();
+            }
+            // Equal-power split of the bass between its speakers; steady, it does not swing.
+            let bass_gain = 1.0 / (bass.len() as f64).sqrt();
+            for m in mixes.iter_mut() {
+                let low = if bass.contains(&m.node_id) {
+                    bass_gain
+                } else {
+                    0.0
+                };
+                // Fade in from the flat mix, like the broadband gain, so toggling never jumps.
+                m.low_gain = Some(low * enable_mix + flat * (1.0 - enable_mix));
+                m.high_gain = Some(m.gain);
             }
         }
         SurroundFrame {
