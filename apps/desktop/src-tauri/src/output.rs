@@ -25,6 +25,8 @@ pub struct OutputState {
     /// Room clock minus the local clock, as last given by capture (f64 bits). Chirps and idle
     /// ticks use the same time base as the captured frames.
     offset_bits: AtomicU64,
+    /// The source system-audio capture is reading, as capture last reported it.
+    capture_source: Mutex<Option<String>>,
 }
 
 #[derive(Serialize, PartialEq, Debug)]
@@ -46,6 +48,24 @@ fn to_dto(e: swarm_output::engine::Endpoint) -> EndpointDto {
         bluetooth: e.bluetooth,
         is_default: e.is_default,
     }
+}
+
+/// Remember what capture is reading, so playing to that same device is refused.
+pub fn note_capture_source(app: &AppHandle, source: Option<String>) {
+    if let Some(state) = app.try_state::<OutputState>() {
+        *state
+            .capture_source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = source;
+    }
+}
+
+/// Playing to the device capture is recording would feed our own output back into the room.
+/// Returns the offending id. Only an exact match can be told apart here; on Windows the capture
+/// excludes this app's own audio where the OS supports it, which is the main protection.
+fn overlaps_capture(source: Option<&str>, ids: &[String]) -> Option<String> {
+    let source = source?;
+    ids.iter().find(|id| id.as_str() == source).cloned()
 }
 
 fn event_payload(e: &Event) -> (&'static str, serde_json::Value) {
@@ -77,6 +97,9 @@ pub fn output_list_endpoints() -> Vec<EndpointDto> {
 }
 
 /// Open one stream per endpoint. All or nothing. Replaces any earlier session.
+///
+/// Opening devices can be slow, so it happens outside the engine lock: capture needs that lock
+/// for every frame and must not wait on a Bluetooth stack.
 #[tauri::command]
 pub fn output_start(
     state: State<'_, OutputState>,
@@ -84,14 +107,23 @@ pub fn output_start(
     playout_delay_ms: Option<f64>,
 ) -> Result<(), String> {
     let delay = playout_delay_ms.unwrap_or(DEFAULT_PLAYOUT_MS);
-    if !delay.is_finite() || delay <= 0.0 {
-        return Err("playout_delay_ms must be a positive number".into());
+    Engine::<CpalApi>::validate_playout(delay).map_err(|e| e.to_string())?;
+    let source = state
+        .capture_source
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(id) = overlaps_capture(source.as_deref(), &ids) {
+        return Err(format!(
+            "{id} is the device the room is capturing; playing to it would loop the sound back. Pick a different speaker or capture another source."
+        ));
     }
-    let mut guard = state.engine.lock().unwrap();
-    *guard = None; // closes the previous streams first
+    // Close the previous session first (outside the lock), then open the new one.
+    let old = state.engine.lock().unwrap().take();
+    drop(old);
     let mut engine = Engine::new(CpalApi::new(), RATE, CHANNELS, delay);
     engine.start(&ids).map_err(|e| e.to_string())?;
-    *guard = Some(engine);
+    *state.engine.lock().unwrap() = Some(engine);
     Ok(())
 }
 
@@ -247,6 +279,14 @@ mod tests {
             amplitude: 0.8,
             kind: None,
         }
+    }
+
+    #[test]
+    fn playing_to_the_captured_device_is_refused() {
+        let ids = vec!["Speakers".to_string(), "JBL".to_string()];
+        assert_eq!(overlaps_capture(Some("JBL"), &ids), Some("JBL".to_string()));
+        assert_eq!(overlaps_capture(Some("Other"), &ids), None);
+        assert_eq!(overlaps_capture(None, &ids), None);
     }
 
     #[test]
