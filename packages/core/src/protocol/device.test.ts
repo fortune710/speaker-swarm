@@ -96,3 +96,21 @@ describe("device.normalize and level measurements", () => {
     expect(bad.success).toBe(false);
   });
 });
+
+describe("audio.energy message", () => {
+  test("carries only scalars and is host-only", () => {
+    const ok = { v, type: "audio.energy", level: 0.4, beatCount: 12, beat: true };
+    expect(clientMessageSchema.safeParse(ok).success).toBe(true);
+    expect(can("host", "audio.energy")).toBe(true);
+    expect(can("node", "audio.energy")).toBe(false);
+    expect(can("controller", "audio.energy")).toBe(false);
+  });
+  test("rejects out-of-range or non-numeric values", () => {
+    expect(clientMessageSchema.safeParse({ v, type: "audio.energy", level: 2, beatCount: 0 }).success).toBe(false);
+    expect(clientMessageSchema.safeParse({ v, type: "audio.energy", level: 0.5, beatCount: -1 }).success).toBe(false);
+    expect(clientMessageSchema.safeParse({ v, type: "audio.energy", level: "x", beatCount: 0 }).success).toBe(false);
+  });
+  test("energy_reactive is a valid preset id", () => {
+    expect(clientMessageSchema.safeParse({ v, type: "surround.set", presetId: "energy_reactive" }).success).toBe(true);
+  });
+});
