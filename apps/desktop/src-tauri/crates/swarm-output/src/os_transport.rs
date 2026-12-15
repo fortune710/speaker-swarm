@@ -171,6 +171,88 @@ mod imp {
     }
 }
 
+/// Run a command and return its stdout, or `None` if it fails or takes longer than `timeout`
+/// (the child is killed). A stuck audio server must not stall device discovery.
+#[cfg(unix)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn run_with_timeout(
+    mut cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Read on another thread so a large answer cannot fill the pipe and block the child.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    status.filter(|s| s.success()).map(|_| out)
+}
+
+#[cfg(all(unix, test))]
+mod proc_tests {
+    use super::run_with_timeout;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[test]
+    fn a_quick_command_returns_its_output() {
+        let out = run_with_timeout(sh("printf hello"), Duration::from_secs(2)).unwrap();
+        assert_eq!(out, b"hello");
+    }
+
+    #[test]
+    fn a_stuck_command_is_killed_at_the_deadline() {
+        let t = Instant::now();
+        assert!(run_with_timeout(sh("sleep 5"), Duration::from_millis(200)).is_none());
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_failing_command_is_none() {
+        assert!(run_with_timeout(sh("exit 3"), Duration::from_secs(2)).is_none());
+    }
+
+    #[test]
+    fn output_larger_than_a_pipe_buffer_is_not_a_deadlock() {
+        let out = run_with_timeout(
+            sh("head -c 300000 /dev/zero | tr '\\0' 'x'"),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(out.len(), 300_000);
+    }
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod imp {
     use super::Transport;
@@ -178,12 +260,11 @@ mod imp {
 
     pub fn probe() -> Vec<(String, Transport)> {
         // PulseAudio and PipeWire-Pulse both answer `pactl`; no `pactl` means no answer.
-        match std::process::Command::new("pactl")
-            .args(["list", "sinks"])
-            .output()
-        {
-            Ok(o) if o.status.success() => parse_pactl_sinks(&String::from_utf8_lossy(&o.stdout)),
-            _ => Vec::new(),
+        let mut cmd = std::process::Command::new("pactl");
+        cmd.args(["list", "sinks"]);
+        match super::run_with_timeout(cmd, std::time::Duration::from_secs(2)) {
+            Some(out) => parse_pactl_sinks(&String::from_utf8_lossy(&out)),
+            None => Vec::new(),
         }
     }
 }

@@ -32,6 +32,67 @@ pub fn choose_config(ranges: &[ConfigRange], want_rate: u32, want_ch: u16) -> Op
         .map(|(_, pick)| pick)
 }
 
+/// The sample types we can write to a device, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleKind {
+    F32,
+    I16,
+    U16,
+}
+
+/// Pick a sample type and (rate, channels): 32-bit float if the device offers any usable format
+/// in it, otherwise 16-bit integers, then unsigned 16-bit.
+pub fn choose_format(
+    offered: &[(SampleKind, Vec<ConfigRange>)],
+    want_rate: u32,
+    want_ch: u16,
+) -> Option<(SampleKind, u32, u16)> {
+    for kind in [SampleKind::F32, SampleKind::I16, SampleKind::U16] {
+        let ranges: Vec<ConfigRange> = offered
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .flat_map(|(_, r)| r.iter().copied())
+            .collect();
+        if let Some((rate, ch)) = choose_config(&ranges, want_rate, want_ch) {
+            return Some((kind, rate, ch));
+        }
+    }
+    None
+}
+
+/// Stable ids for devices that may share a friendly name: the first keeps the name, later ones
+/// get " #2", " #3" in enumeration order. The same function must be used to list and to open.
+pub fn assign_ids(names: &[String]) -> Vec<String> {
+    let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    names
+        .iter()
+        .map(|n| {
+            let c = seen.entry(n.as_str()).or_insert(0);
+            *c += 1;
+            if *c == 1 {
+                n.clone()
+            } else {
+                format!("{n} #{c}")
+            }
+        })
+        .collect()
+}
+
+/// Convert one engine sample (-1..1) for an integer device.
+pub fn to_i16(v: f32) -> i16 {
+    if v.is_nan() {
+        return 0;
+    }
+    (v.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16
+}
+
+pub fn to_u16(v: f32) -> u16 {
+    if v.is_nan() {
+        return 32768;
+    }
+    ((v.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i32 + 32768) as u16
+}
+
 /// Map interleaved audio from `in_ch` to `out_ch` channels, appending to `out`.
 /// Down to mono averages; up from mono duplicates; stereo to N puts L/R in the first two
 /// channels and leaves the rest silent; N to fewer drops the extras.
@@ -243,5 +304,59 @@ mod tests {
         // 2205 mono frames at 44.1k is 50 ms = 2400 engine frames at 48k
         assert_eq!(queued_engine_frames(2205, 1, 44_100, 48_000), 2400);
         assert_eq!(queued_engine_frames(10, 0, 44_100, 48_000), 0);
+    }
+
+    #[test]
+    fn float_is_preferred_but_integer_only_devices_still_open() {
+        let both = [
+            (SampleKind::I16, vec![r(2, 48_000, 48_000)]),
+            (SampleKind::F32, vec![r(2, 44_100, 44_100)]),
+        ];
+        assert_eq!(
+            choose_format(&both, 48_000, 2),
+            Some((SampleKind::F32, 44_100, 2))
+        );
+        let ints = [(SampleKind::I16, vec![r(2, 48_000, 48_000)])];
+        assert_eq!(
+            choose_format(&ints, 48_000, 2),
+            Some((SampleKind::I16, 48_000, 2))
+        );
+        let unsigned = [(SampleKind::U16, vec![r(1, 48_000, 48_000)])];
+        assert_eq!(
+            choose_format(&unsigned, 48_000, 2),
+            Some((SampleKind::U16, 48_000, 1))
+        );
+        assert_eq!(choose_format(&[], 48_000, 2), None);
+        assert_eq!(choose_format(&[(SampleKind::F32, vec![])], 48_000, 2), None);
+    }
+
+    #[test]
+    fn devices_with_the_same_name_get_different_ids() {
+        let names: Vec<String> = ["JBL", "Speakers", "JBL", "JBL"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            assign_ids(&names),
+            vec!["JBL", "Speakers", "JBL #2", "JBL #3"]
+        );
+        let ids = assign_ids(&names);
+        let mut unique = ids.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len());
+    }
+
+    #[test]
+    fn integer_conversion_clips_and_centres() {
+        assert_eq!(to_i16(0.0), 0);
+        assert_eq!(to_i16(1.0), i16::MAX);
+        assert_eq!(to_i16(-1.0), -i16::MAX);
+        assert_eq!(to_i16(2.0), i16::MAX);
+        assert_eq!(to_i16(f32::NAN), 0);
+        assert_eq!(to_u16(0.0), 32768);
+        assert_eq!(to_u16(1.0), u16::MAX);
+        assert_eq!(to_u16(-1.0), 1);
+        assert_eq!(to_u16(-5.0), 1);
     }
 }
