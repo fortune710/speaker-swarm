@@ -1054,7 +1054,6 @@ export function HostLobby() {
                     state.nodes.some((p) => p.nodeId === n.nodeId && p.connected && !p.virtual),
                 ).length >= 2
               }
-              onAdd={() => void copyLink()}
             />
           </>
         }
