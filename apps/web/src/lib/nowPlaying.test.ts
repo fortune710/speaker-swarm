@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { footerTrack } from "./nowPlaying";
+import { footerTrack, transportHandlers, transportState } from "./nowPlaying";
 import type { NowPlayingInfo } from "./tauriBridge";
 
 const own = { title: "Flying Bee", subtitle: "60-second demo pack" };
@@ -69,5 +69,47 @@ describe("canUseNowPlaying", () => {
     expect(canUseNowPlaying({ isTauri: true, os: "macos" })).toBe(true);
     expect(canUseNowPlaying({ isTauri: false, os: "macos" })).toBe(false);
     expect(canUseNowPlaying({ isTauri: true, os: "android" })).toBe(false);
+  });
+});
+
+describe("transportState", () => {
+  const mine = { playing: false, hasTrack: false, canNext: false };
+
+  test("while the OS player is the source the buttons follow it, not the room's own playback", () => {
+    const t = transportState({ fromOs: true, osPlaying: true, own: mine });
+    expect(t).toEqual({ playing: true, hasTrack: true, canNext: true, osControlled: true });
+    expect(transportState({ fromOs: true, osPlaying: false, own: mine }).playing).toBe(false);
+  });
+
+  test("otherwise the room's own playback state is used unchanged (web is unaffected)", () => {
+    const own2 = { playing: true, hasTrack: true, canNext: false };
+    expect(transportState({ fromOs: false, osPlaying: true, own: own2 })).toEqual({ ...own2, osControlled: false });
+  });
+});
+
+describe("transportHandlers", () => {
+  function setup(fromOs: boolean) {
+    const log: string[] = [];
+    const h = transportHandlers({
+      fromOs,
+      sendOs: (c) => log.push(`os:${c}`),
+      own: {
+        playPause: () => log.push("own:playPause"),
+        prev: () => log.push("own:prev"),
+        next: () => log.push("own:next"),
+      },
+    });
+    h.onPlayPause();
+    h.onPrev();
+    h.onNext();
+    return log;
+  }
+
+  test("presses go to the OS player while it is the source", () => {
+    expect(setup(true)).toEqual(["os:playPause", "os:previous", "os:next"]);
+  });
+
+  test("presses go to the room's own playback otherwise", () => {
+    expect(setup(false)).toEqual(["own:playPause", "own:prev", "own:next"]);
   });
 });

@@ -48,3 +48,29 @@ function safeArtwork(url: string | null): string | undefined {
   if (url.startsWith("https://")) return url;
   return undefined;
 }
+
+export type OsControl = "playPause" | "next" | "previous";
+
+/** What the footer's transport buttons show: the OS player's state while it is the source. */
+export function transportState(a: {
+  fromOs: boolean;
+  osPlaying: boolean;
+  own: { playing: boolean; hasTrack: boolean; canNext: boolean };
+}): { playing: boolean; hasTrack: boolean; canNext: boolean; osControlled: boolean } {
+  if (!a.fromOs) return { ...a.own, osControlled: false };
+  return { playing: a.osPlaying, hasTrack: true, canNext: true, osControlled: true };
+}
+
+/** Where a press goes: to the OS player while it is the source, otherwise to the room's own playback. */
+export function transportHandlers(a: {
+  fromOs: boolean;
+  sendOs: (c: OsControl) => void;
+  own: { playPause: () => void; prev: () => void; next: () => void };
+}): { onPlayPause: () => void; onPrev: () => void; onNext: () => void } {
+  if (!a.fromOs) return { onPlayPause: a.own.playPause, onPrev: a.own.prev, onNext: a.own.next };
+  return {
+    onPlayPause: () => a.sendOs("playPause"),
+    onPrev: () => a.sendOs("previous"),
+    onNext: () => a.sendOs("next"),
+  };
+}

@@ -38,6 +38,7 @@ export function TransportBar({
   onToggleThrow,
   onVolume,
   onToggleMute,
+  osControlled,
 }: {
   title: string;
   subtitle?: string;
@@ -70,6 +71,8 @@ export function TransportBar({
   onToggleMute: () => void;
   onToggleThrow: (allowed: boolean) => void;
   onVolume: (v: number) => void;
+  /** The OS player is the source, so the buttons drive it. */
+  osControlled?: boolean;
 }) {
   return (
     <div className="mx-auto grid w-full max-w-[1800px] grid-cols-1 items-center gap-3 px-3 py-2 sm:grid-cols-[1fr_1.25fr_1fr] sm:gap-4 sm:px-4">
@@ -101,6 +104,7 @@ export function TransportBar({
         onPrev={onPrev}
         onNext={onNext}
         onRepeat={onRepeat}
+        osControlled={osControlled}
       />
       <div className="flex flex-wrap items-center justify-end gap-3.5">
         <ThrowToggle allowed={throwAllowed} disabled={!isHost} onChange={onToggleThrow} />

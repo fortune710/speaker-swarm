@@ -45,6 +45,10 @@ export const getNowPlaying = (): Promise<NowPlayingInfo | null> =>
 export const setNowPlayingActive = (active: boolean): Promise<void> =>
   invoke<void>("nowplaying_set_active", { active });
 
+/** Press play/pause, next or previous on the app that is playing. True when a player took it. */
+export const nowPlayingControl = (control: "playPause" | "next" | "previous"): Promise<boolean> =>
+  invoke<boolean>("nowplaying_control", { control });
+
 export async function onNowPlayingChanged(cb: (n: NowPlayingInfo | null) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<NowPlayingInfo | null>("nowplaying://changed", (e) => cb(e.payload));

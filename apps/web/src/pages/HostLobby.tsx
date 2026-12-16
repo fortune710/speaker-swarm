@@ -13,7 +13,8 @@ import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import { usePlatform } from "../hooks/usePlatform";
 import { useTauriRuntime } from "../hooks/useTauriRuntime";
-import { canUseNowPlaying, footerTrack } from "../lib/nowPlaying";
+import { nowPlayingControl } from "../lib/tauriBridge";
+import { canUseNowPlaying, footerTrack, transportHandlers, transportState } from "../lib/nowPlaying";
 import { cloudBase } from "../lib/cloud";
 import { buildJoinUrl } from "../lib/localMode";
 import { useFavorites } from "../lib/hooks/useFavorites";
@@ -754,6 +755,23 @@ export function HostLobby() {
     );
   }
 
+  const transport = transportState({
+    fromOs: footer.fromOs,
+    osPlaying: osNow?.playing ?? false,
+    own: { playing, hasTrack: currentTrack !== null, canNext: avail.next },
+  });
+  const transportActions = transportHandlers({
+    fromOs: footer.fromOs,
+    sendOs: (c) => void nowPlayingControl(c).catch(() => undefined),
+    own: {
+      playPause: () => {
+        if (playing) pauseTransport();
+        else playCurrentAsset(positionMs);
+      },
+      prev: prevTrack,
+      next: nextTrack,
+    },
+  });
   return (
     <>
       <WorkspaceShell
@@ -1036,7 +1054,8 @@ export function HostLobby() {
             paused={footer.paused}
             sourceLabel={footer.fromOs ? (osNow?.sourceApp ?? undefined) : undefined}
             hideFavorite={footer.fromOs}
-            playing={playing}
+            playing={transport.playing}
+            osControlled={transport.osControlled}
             positionMs={positionMs}
             durationMs={durationMs}
             throwAllowed={state.throwAllowed}
@@ -1044,24 +1063,21 @@ export function HostLobby() {
             volume={volume}
             muted={muted}
             isHost={isHost}
-            hasTrack={currentTrack !== null}
+            hasTrack={transport.hasTrack}
             shuffle={shuffle}
             repeat={repeat}
             canShuffle={avail.shuffle}
-            canNext={avail.next}
+            canNext={transport.canNext}
             favorite={currentTrackId !== null && favorites.isFavorite(currentTrackId)}
             onShuffle={() => setShuffle((v) => !v)}
             onRepeat={() => setRepeat(nextRepeat)}
-            onPrev={prevTrack}
-            onNext={nextTrack}
+            onPrev={transportActions.onPrev}
+            onNext={transportActions.onNext}
             onToggleFavorite={() => {
               if (currentTrackId !== null) favorites.toggle(currentTrackId);
             }}
             onToggleMute={toggleMute}
-            onPlayPause={() => {
-              if (playing) pauseTransport();
-              else playCurrentAsset(positionMs);
-            }}
+            onPlayPause={transportActions.onPlayPause}
             onSeek={seekTransport}
             onToggleThrow={setThrowAllowed}
             onVolume={(v) => {
