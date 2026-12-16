@@ -57,6 +57,7 @@ jobs:
         working-directory: apps/desktop/src-tauri
       - name: Now Playing tests
         run: cargo test -p swarm-nowplaying
+        working-directory: apps/desktop/src-tauri
       - name: Bluetooth output engine tests (delay, drift, schedule)
         run: cargo test -p swarm-output
         working-directory: apps/desktop/src-tauri
