@@ -34,6 +34,8 @@ export class CalibrationSession {
   private listeners = new Set<Listener>();
   private workletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  /** Scheduled chirps and the report timer of the running session; cleanup() cancels them. */
+  private timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly client: SignalingClient,
@@ -112,9 +114,13 @@ export class CalibrationSession {
     // Schedule chirp emits for our slots
     for (const slot of mySlots) {
       const delay = this.msUntil(slot.hostTimeMs);
-      setTimeout(() => {
+      const t = setTimeout(() => {
+        this.timers.delete(t);
+        // A chirp from a session that was cancelled or replaced must never play into a newer one.
+        if (this.state.sessionId !== msg.sessionId) return;
         void this.emitChirp(msg.chirpSpec);
       }, delay);
+      this.timers.add(t);
     }
 
     // Configure detector slots (frame estimates from host times — approximate)
@@ -174,7 +180,8 @@ export class CalibrationSession {
     const doneAt = last
       ? this.msUntil(last.hostTimeMs) + 600
       : 8000;
-    setTimeout(() => {
+    const doneTimer = setTimeout(() => {
+      this.timers.delete(doneTimer);
       // This run was cancelled or replaced (e.g. a quick calibration began): do not report for it
       // or clean up the session that now owns the microphone.
       if (this.state.sessionId !== msg.sessionId) return;
@@ -186,6 +193,7 @@ export class CalibrationSession {
       });
       this.cleanup();
     }, doneAt);
+    this.timers.add(doneTimer);
   }
 
   /** A cancel or done for another session (e.g. an older full run) must not end this one. */
@@ -225,6 +233,8 @@ export class CalibrationSession {
   }
 
   private cleanup(): void {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
     this.workletNode?.port.postMessage({ type: "stop" });
     try {
       this.sourceNode?.disconnect();
