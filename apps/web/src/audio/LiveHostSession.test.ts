@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { LiveHostSession } from "./LiveHostSession";
+import { energyBus } from "./energyBus";
 import type { SignalingClient } from "../signaling/SignalingClient";
 
 const g = globalThis as Record<string, unknown>;
@@ -186,5 +187,67 @@ describe("LiveHostSession tab startup", () => {
     const starts = sent.filter((m) => (m as { type: string }).type === "stream.start");
     expect(starts).toHaveLength(2);
     expect(stops).toHaveLength(1); // only the first stream, ended by the second begin()
+  });
+
+  describe("the file energy tap's live flag (energyBus.liveSource)", () => {
+    afterEach(() => energyBus.setLive(false));
+    const withNative = (session: LiveHostSession, start: () => Promise<boolean>) =>
+      ((session as unknown as { native: unknown }).native = { start, stop: async () => {} });
+
+    test("a native start marks the bus live before capture reports ready, and clears it when cancelled", async () => {
+      chromeUa();
+      const { session } = setup();
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      withNative(session, async () => {
+        await gate;
+        return false;
+      });
+      const started = session.startNative();
+      expect(energyBus.liveSource).toBe(true); // early level events are already guarded
+      open();
+      await started;
+      expect(energyBus.liveSource).toBe(false);
+    });
+
+    test("a failed tab start leaves the bus not live", async () => {
+      chromeUa();
+      const { session } = setup();
+      FakeCtx.addModule = async () => {
+        throw new Error("module 404");
+      };
+      await session.startTab();
+      expect(energyBus.liveSource).toBe(false);
+    });
+
+    test("disposing an active native capture clears the bus", async () => {
+      chromeUa();
+      const { session } = setup();
+      withNative(session, async () => true);
+      await session.startNative();
+      expect(energyBus.liveSource).toBe(true);
+      session.dispose();
+      expect(energyBus.liveSource).toBe(false);
+    });
+
+    test("an older native start finishing does not clear a newer start's mark", async () => {
+      chromeUa();
+      const { session } = setup();
+      const gates: Array<() => void> = [];
+      let n = 0;
+      withNative(session, async () => {
+        const i = n++;
+        await new Promise<void>((r) => gates.push(r));
+        return i === 1 ? true : false;
+      });
+      const a = session.startNative();
+      const b = session.startNative();
+      gates[0]!(); // the older one finishes (cancelled) first
+      await a;
+      expect(energyBus.liveSource).toBe(true); // the newer one is still starting
+      gates[1]!();
+      await b;
+      expect(energyBus.liveSource).toBe(true); // and now it is live
+    });
   });
 });
