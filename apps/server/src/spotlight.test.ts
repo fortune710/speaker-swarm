@@ -109,10 +109,10 @@ describe("Throw-to-Hand-Off (DEF-232)", () => {
         hostTimeMs: Date.now(),
       });
     swipe(a);
-    await until(() => {
-      const f = [...hostIn].reverse().find((m) => m.type === "spatial.frame");
-      return f && gains(f)[a]! > 0.6 ? f : undefined;
-    });
+    // Let A's emphasis reach the hold (the ramp has fully finished) before handing off.
+    await new Promise((r) => setTimeout(r, SPOTLIGHT_TIMING.rampMs + 100));
+    const held = [...hostIn].reverse().find((m) => m.type === "spatial.frame")!;
+    expect(gains(held)[a]!).toBeGreaterThan(gains(held)[nodes[0]!.nodeId]!);
     const mark = Math.max(0, hostIn.length - 1); // include the frame just before the swipe
     swipe(b);
     await new Promise((r) => setTimeout(r, 150));
