@@ -36,6 +36,13 @@ declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   micStop?(): void;
   /** Milliseconds on the same monotonic clock the `micChunk` times use. */
   micNowMs?(): number;
+
+  // Bluetooth LE discovery (P3-08). Absent on older binaries.
+  bleState?(): string;
+  bleScanStart?(): void;
+  bleScanStop?(): void;
+  bleAdvertiseStart?(serviceUuid: string): void;
+  bleAdvertiseStop?(): void;
 }
 
 export default requireNativeModule<SwarmAudioModule>("SwarmAudio");

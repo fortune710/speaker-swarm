@@ -21,6 +21,12 @@ class SwarmAudioModule : Module() {
 
   private var player: NativePlayer? = null
   private var mic: NativeMic? = null
+  private var ble: NativeBle? = null
+
+  private fun ensureBle(): NativeBle? {
+    val context = appContext.reactContext ?: return null
+    return ble ?: NativeBle(context) { s -> sendEvent("bleSighting", s) }.also { ble = it }
+  }
   private var deviceCallback: AudioDeviceCallback? = null
 
   private fun routeMap(): Map<String, Any> {
@@ -49,7 +55,7 @@ class SwarmAudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting")
 
     // Route changes (P3-07): Bluetooth speaker connecting or disconnecting, headphones, etc.
     OnStartObserving {
@@ -68,6 +74,13 @@ class SwarmAudioModule : Module() {
       deviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
       deviceCallback = null
     }
+
+    // Nearby-room discovery over BLE (P3-08). Runtime permissions are requested from JS.
+    Function("bleState") { ensureBle()?.state() ?: "unsupported" }
+    Function("bleScanStart") { ensureBle()?.scanStart() }
+    Function("bleScanStop") { ble?.scanStop() }
+    Function("bleAdvertiseStart") { uuid: String -> ensureBle()?.advertiseStart(uuid) }
+    Function("bleAdvertiseStop") { ble?.advertiseStop() }
 
     // Raw mic for calibration (P3-06). RECORD_AUDIO is requested from JS before this is called.
     AsyncFunction("micStart") {
@@ -132,6 +145,8 @@ class SwarmAudioModule : Module() {
     OnDestroy {
       player?.dispose()
       mic?.stop()
+      ble?.scanStop()
+      ble?.advertiseStop()
       releaseLocks()
     }
 

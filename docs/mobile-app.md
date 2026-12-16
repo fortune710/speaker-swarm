@@ -141,3 +141,15 @@ Bluetooth connects, disconnects or switches device. The OS-reported latency is o
 and never auto-plays on the phone speaker.
 
 Device deliverable (not run yet): reported vs acoustic latency on at least two Bluetooth speakers.
+
+## Nearby rooms over Bluetooth LE (P3-08)
+
+A host advertises one 128-bit service UUID: the fixed Swarm prefix plus a 32-bit hash of the room code
+(iOS cannot advertise service data, so the hash rides in the UUID). It carries no name, device id or
+user data. Joiners scan for that prefix in the foreground, resolve the hash to the 4-character code
+locally, and list rooms strongest-signal first (RSSI is a sort hint only, never positioning).
+Entries expire after 10 s. Denied permission, Bluetooth off and no-BLE all fall back to code/QR.
+The room code is not a secret (it is on the host's screen), so the hash is obfuscation, not auth.
+
+Open device checks: Android 12+ needs the `neverForLocation` manifest flag on `BLUETOOTH_SCAN`
+(config plugin, not yet added) or location permission; verify on iOS and Android 10 to 14.

@@ -5,6 +5,7 @@ import { Text, TextInput, View } from "react-native";
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 import { isValidRoomCode, normalizeRoomCode } from "@swarm/core/protocol";
+import { useNearbyRooms } from "@/discovery/useNearbyRooms";
 import { parseJoinInput } from "@/lib/joinLink";
 import { useRoomContext } from "@/room/RoomProvider";
 
@@ -13,6 +14,7 @@ export default function JoinScreen() {
   const { state, join } = useRoomContext();
   const [code, setCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const nearby = useNearbyRooms();
 
   const connecting = state.status === "connecting";
   const joined = state.status === "joined";
@@ -81,6 +83,44 @@ export default function JoinScreen() {
           {state.notice ? <Text className="text-sm text-muted">{state.notice}</Text> : null}
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Nearby rooms</CardTitle>
+          <CardDescription>
+            {nearby.status === "unavailable"
+              ? NEARBY_UNAVAILABLE[nearby.reason ?? "unsupported"]
+              : nearby.rooms.length === 0
+                ? "Looking for rooms hosted close to you…"
+                : "Closest first. Tap one to join."}
+          </CardDescription>
+        </CardHeader>
+        {nearby.rooms.length > 0 ? (
+          <CardContent className="gap-2">
+            {nearby.rooms.map((r) => (
+              <Button
+                key={r.code}
+                variant="secondary"
+                disabled={connecting || joined}
+                onPress={() => {
+                  setCode(r.code);
+                  const target = parseJoinInput(r.code);
+                  if (target) void join(target);
+                }}
+                className="self-stretch"
+              >
+                {`Room ${r.code}`}
+              </Button>
+            ))}
+          </CardContent>
+        ) : null}
+      </Card>
     </Screen>
   );
 }
+
+const NEARBY_UNAVAILABLE = {
+  "permission-denied": "Bluetooth access is off for Swarm Speaker. Enter the code or scan the QR instead.",
+  "bluetooth-off": "Turn Bluetooth on to see nearby rooms, or enter the code or scan the QR.",
+  unsupported: "This device can't look for nearby rooms. Enter the code or scan the QR.",
+} as const;

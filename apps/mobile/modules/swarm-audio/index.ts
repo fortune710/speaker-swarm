@@ -86,3 +86,23 @@ export const nativeMicModule: {
         onChunk: (l) => onSwarmAudio("micChunk", l),
       }
     : null;
+
+/** Native BLE surface; null on a binary built without it. */
+export const nativeBle: {
+  state(): string;
+  scanStart(): void;
+  scanStop(): void;
+  advertiseStart(serviceUuid: string): void;
+  advertiseStop(): void;
+  onSighting(l: (s: { uuid: string; rssi: number }) => void): () => void;
+} | null =
+  SwarmAudioModule.bleState && SwarmAudioModule.bleScanStart
+    ? {
+        state: () => SwarmAudioModule.bleState!(),
+        scanStart: () => SwarmAudioModule.bleScanStart!(),
+        scanStop: () => SwarmAudioModule.bleScanStop!(),
+        advertiseStart: (u) => SwarmAudioModule.bleAdvertiseStart!(u),
+        advertiseStop: () => SwarmAudioModule.bleAdvertiseStop!(),
+        onSighting: (l) => onSwarmAudio("bleSighting", l),
+      }
+    : null;
