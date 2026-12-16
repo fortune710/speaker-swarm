@@ -156,6 +156,7 @@ export function useRoom() {
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case "room.created": {
+        localNodeIdRef.current = msg.nodeId;
         const session: RoomSession = {
           code: msg.code,
           nodeId: msg.nodeId,
@@ -323,7 +324,8 @@ export function useRoom() {
               // Time left from the message's own start (host clock); a resend near the end is short.
               Math.max(
                 0,
-                msg.startedHostMs !== undefined && clockRef.current
+                // Before the first clock sample the host clock is unknown: keep the whole span.
+                msg.startedHostMs !== undefined && clockRef.current && clockRef.current.quality().samples > 0
                   ? msg.startedHostMs + spotlightDurationMs() - clockRef.current.hostTimeNow()
                   : spotlightDurationMs(),
               ) + 200,
@@ -443,6 +445,7 @@ export function useRoom() {
       case "room.closed":
         saveResume(null);
         sessionRef.current = undefined;
+        localNodeIdRef.current = null;
         pendingThrowAck.current = null;
         clockRef.current?.stop();
         calibRef.current?.onCancel();
@@ -694,6 +697,7 @@ export function useRoom() {
     }
     saveResume(null);
     sessionRef.current = undefined;
+    localNodeIdRef.current = null;
     pendingThrowAck.current = null;
     clockRef.current?.stop();
     audioRef.current?.stopAll();

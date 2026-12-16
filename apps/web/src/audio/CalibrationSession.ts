@@ -69,7 +69,7 @@ export class CalibrationSession {
     try {
       const result = await this.mic.start();
       this.setState({ micOn: true });
-      await this.ensureWorklet();
+      await this.ensureWorklet(sessionId);
       this.client.send({
         type: "calib.ready",
         sessionId,
@@ -100,7 +100,8 @@ export class CalibrationSession {
   }): Promise<void> {
     const nodeId = this.getNodeId();
     if (!nodeId) return;
-    await this.ensureWorklet();
+    await this.ensureWorklet(msg.sessionId);
+    if (this.state.sessionId !== msg.sessionId) return;
 
     const { web: mySlots, native: nativeSlots } = splitCalibrationSlots(
       msg.schedule,
@@ -116,7 +117,7 @@ export class CalibrationSession {
       const t = setTimeout(() => {
         this.timers.delete(t);
         if (this.state.sessionId !== msg.sessionId) return;
-        void this.native.play(slot.endpointId, delayMs - lead, msg.chirpSpec).catch(() => {
+        void this.native.play(slot.endpointId, Math.max(0, this.msUntil(slot.hostTimeMs)), msg.chirpSpec).catch(() => {
           // The speaker may have just disconnected; it will simply report no measurement.
         });
       }, lead);
@@ -222,9 +223,11 @@ export class CalibrationSession {
     this.cleanup();
   }
 
-  private async ensureWorklet(): Promise<void> {
+  private async ensureWorklet(sessionId: string): Promise<void> {
     if (this.workletNode) return;
     await this.engine.ctx.audioWorklet.addModule("/worklets/chirpDetector.worklet.js");
+    // The session ended (cancelled or replaced) while the module loaded: leave no stale worklet.
+    if (this.state.sessionId !== sessionId || this.workletNode) return;
     this.workletNode = new AudioWorkletNode(this.engine.ctx, "chirp-detector");
     const stream = this.mic.getStream();
     if (stream) {

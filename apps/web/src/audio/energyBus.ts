@@ -5,7 +5,7 @@ import { EnergySender, type EnergyMessage } from "./EnergySender";
  * playback) call `feed*` unconditionally; it does nothing unless Energy-Reactive is running.
  */
 let sender: EnergySender | null = null;
-let live = false;
+const liveOwners = new Set<object>();
 
 export const energyBus = {
   get active(): boolean {
@@ -13,10 +13,16 @@ export const energyBus = {
   },
   /** True while live capture (tab or native) supplies the program: the file tap must stay quiet. */
   get liveSource(): boolean {
-    return live;
+    return liveOwners.size > 0;
   },
-  setLive(on: boolean): void {
-    live = on;
+  /** Each live source sets its own flag, so a retired session cannot clear a newer one's. */
+  /** Tests: forget every live source. */
+  clearLive(): void {
+    liveOwners.clear();
+  },
+  setLive(owner: object, on: boolean): void {
+    if (on) liveOwners.add(owner);
+    else liveOwners.delete(owner);
   },
   start(send: (m: EnergyMessage) => void, sampleRate: number): void {
     if (sender) return;

@@ -101,7 +101,7 @@ export class LiveHostSession {
 
   /** The file tap stays quiet only while live capture is, or is about to be, the source. */
   private syncEnergyBus(): void {
-    energyBus.setLive(this.state.live || this.starting || this.nativeStartingId !== 0);
+    energyBus.setLive(this, this.state.live || this.nativeStartingId !== 0);
   }
 
   private set(p: Partial<LiveHostState>): void {
@@ -150,10 +150,11 @@ export class LiveHostSession {
           // context time → host time: this tab's clock + (host offset applied by the room session)
           const hostMs = this.hostNowMs() - (live.currentTime - ev.data.contextTime) * 1000;
           this.host.pushSamples(ev.data.samples, hostMs);
-          // The energy analyser takes mono: average the interleaved left/right pairs.
+          // The energy analyser takes mono: one power-preserving sample per interleaved L/R frame, so
+          // opposite-phase channels do not cancel to silence.
           const inter = ev.data.samples;
           const mono = new Float32Array(inter.length >> 1);
-          for (let i = 0; i < mono.length; i++) mono[i] = (inter[2 * i]! + inter[2 * i + 1]!) / 2;
+          for (let i = 0; i < mono.length; i++) mono[i] = Math.sqrt((inter[2 * i]! ** 2 + inter[2 * i + 1]! ** 2) / 2);
           energyBus.feed(mono, 48_000);
           let peak = 0;
           for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
@@ -182,7 +183,7 @@ export class LiveHostSession {
     // Announced before capture starts so the first frames are not dropped.
     this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
     this.nativeStartingId = mine;
-    energyBus.setLive(true);
+    energyBus.setLive(this, true);
     try {
       const ran = await this.native.start({
         onFrame: (b) => this.host.relayFrame(b),

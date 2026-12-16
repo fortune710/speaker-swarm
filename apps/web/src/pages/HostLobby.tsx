@@ -1000,7 +1000,12 @@ export function HostLobby() {
               onNormalize={() => normalizeVolumes()}
               onCalibrateDevice={(id) => calibrateDevice(id)}
               canCalibrateDevice={(id) =>
-                state.layout.filter((n) => n.calibrated && n.nodeId !== id).length >= 2
+                state.layout.filter(
+                  (n) =>
+                    n.calibrated &&
+                    n.nodeId !== id &&
+                    state.nodes.some((p) => p.nodeId === n.nodeId && p.connected && p.speakerType !== "bluetooth_speaker"),
+                ).length >= 2
               }
               onAdd={() => void copyLink()}
             />

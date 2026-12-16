@@ -548,13 +548,15 @@ export class RoomSessionController {
       }
     }
 
+    // The solver places dependent speakers from the manual ones, so it needs them in the base frame.
+    const manualsBase = this.manualsInBaseFrame();
     const result = solveLayout({
       nodeIds,
       measurements: rebuilt,
-      manualOverrides: this.durable.manualOverrides,
+      manualOverrides: manualsBase,
     });
     // Store untransformed base (manuals already merged by solver).
-    this.calibratedBase = mergeManualOverrides(result.nodes, this.manualsInBaseFrame());
+    this.calibratedBase = mergeManualOverrides(result.nodes, manualsBase);
     this.publishLayout(result.mode === "mds" ? "mds" : result.mode);
   }
 
@@ -624,7 +626,20 @@ export class RoomSessionController {
   }
 
   setTransform(rotationRad: number, flipX: boolean, flipY: boolean): void {
+    // Hand-placed speakers move with the rest of the map: carry their displayed positions from the
+    // old transform to the new one (through the base frame) before it is replaced.
+    const base = this.manualsInBaseFrame();
     this.durable.layoutTransform = { rotationRad, flipX, flipY };
+    const asNodes: LayoutNode[] = Object.entries(base).map(([nodeId, position]) => ({
+      nodeId,
+      position,
+      uncertaintyM: 0,
+      calibrated: false,
+      manualOverride: true,
+    }));
+    for (const n of applyLayoutTransform(asNodes, this.durable.layoutTransform)) {
+      this.durable.manualOverrides[n.nodeId] = { ...n.position };
+    }
     this.publishLayout(this.calibratedBase.length ? "mds" : "manual");
   }
 

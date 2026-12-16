@@ -190,7 +190,9 @@ describe("LiveHostSession tab startup", () => {
   });
 
   describe("the file energy tap's live flag (energyBus.liveSource)", () => {
-    afterEach(() => energyBus.setLive(false));
+    beforeEach(() => energyBus.clearLive());
+    afterEach(() => energyBus.clearLive());
+    
     const withNative = (session: LiveHostSession, start: () => Promise<boolean>) =>
       ((session as unknown as { native: unknown }).native = { start, stop: async () => {} });
 
