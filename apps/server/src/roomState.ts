@@ -78,7 +78,7 @@ export class RoomSessionController {
   /** Hand-off spotlight in progress (DEF-232): who has it and since when. */
   private spotlight: { targetIds: string[]; startedMs: number } | null = null;
   /** The speaker a swipe just took the spotlight from: its emphasis eases out instead of snapping off. */
-  private fadingSpotlight: { targetIds: string[]; fromEnv: number; atMs: number } | null = null;
+  private fadingSpotlights: Array<{ targetIds: string[]; fromEnv: number; atMs: number }> = [];
   /** A quick one-device calibration in progress (DEF-231). */
   private single: {
     sessionId: string;
@@ -835,11 +835,12 @@ export class RoomSessionController {
         // not from the 1/sqrt(n) resting mix.
         frame.mixes = frame.mixes.map((m) => ({ ...m, gain: 1 }));
       }
-      const fd = this.fadingSpotlight;
-      if (fd) {
+      // Every speaker that lost the spotlight eases out on its own, so quick successive swipes
+      // never drop one abruptly.
+      this.fadingSpotlights = this.fadingSpotlights.filter((fd) => now - fd.atMs < SPOTLIGHT_HANDOVER_MS);
+      for (const fd of this.fadingSpotlights) {
         const k = 1 - (now - fd.atMs) / SPOTLIGHT_HANDOVER_MS;
-        if (k <= 0) this.fadingSpotlight = null;
-        else frame.mixes = applySpotlight(frame.mixes, fd.targetIds, fd.fromEnv * k, frame.floor);
+        frame.mixes = applySpotlight(frame.mixes, fd.targetIds, fd.fromEnv * k, frame.floor);
       }
       if (sp) {
         const elapsed = now - sp.startedMs;
@@ -971,7 +972,7 @@ export class RoomSessionController {
     const sameTarget = prev !== null && prev.targetIds.length === 1 && prev.targetIds[0] === target;
     if (prev && !sameTarget && current > 0) {
       // A new speaker takes over: the old one eases out while the new one ramps in from zero.
-      this.fadingSpotlight = { targetIds: prev.targetIds, fromEnv: current, atMs: now };
+      this.fadingSpotlights.push({ targetIds: prev.targetIds, fromEnv: current, atMs: now });
       this.spotlight = { targetIds: [target], startedMs: now };
     } else {
       const resumeAt = current > 0 ? rampPositionMs(current) : 0;

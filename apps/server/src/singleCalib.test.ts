@@ -123,6 +123,29 @@ describe("quick re-calibration of one device (DEF-231)", () => {
     expect(placed.some((n) => n.nodeId === bystander.nodeId)).toBe(true);
   });
 
+  test("a trim-only latency entry is not a measured latency: no placement without a self-reading", async () => {
+    const { host, hostIn, anchors, anchorPos, target } = await setup();
+    send(host, { type: "delay.trim", nodeId: target.nodeId, delayTrimMs: 5 });
+    send(host, { type: "calib.single", nodeId: target.nodeId });
+    const sessionId = (await until(() => target.in.find((m) => m.type === "calib.prepare"))).sessionId as string;
+    for (const p of [target, ...anchors]) send(p.ws, { type: "calib.ready", sessionId, mic: "ok" });
+    await until(() => anchors[0]!.in.find((m) => m.type === "calib.start"));
+    const meas = (tdoa: number) => [
+      { emitterNodeId: target.nodeId, rep: 0, toaHostMs: 1, tdoaMs: tdoa, confidence: 0.9 },
+      { emitterNodeId: target.nodeId, rep: 1, toaHostMs: 1, tdoaMs: tdoa, confidence: 0.9 },
+    ];
+    // Only the listeners report; the target never hears itself.
+    anchors.forEach((a, i) =>
+      send(a.ws, { type: "calib.report", sessionId, measurements: meas(40 + ms(dist(anchorPos[i]!, { x: 1.6, y: 1.1 }))) }),
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    const u = hostIn.filter((m) => m.type === "layout.update").pop();
+    const me = (u?.nodes as Array<{ nodeId: string; calibrated: boolean }> | undefined)?.find(
+      (n) => n.nodeId === target.nodeId,
+    );
+    expect(me?.calibrated ?? false).toBe(false);
+  }, 10_000);
+
   test("it says so when there is nothing to measure against yet", async () => {
     const { host, hostIn, target } = await setup(0);
     send(host, { type: "calib.single", nodeId: target.nodeId });

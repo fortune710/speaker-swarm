@@ -113,14 +113,16 @@ describe("Throw-to-Hand-Off (DEF-232)", () => {
       const f = [...hostIn].reverse().find((m) => m.type === "spatial.frame");
       return f && gains(f)[a]! > 0.6 ? f : undefined;
     });
-    const mark = hostIn.length;
+    const mark = Math.max(0, hostIn.length - 1); // include the frame just before the swipe
     swipe(b);
+    await new Promise((r) => setTimeout(r, 150));
+    swipe(nodes[3]!.nodeId); // and another hand-off while the first is still easing out
     await new Promise((r) => setTimeout(r, 400));
     const frames = hostIn.slice(mark).filter((m) => m.type === "spatial.frame");
     expect(frames.length).toBeGreaterThan(5);
     // Between consecutive frames (~33 ms) no speaker's gain jumps by more than 0.15.
     for (let i = 1; i < frames.length; i++) {
-      for (const id of [a, b]) {
+      for (const id of [a, b, nodes[3]!.nodeId]) {
         const d = Math.abs(gains(frames[i]!)[id]! - gains(frames[i - 1]!)[id]!);
         expect(d).toBeLessThan(0.15);
       }
