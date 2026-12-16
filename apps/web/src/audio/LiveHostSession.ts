@@ -41,7 +41,7 @@ export class LiveHostSession {
   private startToken = 0;
   private starting = false;
   /** Native capture is starting: its first level events may arrive before `live` is set. */
-  private nativeStarting = false;
+  private nativeStartingId = 0;
   /** Bumped only by startNative(): tells a cancelled start whether a newer one now owns the capture. */
   private nativeStarts = 0;
 
@@ -101,7 +101,7 @@ export class LiveHostSession {
 
   /** The file tap stays quiet only while live capture is, or is about to be, the source. */
   private syncEnergyBus(): void {
-    energyBus.setLive(this.state.live || this.starting || this.nativeStarting);
+    energyBus.setLive(this.state.live || this.starting || this.nativeStartingId !== 0);
   }
 
   private set(p: Partial<LiveHostState>): void {
@@ -181,7 +181,7 @@ export class LiveHostSession {
     const mine = ++this.nativeStarts;
     // Announced before capture starts so the first frames are not dropped.
     this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
-    this.nativeStarting = true;
+    this.nativeStartingId = mine;
     energyBus.setLive(true);
     try {
       const ran = await this.native.start({
@@ -210,7 +210,7 @@ export class LiveHostSession {
       if (!ran || token !== this.startToken) {
         // A newer startNative() superseded this one and now owns the capture and the stream.
         if (mine !== this.nativeStarts) return;
-        this.nativeStarting = false;
+        if (this.nativeStartingId === mine) this.nativeStartingId = 0;
         this.syncEnergyBus();
         void this.native.stop();
         try {
@@ -220,10 +220,10 @@ export class LiveHostSession {
         }
         return;
       }
-      this.nativeStarting = false;
+      if (this.nativeStartingId === mine) this.nativeStartingId = 0;
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
-      this.nativeStarting = false;
+      if (this.nativeStartingId === mine) this.nativeStartingId = 0;
       this.syncEnergyBus();
       if (token !== this.startToken) return;
       this.host.end("error");
@@ -260,6 +260,9 @@ export class LiveHostSession {
 
   dispose(): void {
     this.startToken++;
+    this.nativeStartingId = 0;
+    this.state = { ...this.state, live: false };
+    this.syncEnergyBus();
     void this.native?.stop();
     this.capture.stop();
     // Native capture has no ended callback, so announce the end here; otherwise the server

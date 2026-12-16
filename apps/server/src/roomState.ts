@@ -200,7 +200,9 @@ export class RoomSessionController {
       };
     }
     const sessionId = `single-${Date.now().toString(36)}-${targetId}`;
-    // A quick calibration has its own session id; a full one that is running keeps its own.
+    // A full session that is past its window is over: drop its id so its late cancel is ignored.
+    this.activeCalibSessionId = null;
+    this.fullCalibStartedMs = 0;
     const participants = new Set([targetId, ...anchors]);
     const s = {
       sessionId,

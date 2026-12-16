@@ -109,9 +109,15 @@ describe("Throw-to-Hand-Off (DEF-232)", () => {
         hostTimeMs: Date.now(),
       });
     swipe(a);
-    // Let A's emphasis reach the hold (the ramp has fully finished) before handing off.
-    await new Promise((r) => setTimeout(r, SPOTLIGHT_TIMING.rampMs + 100));
-    const held = [...hostIn].reverse().find((m) => m.type === "spatial.frame")!;
+    // The server's own start time and frame clock say when A's ramp has really finished.
+    const st = await until(() => hostIn.find((m) => m.type === "spotlight.state" && m.active === true));
+    const held = await until(
+      () =>
+        hostIn.find(
+          (m) => m.type === "spatial.frame" && (m.hostTimeMs as number) >= (st.startedHostMs as number) + SPOTLIGHT_TIMING.rampMs,
+        ),
+      SPOTLIGHT_TIMING.rampMs + 2000,
+    );
     expect(gains(held)[a]!).toBeGreaterThan(gains(held)[nodes[0]!.nodeId]!);
     const mark = Math.max(0, hostIn.length - 1); // include the frame just before the swipe
     swipe(b);

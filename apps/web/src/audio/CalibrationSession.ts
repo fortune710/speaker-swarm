@@ -185,11 +185,18 @@ export class CalibrationSession {
     }, doneAt);
   }
 
-  onCancel(): void {
+  /** A cancel or done for another session (e.g. an older full run) must not end this one. */
+  private isStale(sessionId?: string): boolean {
+    return sessionId !== undefined && this.state.sessionId !== undefined && this.state.sessionId !== sessionId;
+  }
+
+  onCancel(sessionId?: string): void {
+    if (this.isStale(sessionId)) return;
     this.cleanup();
   }
 
-  onDone(): void {
+  onDone(sessionId?: string): void {
+    if (this.isStale(sessionId)) return;
     this.cleanup();
   }
 

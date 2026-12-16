@@ -408,11 +408,11 @@ export function useRoom() {
         void calibRef.current?.onStart(msg);
         break;
       case "calib.cancel":
-        calibRef.current?.onCancel();
+        calibRef.current?.onCancel(msg.sessionId);
         calibStarted.current = null;
         break;
       case "calib.done":
-        calibRef.current?.onDone();
+        calibRef.current?.onDone(msg.sessionId);
         if (calibStarted.current) {
           const dur = performance.now() - calibStarted.current;
           calibStarted.current = null;
