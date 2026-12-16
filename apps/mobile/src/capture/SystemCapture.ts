@@ -33,6 +33,10 @@ export class SystemCapture {
 
   constructor(private readonly o: { api: CaptureApi; hostNowMs: () => number }) {}
 
+  supported(): boolean {
+    return this.o.api.supported();
+  }
+
   get active(): boolean {
     return this.isActive;
   }
