@@ -37,7 +37,7 @@ public class SwarmAudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost", "captureData", "captureState", "captureWarning", "captureError")
 
     OnDestroy {
       self.player?.dispose()
@@ -57,6 +57,19 @@ public class SwarmAudioModule: Module {
       if let o = self.routeObserver { NotificationCenter.default.removeObserver(o) }
       self.routeObserver = nil
     }
+
+    // Host mode (P3-11). iOS system audio needs the ReplayKit broadcast extension (DEF-267) and
+    // iOS now-playing needs MusicKit / Spotify App Remote: until those land, report unsupported.
+    Function("captureSupported") { () -> Bool in false }
+    Function("captureNowMs") { () -> Double in NativeMic.nowMs() }
+    AsyncFunction("captureStart") {
+      throw NSError(domain: "SwarmAudio", code: 3, userInfo: [NSLocalizedDescriptionKey: "System audio capture is not available on iOS yet"])
+    }
+    AsyncFunction("captureStop") {}
+    Function("nowPlayingAccessGranted") { () -> Bool in false }
+    Function("nowPlayingOpenAccessSettings") {}
+    AsyncFunction("nowPlayingCurrent") { () -> [String: Any]? in nil }
+    AsyncFunction("nowPlayingControl") { (control: String) -> Bool in false }
 
     // LAN rooms over Bonjour (P3-10).
     Function("lanBrowseStart") { self.lan.browseStart() }

@@ -23,6 +23,7 @@ class SwarmAudioModule : Module() {
   private var mic: NativeMic? = null
   private var ble: NativeBle? = null
   private var lan: NativeLan? = null
+  private var capturePromise: expo.modules.kotlin.Promise? = null
 
   private fun ensureLan(): NativeLan? {
     val context = appContext.reactContext ?: return null
@@ -65,7 +66,7 @@ class SwarmAudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost", "captureData", "captureState", "captureWarning", "captureError")
 
     // Route changes (P3-07): Bluetooth speaker connecting or disconnecting, headphones, etc.
     OnStartObserving {
@@ -84,6 +85,51 @@ class SwarmAudioModule : Module() {
       deviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
       deviceCallback = null
     }
+
+    // System audio capture (P3-11): MediaProjection consent, then a foreground service captures.
+    Function("captureSupported") { android.os.Build.VERSION.SDK_INT >= 29 }
+    Function("captureNowMs") { android.os.SystemClock.elapsedRealtimeNanos() / 1e6 }
+    AsyncFunction("captureStart") { promise: expo.modules.kotlin.Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.reject("ERR_NO_ACTIVITY", "No foreground activity to ask for screen capture", null)
+        return@AsyncFunction
+      }
+      CaptureBridge.onFrame = { data, t -> sendEvent("captureData", mapOf("data" to data, "hostTimeMs" to t)) }
+      CaptureBridge.onState = { s -> sendEvent("captureState", mapOf("state" to s)) }
+      CaptureBridge.onWarning = { m -> sendEvent("captureWarning", mapOf("message" to m)) }
+      CaptureBridge.onError = { m -> sendEvent("captureError", mapOf("message" to m)) }
+      capturePromise = promise
+      val mgr = activity.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+      activity.startActivityForResult(mgr.createScreenCaptureIntent(), CAPTURE_REQUEST)
+    }
+    OnActivityResult { activity, payload ->
+      if (payload.requestCode != CAPTURE_REQUEST) return@OnActivityResult
+      val promise = capturePromise ?: return@OnActivityResult
+      capturePromise = null
+      val data = payload.data
+      if (payload.resultCode != android.app.Activity.RESULT_OK || data == null) {
+        promise.reject("ERR_CAPTURE_DENIED", "User denied screen capture", null)
+        return@OnActivityResult
+      }
+      val svc = android.content.Intent(activity, CaptureService::class.java)
+        .putExtra(CaptureService.EXTRA_RESULT_CODE, payload.resultCode)
+        .putExtra(CaptureService.EXTRA_DATA, data)
+      activity.startForegroundService(svc)
+      promise.resolve(null)
+    }
+    AsyncFunction("captureStop") {
+      val context = appContext.reactContext ?: return@AsyncFunction
+      context.startService(android.content.Intent(context, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+    }
+
+    // Now-playing (P3-11): other apps' media sessions via Notification Access.
+    Function("nowPlayingAccessGranted") { appContext.reactContext?.let { NowPlayingReader.hasAccess(it) } ?: false }
+    Function("nowPlayingOpenAccessSettings") {
+      appContext.currentActivity?.startActivity(android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+    }
+    AsyncFunction("nowPlayingCurrent") { appContext.reactContext?.let { NowPlayingReader.current(it) } }
+    AsyncFunction("nowPlayingControl") { control: String -> appContext.reactContext?.let { NowPlayingReader.control(it, control) } ?: false }
 
     // LAN rooms over NSD (P3-10). Needs CHANGE_WIFI_MULTICAST_STATE / NEARBY_WIFI_DEVICES.
     Function("lanBrowseStart") { ensureLan()?.browseStart() }
@@ -179,5 +225,9 @@ class SwarmAudioModule : Module() {
 
     // Current audio outputs, e.g. built-in speaker or a Bluetooth A2DP device.
     Function("getRouteInfo") { routeMap() }
+  }
+
+  companion object {
+    private const val CAPTURE_REQUEST = 7311
   }
 }

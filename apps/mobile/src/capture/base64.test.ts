@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 
-import { base64ToBytes } from "./nativeCapture";
+import { base64ToBytes } from "./base64";
 
 describe("base64ToBytes", () => {
   test("decodes padded and unpadded base64", () => {

@@ -128,3 +128,34 @@ export const nativeLan: {
         onLost: (l) => onSwarmAudio("lanLost", l),
       }
     : null;
+
+/** Native host-mode surface (system audio capture, now-playing); null on a binary without it. */
+export const nativeHost: {
+  captureSupported(): boolean;
+  captureStart(): Promise<void>;
+  captureStop(): Promise<void>;
+  captureNowMs(): number;
+  onCaptureData(l: (d: { data: string; hostTimeMs: number }) => void): () => void;
+  onCaptureState(l: (d: { state: string }) => void): () => void;
+  onCaptureWarning(l: (d: { message: string }) => void): () => void;
+  onCaptureError(l: (d: { message: string }) => void): () => void;
+  nowPlayingCurrent(): Promise<import("./src/SwarmAudio.types").NowPlaying | null>;
+  nowPlayingControl(control: string): Promise<boolean>;
+  nowPlayingAccessGranted(): boolean;
+  nowPlayingOpenAccessSettings(): void;
+} | null = SwarmAudioModule.captureStart
+  ? {
+      captureSupported: () => SwarmAudioModule.captureSupported?.() ?? false,
+      captureStart: () => SwarmAudioModule.captureStart!(),
+      captureStop: () => SwarmAudioModule.captureStop!(),
+      captureNowMs: () => SwarmAudioModule.captureNowMs!(),
+      onCaptureData: (l) => onSwarmAudio("captureData", l),
+      onCaptureState: (l) => onSwarmAudio("captureState", l),
+      onCaptureWarning: (l) => onSwarmAudio("captureWarning", l),
+      onCaptureError: (l) => onSwarmAudio("captureError", l),
+      nowPlayingCurrent: async () => (await SwarmAudioModule.nowPlayingCurrent?.()) ?? null,
+      nowPlayingControl: async (c) => (await SwarmAudioModule.nowPlayingControl?.(c)) ?? false,
+      nowPlayingAccessGranted: () => SwarmAudioModule.nowPlayingAccessGranted?.() ?? false,
+      nowPlayingOpenAccessSettings: () => SwarmAudioModule.nowPlayingOpenAccessSettings?.(),
+    }
+  : null;
