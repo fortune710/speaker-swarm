@@ -235,8 +235,11 @@ export class LiveHostSession {
   stop(): void {
     if (this.state.source === "system-audio") {
       void this.native?.stop();
-      this.host.end("host-stopped");
-      this.set({ live: false, source: null, level: 0, prompt: null });
+      try {
+        this.host.end("host-stopped");
+      } finally {
+        this.set({ live: false, source: null, level: 0, prompt: null });
+      }
       return;
     }
     this.capture.stop();

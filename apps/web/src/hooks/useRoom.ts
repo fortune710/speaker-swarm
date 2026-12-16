@@ -466,6 +466,15 @@ export function useRoom() {
       case "error":
         // A rejected throw (e.g. FORBIDDEN) will never be acknowledged.
         pendingThrowAck.current = null;
+        if (msg.code === "FORBIDDEN" || msg.code === "BAD_MESSAGE") {
+          // A rejected action (e.g. Match volumes before calibration) is not fatal: keep the room joined
+          // so node health reporting continues, and show the message as a notice.
+          setState((s) =>
+            s.status === "joined" ? { ...s, notice: msg.message } : { ...s, status: "error", error: msg.message, errorCode: msg.code },
+          );
+          setTimeout(() => setState((s) => (s.notice === msg.message ? { ...s, notice: undefined } : s)), 6000);
+          break;
+        }
         setState((s) => ({
           ...s,
           status: "error",
