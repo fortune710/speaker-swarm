@@ -155,7 +155,15 @@ describe("quick re-calibration of one device (DEF-231)", () => {
     expect(String(err.message)).toContain("full calibration");
     // and the full session's reports are still accepted afterwards
     send(host, { type: "calib.cancel", sessionId: "full-1" });
-  }, 10_000);
+    // right after a cancel, chirps already queued on speakers may still sound: wait, then allow
+    const before = hostIn.filter((m) => m.type === "error").length;
+    send(host, { type: "calib.single", nodeId: target.nodeId });
+    const err2 = await until(() => hostIn.filter((m) => m.type === "error")[before]);
+    expect(String(err2.message)).toContain("settling");
+    await new Promise((r) => setTimeout(r, 1600));
+    send(host, { type: "calib.single", nodeId: target.nodeId });
+    await until(() => target.in.filter((m) => m.type === "calib.prepare")[1]);
+  }, 15_000);
 
   test("it says so when there is nothing to measure against yet", async () => {
     const { host, hostIn, target } = await setup(0);

@@ -50,6 +50,8 @@ function rampPositionMs(env: number): number {
 const PROGRAM_SOUND_ID = "program";
 /** How long the speaker that loses the spotlight takes to ease back to the room's mix. */
 const SPOTLIGHT_HANDOVER_MS = 600;
+/** After a full run is cancelled, wait this long (chirp length plus hand-over and output delay) before a quick one. */
+const FULL_CALIB_SETTLE_MS = 1500;
 /** A full calibration is treated as running this long after it starts, unless cancelled. */
 const FULL_CALIB_WINDOW_MS = 30_000;
 /** How long a quick calibration waits for devices to say they are listening. */
@@ -79,6 +81,8 @@ export class RoomSessionController {
   private activeCalibSessionId: string | null = null;
   /** When the running full calibration began; a quick one waits for it (a full one has no end message). */
   private fullCalibStartedMs = 0;
+  /** When a full run was last cancelled: chirps already handed to a speaker may still sound. */
+  private fullCalibEndedMs = Number.NEGATIVE_INFINITY;
   /** Hand-off spotlight in progress (DEF-232): who has it and since when. */
   private spotlight: { targetIds: string[]; startedMs: number } | null = null;
   /** The speaker a swipe just took the spotlight from: its emphasis eases out instead of snapping off. */
@@ -169,6 +173,7 @@ export class RoomSessionController {
       return true;
     }
     if (this.activeCalibSessionId !== sessionId) return false;
+    this.fullCalibEndedMs = serverNowMs();
     this.clearCalibSession();
     return true;
   }
@@ -187,6 +192,10 @@ export class RoomSessionController {
       return { ok: false, message: "That speaker cannot listen, so it cannot be calibrated this way" };
     }
     if (this.single) return { ok: false, message: "A quick calibration is already running" };
+    if (serverNowMs() - this.fullCalibEndedMs < FULL_CALIB_SETTLE_MS) {
+      // A chirp of the cancelled run may still be sounding on a speaker; measure after it fades.
+      return { ok: false, message: "The previous calibration is still settling; try again in a moment" };
+    }
     if (this.activeCalibSessionId && serverNowMs() - this.fullCalibStartedMs < FULL_CALIB_WINDOW_MS) {
       return { ok: false, message: "A full calibration is running; try again when it finishes" };
     }
