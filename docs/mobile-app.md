@@ -131,3 +131,13 @@ offset cancels in the TDoA between emitters.
 
 Device checks (not run yet): processing flags verified off on test devices; median position error
 <= 0.5 m and no worse than web-only in the same room.
+
+## Bluetooth routes (P3-07)
+
+`RouteStore` follows `routeChanged` events (iOS `routeChangeNotification`, Android `AudioDeviceCallback`),
+classifies the output (Bluetooth > wired > speaker), de-duplicates, and raises a recalibration notice when
+Bluetooth connects, disconnects or switches device. The OS-reported latency is only a starting offset:
+`resolveOutputLatencyMs` always prefers an acoustic measurement. Losing a Bluetooth speaker shows a notice
+and never auto-plays on the phone speaker.
+
+Device deliverable (not run yet): reported vs acoustic latency on at least two Bluetooth speakers.

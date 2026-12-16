@@ -6,6 +6,14 @@ import ExpoModulesCore
 public class SwarmAudioModule: Module {
   private var player: NativePlayer?
   private var mic: NativeMic?
+  private var routeObserver: NSObjectProtocol?
+
+  private func routeDict() -> [String: Any] {
+    let outputs: [[String: String]] = AVAudioSession.sharedInstance().currentRoute.outputs.map {
+      ["name": $0.portName, "type": $0.portType.rawValue]
+    }
+    return ["platform": "ios", "outputs": outputs]
+  }
 
   private func ensurePlayer() -> NativePlayer {
     if let p = player { return p }
@@ -23,6 +31,20 @@ public class SwarmAudioModule: Module {
     OnDestroy {
       self.player?.dispose()
       self.mic?.stop()
+    }
+
+    // Route changes (P3-07): Bluetooth speaker connecting or disconnecting, headphones, etc.
+    OnStartObserving {
+      self.routeObserver = NotificationCenter.default.addObserver(
+        forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        guard let self else { return }
+        self.sendEvent("routeChanged", self.routeDict())
+      }
+    }
+    OnStopObserving {
+      if let o = self.routeObserver { NotificationCenter.default.removeObserver(o) }
+      self.routeObserver = nil
     }
 
     // Raw mic for calibration (P3-06). Permission is requested from JS before this is called.
@@ -64,12 +86,6 @@ public class SwarmAudioModule: Module {
     }
 
     /// Current audio outputs, e.g. built-in speaker or a Bluetooth A2DP device.
-    Function("getRouteInfo") { () -> [String: Any] in
-      let session = AVAudioSession.sharedInstance()
-      let outputs: [[String: String]] = session.currentRoute.outputs.map {
-        ["name": $0.portName, "type": $0.portType.rawValue]
-      }
-      return ["platform": "ios", "outputs": outputs]
-    }
+    Function("getRouteInfo") { () -> [String: Any] in self.routeDict() }
   }
 }
