@@ -13,7 +13,8 @@ import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import { usePlatform } from "../hooks/usePlatform";
 import { useTauriRuntime } from "../hooks/useTauriRuntime";
-import { canUseNowPlaying, footerTrack } from "../lib/nowPlaying";
+import { nowPlayingControl } from "../lib/tauriBridge";
+import { canUseNowPlaying, footerTrack, transportHandlers, transportState } from "../lib/nowPlaying";
 import { cloudBase } from "../lib/cloud";
 import { buildJoinUrl } from "../lib/localMode";
 import { useFavorites } from "../lib/hooks/useFavorites";
@@ -155,7 +156,6 @@ export function HostLobby() {
     os: osNow,
     own: { title: trackTitle, subtitle: trackSubtitle },
     systemAudioLive,
-    localOnly: local.enabled,
   });
   const joinUrl = useMemo(
     () =>
@@ -239,6 +239,15 @@ export function HostLobby() {
   }, [session, routeCode, navigate]);
 
   const isHost = session?.role === "host";
+  // The desktop app plays what the computer plays, so demo sounds and file uploads are not offered there.
+  const desktopApp = canUseNowPlaying({ isTauri, os: hostOs });
+  // On desktop, capturing system audio is the default source: start it once, when the host is ready.
+  const autoCaptureTried = useRef(false);
+  useEffect(() => {
+    if (!desktopApp || !isHost || !liveState.nativeAvailable || liveState.live || autoCaptureTried.current) return;
+    autoCaptureTried.current = true;
+    void liveRef.current?.startNative();
+  }, [desktopApp, isHost, liveState.nativeAvailable, liveState.live]);
 
   useEffect(() => {
     if (!playing || durationMs <= 0) return;
@@ -746,11 +755,41 @@ export function HostLobby() {
     );
   }
 
+  const transport = transportState({
+    fromOs: footer.fromOs,
+    osPlaying: osNow?.playing ?? false,
+    own: { playing, hasTrack: currentTrack !== null, canNext: avail.next },
+  });
+  const transportActions = transportHandlers({
+    fromOs: footer.fromOs,
+    sendOs: (c) => void nowPlayingControl(c).catch(() => undefined),
+    own: {
+      playPause: () => {
+        if (playing) pauseTransport();
+        else playCurrentAsset(positionMs);
+      },
+      prev: prevTrack,
+      next: nextTrack,
+    },
+  });
   return (
     <>
       <WorkspaceShell
         banners={
           <>
+            {desktopApp && liveState.prompt && (
+              <div role="alert" className="bg-[#5a4a1f] px-4 py-2 text-center text-sm text-ink">
+                <strong>{liveState.prompt.title}</strong> {liveState.prompt.body}{" "}
+                {liveState.prompt.deepLink && (
+                  <a className="underline" href={liveState.prompt.deepLink}>
+                    {liveState.prompt.actionLabel}
+                  </a>
+                )}
+                <Button size="sm" variant="ghost" className="ml-2" onClick={() => liveRef.current?.retryNative()}>
+                  Try again
+                </Button>
+              </div>
+            )}
             {state.notice && (
               <div className="bg-[#5a4a1f] px-4 py-2 text-center text-sm font-semibold text-ink">
                 {state.notice}
@@ -887,21 +926,26 @@ export function HostLobby() {
 
               {isHost && (
                 <>
-                  <DemoPackStrip
-                    disabled={!isHost || assetsUnavailable}
-                    fileError={assetsUnavailable ? LOCAL_ASSETS_NOTE : fileError}
-                    onPlayDemo={(id) => void playDemo(id)}
-                    onOpenSoundboard={() => {
-                      setShowSoundboard(true);
-                      scrollToPanel("demo");
-                    }}
-                    onUploadClick={() => {
-                      scrollToPanel("sources");
-                      fileRef.current?.click();
-                    }}
-                  />
+                  {!desktopApp && (
+                    <DemoPackStrip
+                      disabled={!isHost || assetsUnavailable}
+                      fileError={assetsUnavailable ? LOCAL_ASSETS_NOTE : fileError}
+                      onPlayDemo={(id) => void playDemo(id)}
+                      onOpenSoundboard={() => {
+                        setShowSoundboard(true);
+                        scrollToPanel("demo");
+                      }}
+                      onUploadClick={() => {
+                        scrollToPanel("sources");
+                        fileRef.current?.click();
+                      }}
+                    />
+                  )}
 
+                  {!desktopApp && (
                   <PanelCard id="panel-sources" title="Sources">
+                    {!desktopApp && (
+                      <>
                     <input
                       ref={fileRef}
                       type="file"
@@ -939,6 +983,8 @@ export function HostLobby() {
                       </Button>
                     )}
 
+                      </>
+                    )}
                     <div className={`mt-4 ${showSoundboard ? "ring-1 ring-accent/40 rounded-md p-3" : ""}`}>
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
                         Soundboard one-shots
@@ -952,7 +998,7 @@ export function HostLobby() {
                         >
                           Hand off the music
                         </Button>
-                        {SOUNDBOARD_IDS.map((id) => (
+                        {!desktopApp && SOUNDBOARD_IDS.map((id) => (
                           <Button
                             key={id}
                             size="sm"
@@ -968,6 +1014,7 @@ export function HostLobby() {
                       </div>
                     </div>
                   </PanelCard>
+                  )}
 
                   <BluetoothSpeakers speakers={btSpeakers} />
                 </>
@@ -1020,7 +1067,8 @@ export function HostLobby() {
             paused={footer.paused}
             sourceLabel={footer.fromOs ? (osNow?.sourceApp ?? undefined) : undefined}
             hideFavorite={footer.fromOs}
-            playing={playing}
+            playing={transport.playing}
+            osControlled={transport.osControlled}
             positionMs={positionMs}
             durationMs={durationMs}
             throwAllowed={state.throwAllowed}
@@ -1028,24 +1076,21 @@ export function HostLobby() {
             volume={volume}
             muted={muted}
             isHost={isHost}
-            hasTrack={currentTrack !== null}
+            hasTrack={transport.hasTrack}
             shuffle={shuffle}
             repeat={repeat}
             canShuffle={avail.shuffle}
-            canNext={avail.next}
+            canNext={transport.canNext}
             favorite={currentTrackId !== null && favorites.isFavorite(currentTrackId)}
             onShuffle={() => setShuffle((v) => !v)}
             onRepeat={() => setRepeat(nextRepeat)}
-            onPrev={prevTrack}
-            onNext={nextTrack}
+            onPrev={transportActions.onPrev}
+            onNext={transportActions.onNext}
             onToggleFavorite={() => {
               if (currentTrackId !== null) favorites.toggle(currentTrackId);
             }}
             onToggleMute={toggleMute}
-            onPlayPause={() => {
-              if (playing) pauseTransport();
-              else playCurrentAsset(positionMs);
-            }}
+            onPlayPause={transportActions.onPlayPause}
             onSeek={seekTransport}
             onToggleThrow={setThrowAllowed}
             onVolume={(v) => {

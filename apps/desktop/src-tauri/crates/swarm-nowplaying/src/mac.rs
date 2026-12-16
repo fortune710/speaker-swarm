@@ -4,7 +4,7 @@
 //! it for third-party apps in macOS 15.4, so this reads the two most common players
 //! directly. The first read asks the user for Automation permission per player.
 
-use crate::{NowPlaying, NowPlayingApi, Runner};
+use crate::{Control, NowPlaying, NowPlayingApi, Runner};
 
 pub const SCRIPT: &str = r#"
 set sep to "<|>"
@@ -40,6 +40,24 @@ impl<R: Runner> NowPlayingApi for MacApi<R> {
     fn current(&mut self) -> Option<NowPlaying> {
         let out = self.runner.run("osascript", &["-e", SCRIPT])?;
         crate::parse_players(&out)
+    }
+
+    fn control(&mut self, control: Control) -> bool {
+        let Some(np) = self.current() else {
+            return false;
+        };
+        // Only the two players the read script knows are ever scripted.
+        let app = match np.source_app.as_deref() {
+            Some(a @ ("Spotify" | "Music")) => a,
+            _ => return false,
+        };
+        let verb = match control {
+            Control::PlayPause => "playpause",
+            Control::Next => "next track",
+            Control::Previous => "previous track",
+        };
+        let script = format!(r#"tell application "{app}" to {verb}"#);
+        self.runner.run("osascript", &["-e", &script]).is_some()
     }
 }
 
@@ -79,6 +97,66 @@ mod tests {
             (np.title.as_str(), np.source_app.as_deref()),
             ("Live", Some("Music"))
         );
+    }
+
+    /// Answers the first call (the read) with `reply`, records every script that is run.
+    struct Recording(String, std::sync::Mutex<Vec<String>>);
+    impl Runner for Recording {
+        fn run(&self, _program: &str, args: &[&str]) -> Option<String> {
+            let mut calls = self.1.lock().unwrap();
+            calls.push(args[1].to_string());
+            Some(if calls.len() == 1 {
+                self.0.clone()
+            } else {
+                String::new()
+            })
+        }
+    }
+
+    fn press(out: &str, control: Control) -> (bool, Vec<String>) {
+        let mut api = MacApi::new(Recording(out.into(), Default::default()));
+        let ok = api.control(control);
+        let calls = api.runner.1.lock().unwrap().clone();
+        (ok, calls)
+    }
+
+    #[test]
+    fn play_pause_goes_to_the_player_that_is_playing() {
+        let out = "paused<|>Old<|>A<|>L<|><|>Music\nplaying<|>Live<|>B<|>L<|><|>Spotify\n";
+        let (ok, calls) = press(out, Control::PlayPause);
+        assert!(ok);
+        assert_eq!(
+            calls.last().unwrap(),
+            r#"tell application "Spotify" to playpause"#
+        );
+    }
+
+    #[test]
+    fn next_and_previous_use_the_track_commands_of_the_music_app() {
+        let out = "playing<|>Live<|>B<|>L<|><|>Music\n";
+        assert_eq!(
+            press(out, Control::Next).1.last().unwrap(),
+            r#"tell application "Music" to next track"#
+        );
+        assert_eq!(
+            press(out, Control::Previous).1.last().unwrap(),
+            r#"tell application "Music" to previous track"#
+        );
+    }
+
+    #[test]
+    fn with_no_player_nothing_is_sent() {
+        let (ok, calls) = press("", Control::PlayPause);
+        assert!(!ok);
+        assert_eq!(calls.len(), 1, "only the read, no command");
+    }
+
+    #[test]
+    fn a_source_app_that_is_not_spotify_or_music_is_never_scripted() {
+        let out = "playing<|>S<|>A<|>L<|><|>Evil\" & do shell script \"x\n";
+        let (ok, calls) = press(out, Control::PlayPause);
+        assert!(!ok);
+        assert_eq!(calls.len(), 1);
     }
 
     #[test]

@@ -21,6 +21,7 @@ export function TransportControls({
   onPrev,
   onNext,
   onRepeat,
+  osControlled = false,
 }: {
   playing: boolean;
   positionMs: number;
@@ -37,6 +38,8 @@ export function TransportControls({
   onPrev: () => void;
   onNext: () => void;
   onRepeat: () => void;
+  /** The OS player is the source: only play/pause, previous and next apply. */
+  osControlled?: boolean;
 }) {
   const on = (active: boolean) => (active ? "text-accent hover:text-accent" : "");
   return (
@@ -47,7 +50,7 @@ export function TransportControls({
           tone="ghost"
           size={32}
           aria-pressed={shuffle}
-          disabled={!isHost || !canShuffle}
+          disabled={!isHost || !canShuffle || osControlled}
           className={on(shuffle)}
           onClick={onShuffle}
         >
@@ -79,7 +82,7 @@ export function TransportControls({
           tone="ghost"
           size={32}
           aria-pressed={repeat !== "off"}
-          disabled={!isHost}
+          disabled={!isHost || osControlled}
           className={cn("relative", on(repeat !== "off"))}
           onClick={onRepeat}
         >
@@ -92,7 +95,7 @@ export function TransportControls({
       <ProgressBar
         positionMs={positionMs}
         durationMs={durationMs}
-        disabled={!isHost}
+        disabled={!isHost || osControlled}
         onSeek={onSeek}
       />
     </div>

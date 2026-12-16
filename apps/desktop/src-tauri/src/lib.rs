@@ -182,6 +182,7 @@ pub fn run() {
             capture::capture_stop,
             nowplaying::nowplaying_get,
             nowplaying::nowplaying_set_active,
+            nowplaying::nowplaying_control,
             output::output_list_endpoints,
             output::output_start,
             output::output_stop,

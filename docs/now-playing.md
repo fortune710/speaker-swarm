@@ -1,8 +1,10 @@
 # Now Playing from the OS (desktop only)
 
 The host page footer shows the title, artist, album and cover of what the computer is
-playing, while the host streams system audio. It is read-only (no play/pause control of the
-other app), shown on the host page only, and never sent to the server or to other devices.
+playing, while the host streams system audio. The footer's play/pause, previous and next
+buttons control that player (macOS Spotify and Music, Linux MPRIS through `playerctl`, Windows
+media session); shuffle, repeat and seeking are not supported there and stay disabled. It is shown
+on the host page only, and never sent to the server or to other devices.
 It does not depend on how audio travels, so it works on cloud, LAN and Bluetooth rooms alike.
 
 ## Backends (`apps/desktop/src-tauri/crates/swarm-nowplaying`)
@@ -23,8 +25,8 @@ macOS does not ask for permission at launch.
 - Cover art is decoded, shrunk to fit 256 x 256 (aspect kept, never enlarged) and re-encoded
   in Rust, so a large cover still shows. Only PNG and JPEG are accepted; sources over 8 MB or
   4096 px on a side are refused rather than decoded; the result is capped at 300 KB. The last
-  result is cached, so the 2 s poll does not redo the work. Remote covers must be `https`. In local-only mode remote covers are dropped, so that mode makes
-  no internet request.
+  result is cached, so the 2 s poll does not redo the work. Remote covers must be `https`. In local-only mode the host's page still loads the cover from the internet; with no
+  connection the image fails and the default gradient cover shows.
 
 ## Not verified
 

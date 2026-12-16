@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Swarm Speaker", "width": 1200, "height": 800, "minWidth": 800, "minHeight": 600 }
+      { "title": "Swarm", "width": 1200, "height": 800, "minWidth": 800, "minHeight": 600 }
     ],
     "withGlobalTauri": true,
     "security": { "csp": null }
