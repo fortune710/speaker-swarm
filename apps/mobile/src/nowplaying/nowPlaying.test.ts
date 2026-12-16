@@ -87,8 +87,7 @@ function setup(initial: (NowPlaying | null)[]) {
 
 const tick = async (t: FakeTimers, ms: number) => {
   t.advance(ms);
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
 };
 
 describe("NowPlayingTracker", () => {
