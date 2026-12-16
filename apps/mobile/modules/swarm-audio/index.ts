@@ -1,6 +1,10 @@
 import SwarmAudioModule from "./src/SwarmAudioModule";
 
-import type { SwarmAudioEventName, SwarmAudioEvents } from "./src/SwarmAudio.types";
+import type {
+  NativePlayerApi,
+  SwarmAudioEventName,
+  SwarmAudioEvents,
+} from "./src/SwarmAudio.types";
 
 export type {
   AudioOutput,
@@ -8,6 +12,9 @@ export type {
   CaptureFrame,
   EngineError,
   MicChunk,
+  NativePlayerApi,
+  NativePlayerLoadOptions,
+  NativePlayerStatus,
   NowPlaying,
   SwarmAudioApi,
   SwarmAudioEventName,
@@ -36,3 +43,30 @@ export const syncLocksNative = {
 /** Android only. */
 export const isIgnoringBatteryOptimizations = (): boolean =>
   SwarmAudioModule.isIgnoringBatteryOptimizations();
+
+/**
+ * The low-latency player, or null when this binary was built without it (older dev client).
+ * `createPlayerPort` treats null as "native init failed" and falls back to expo-audio.
+ */
+export const nativePlayer: NativePlayerApi | null = (() => {
+  const m = SwarmAudioModule;
+  if (!m.playerLoad || !m.playerPlay || !m.playerPause || !m.playerSeek) return null;
+  const need = <T,>(fn: T | undefined): T => {
+    if (!fn) throw new Error("native player function missing");
+    return fn;
+  };
+  return {
+    load: (url, o) => need(m.playerLoad).call(m, url, o?.downloadFirst ?? false, o?.keepAudioSessionActive ?? true),
+    play: () => need(m.playerPlay).call(m),
+    pause: () => need(m.playerPause).call(m),
+    seekToMs: (ms) => need(m.playerSeek).call(m, ms),
+    setRate: (r) => need(m.playerSetRate).call(m, r),
+    getPositionMs: () => need(m.playerPosition).call(m),
+    getDurationMs: () => need(m.playerDuration).call(m),
+    getOutputLatencyMs: () => need(m.playerLatency).call(m),
+    getUnderrunCount: () => need(m.playerUnderruns).call(m),
+    pushPcm: (b, t) => need(m.playerPushPcm).call(m, b, t),
+    onStatus: (l) => onSwarmAudio("playerStatus", l),
+    dispose: () => need(m.playerDispose).call(m),
+  };
+})();

@@ -111,7 +111,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
       locks: createSyncLocks({ native: syncLocksNative, platform: Platform.OS }),
       onAudioReset: () => void configureAudioSession(),
       onChange: (playback) => dispatch({ type: "playback", playback }),
-      createPlayer: () => createPlayerPort().port,
+      createPlayer: () => createPlayerPort({ native: true }).port,
     });
   }, []);
 

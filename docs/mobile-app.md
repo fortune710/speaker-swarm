@@ -108,3 +108,13 @@ image for both profiles so what you test is what you ship.
 When you move to a new Expo SDK or want a newer Xcode, pick a name from
 [Build server infrastructure](https://docs.expo.dev/build-reference/infrastructure/) and update both
 profiles. That image currently ships Xcode 27.1 RC; check App Store Connect accepts it before the first submission.
+
+## Native playback engine (P3-05)
+
+`NativeBackend` drives the low-latency engine in `modules/swarm-audio` (AVAudioEngine on iOS,
+`AudioTrack` with `PERFORMANCE_MODE_LOW_LATENCY` on Android; no NDK). `createPlayerPort({ native: true })`
+uses it and falls back to expo-audio when the binary has no native player. Rate slews are clamped to
+0.999 to 1.001. It also takes live 48 kHz PCM frames (`pushLiveFrame`) for the stream pipeline.
+
+Device checks (not run yet, recorded here when done): skew <= 10 ms with 3 native + 1 web node;
+reported latency within 5 ms of loopback; 30 min with zero underruns on iOS and Android.

@@ -17,6 +17,19 @@ declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   isIgnoringBatteryOptimizations(): boolean;
   /** Android only: release the locks taken by `acquireSyncLocks`. */
   releaseSyncLocks(): void;
+
+  // Low-latency player (P3-05). Absent on a binary built before the engine existed.
+  playerLoad?(url: string, downloadFirst: boolean, keepSession: boolean): Promise<void>;
+  playerPlay?(): void;
+  playerPause?(): void;
+  playerSeek?(ms: number): Promise<void>;
+  playerSetRate?(rate: number): void;
+  playerPosition?(): number;
+  playerDuration?(): number;
+  playerLatency?(): number | null;
+  playerUnderruns?(): number;
+  playerPushPcm?(bytes: Uint8Array, hostTimeMs: number): void;
+  playerDispose?(): void;
 }
 
 export default requireNativeModule<SwarmAudioModule>("SwarmAudio");
