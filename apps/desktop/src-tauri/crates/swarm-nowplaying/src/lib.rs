@@ -2,7 +2,8 @@
 //!
 //! Everything above the OS call is platform-neutral and tested on every CI runner:
 //! parsing, artwork limits and change detection. Each OS only implements
-//! [`NowPlayingApi`]. Nothing here controls the other app; it is read-only.
+//! [`NowPlayingApi`]. Reading is read-only; the footer buttons can also send play/pause, next
+//! and previous to the player that is playing.
 
 pub mod artwork;
 pub mod linux;
@@ -12,7 +13,7 @@ pub mod tracker;
 #[cfg(windows)]
 pub mod win;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Separator between fields in the one-line-per-player text the Linux and macOS
 /// backends ask their helper programs to print.
@@ -30,14 +31,32 @@ pub struct NowPlaying {
     pub source_app: Option<String>,
 }
 
+/// What the footer buttons can ask the other app to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Control {
+    PlayPause,
+    Next,
+    Previous,
+}
+
 pub trait NowPlayingApi: Send {
     /// The current track, or `None` when nothing is playing or paused.
     fn current(&mut self) -> Option<NowPlaying>;
+
+    /// Ask the app that is playing to do `control`. `false` when there is no player or the
+    /// platform cannot do it.
+    fn control(&mut self, _control: Control) -> bool {
+        false
+    }
 }
 
 impl NowPlayingApi for Box<dyn NowPlayingApi> {
     fn current(&mut self) -> Option<NowPlaying> {
         (**self).current()
+    }
+    fn control(&mut self, control: Control) -> bool {
+        (**self).control(control)
     }
 }
 
@@ -88,6 +107,7 @@ pub(crate) mod fake {
     pub struct FakeApi {
         pub script: VecDeque<Option<NowPlaying>>,
         last: Option<NowPlaying>,
+        pub sent: Vec<Control>,
     }
 
     impl FakeApi {
@@ -95,6 +115,7 @@ pub(crate) mod fake {
             Self {
                 script: script.into(),
                 last: None,
+                sent: Vec::new(),
             }
         }
     }
@@ -105,6 +126,10 @@ pub(crate) mod fake {
                 self.last = next;
             }
             self.last.clone()
+        }
+        fn control(&mut self, control: Control) -> bool {
+            self.sent.push(control);
+            self.last.is_some()
         }
     }
 

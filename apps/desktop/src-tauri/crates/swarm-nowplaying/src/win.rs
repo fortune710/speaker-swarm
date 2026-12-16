@@ -1,6 +1,6 @@
 //! Windows: the system media session (SMTC), which every media app publishes to.
 
-use crate::{artwork, NowPlaying, NowPlayingApi};
+use crate::{artwork, Control, NowPlaying, NowPlayingApi};
 
 pub struct WinApi {
     com_ready: bool,
@@ -31,6 +31,21 @@ impl NowPlayingApi for WinApi {
             self.com_ready = true;
         }
         read().ok().flatten()
+    }
+
+    fn control(&mut self, control: Control) -> bool {
+        // `current()` has already set COM up on this thread.
+        send(control).unwrap_or(false)
+    }
+}
+
+fn send(control: Control) -> windows::core::Result<bool> {
+    use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
+    let session = Manager::RequestAsync()?.get()?.GetCurrentSession()?;
+    match control {
+        Control::PlayPause => session.TryTogglePlayPauseAsync()?.get(),
+        Control::Next => session.TrySkipNextAsync()?.get(),
+        Control::Previous => session.TrySkipPreviousAsync()?.get(),
     }
 }
 

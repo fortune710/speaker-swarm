@@ -1,6 +1,6 @@
 //! Change detection: the UI hears about a track only when something visible changes.
 
-use crate::{NowPlaying, NowPlayingApi};
+use crate::{Control, NowPlaying, NowPlayingApi};
 
 pub struct Tracker<A: NowPlayingApi> {
     api: A,
@@ -23,6 +23,13 @@ impl<A: NowPlayingApi> Tracker<A> {
         Some(cur)
     }
 
+    /// Pass a footer button press to the player, then re-read so the UI sees the result at once.
+    /// Returns whether the player accepted it, and the change if there was one.
+    pub fn control(&mut self, control: Control) -> (bool, Option<Option<NowPlaying>>) {
+        let ok = self.api.control(control);
+        (ok, if ok { self.poll() } else { None })
+    }
+
     /// The most recent answer, for the initial value when the page opens.
     pub fn latest(&self) -> Option<&NowPlaying> {
         self.last.as_ref()
@@ -33,6 +40,26 @@ impl<A: NowPlayingApi> Tracker<A> {
 mod tests {
     use super::*;
     use crate::fake::{track, FakeApi};
+
+    #[test]
+    fn a_button_press_reaches_the_player_and_the_new_state_is_reported_at_once() {
+        let mut t = Tracker::new(FakeApi::new(vec![
+            Some(track("A", true)),
+            Some(track("A", false)),
+        ]));
+        t.poll();
+        let (ok, change) = t.control(Control::PlayPause);
+        assert!(ok);
+        assert_eq!(change, Some(Some(track("A", false))));
+    }
+
+    #[test]
+    fn a_press_with_no_player_is_refused() {
+        let mut t = Tracker::new(FakeApi::new(vec![None]));
+        let (ok, change) = t.control(Control::Next);
+        assert!(!ok);
+        assert_eq!(change, None);
+    }
 
     #[test]
     fn the_first_track_is_reported_then_silence_while_nothing_changes() {

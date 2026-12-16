@@ -1,6 +1,6 @@
 //! Linux: any MPRIS player (Spotify, Firefox, VLC...) through `playerctl`.
 
-use crate::{NowPlaying, NowPlayingApi, Runner, SEP};
+use crate::{Control, NowPlaying, NowPlayingApi, Runner, SEP};
 
 pub struct LinuxApi<R: Runner> {
     runner: R,
@@ -22,6 +22,19 @@ impl<R: Runner> NowPlayingApi for LinuxApi<R> {
             &["--all-players", "metadata", "--format", &fmt],
         )?;
         crate::parse_players(&out)
+    }
+
+    fn control(&mut self, control: Control) -> bool {
+        let Some(player) = self.current().and_then(|np| np.source_app) else {
+            return false;
+        };
+        let verb = match control {
+            Control::PlayPause => "play-pause",
+            Control::Next => "next",
+            Control::Previous => "previous",
+        };
+        let target = format!("--player={player}");
+        self.runner.run("playerctl", &[&target, verb]).is_some()
     }
 }
 
@@ -60,6 +73,30 @@ mod tests {
         let np = api.current().unwrap();
         assert_eq!((np.title.as_str(), np.artist.as_str()), ("Song", "Band"));
         assert_eq!(np.source_app.as_deref(), Some("spotify"));
+    }
+
+    #[test]
+    fn a_button_press_goes_to_the_player_that_is_playing() {
+        let out = "Paused<|>Old<|>A<|>L<|><|>vlc\nPlaying<|>S<|>B<|>L<|><|>spotify\n";
+        let mut api = LinuxApi::new(Canned(Some(out.into()), Default::default()));
+        assert!(api.control(Control::PlayPause));
+        assert!(api.control(Control::Next));
+        assert!(api.control(Control::Previous));
+        let calls = api.runner.1.lock().unwrap();
+        let sent: Vec<&Vec<String>> = calls
+            .iter()
+            .filter(|c| c.contains(&"--player=spotify".to_string()))
+            .collect();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0].last().unwrap(), "play-pause");
+        assert_eq!(sent[1].last().unwrap(), "next");
+        assert_eq!(sent[2].last().unwrap(), "previous");
+    }
+
+    #[test]
+    fn a_press_with_no_player_is_refused() {
+        let mut api = LinuxApi::new(Canned(Some(String::new()), Default::default()));
+        assert!(!api.control(Control::PlayPause));
     }
 
     #[test]

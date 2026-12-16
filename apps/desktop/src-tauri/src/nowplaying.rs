@@ -2,14 +2,14 @@
 //!
 //! Polling runs only while the page asks for it (`nowplaying_set_active`): reading
 //! macOS players makes the OS ask for Automation permission, which should not happen
-//! at app launch. Read-only: nothing here controls the other app.
+//! at app launch. Besides reading, the footer buttons can send play/pause, next and previous.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use swarm_nowplaying::platform::platform_api;
 use swarm_nowplaying::tracker::Tracker;
-use swarm_nowplaying::{NowPlaying, NowPlayingApi};
+use swarm_nowplaying::{Control, NowPlaying, NowPlayingApi};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub struct NowPlayingState {
@@ -37,6 +37,24 @@ pub fn nowplaying_get(state: State<'_, NowPlayingState>) -> Option<NowPlaying> {
 #[tauri::command]
 pub fn nowplaying_set_active(state: State<'_, NowPlayingState>, active: bool) {
     state.active.store(active, Ordering::SeqCst);
+}
+
+/// A footer button press for the app that is playing (play/pause, next, previous).
+/// Returns whether a player took it; the changed state is pushed to the page straight away.
+#[tauri::command]
+pub fn nowplaying_control(
+    app: AppHandle,
+    state: State<'_, NowPlayingState>,
+    control: Control,
+) -> bool {
+    let (ok, change) = match state.tracker.lock().unwrap().as_mut() {
+        Some(t) => t.control(control),
+        None => return false,
+    };
+    if let Some(now) = change {
+        let _ = app.emit("nowplaying://changed", now);
+    }
+    ok
 }
 
 /// Poll while active and tell the UI only when the track or play state changes.
