@@ -238,6 +238,15 @@ export function HostLobby() {
   }, [session, routeCode, navigate]);
 
   const isHost = session?.role === "host";
+  // The desktop app plays what the computer plays, so demo sounds and file uploads are not offered there.
+  const desktopApp = canUseNowPlaying({ isTauri, os: hostOs });
+  // On desktop, capturing system audio is the default source: start it once, when the host is ready.
+  const autoCaptureTried = useRef(false);
+  useEffect(() => {
+    if (!desktopApp || !isHost || !liveState.nativeAvailable || liveState.live || autoCaptureTried.current) return;
+    autoCaptureTried.current = true;
+    void liveRef.current?.startNative();
+  }, [desktopApp, isHost, liveState.nativeAvailable, liveState.live]);
 
   useEffect(() => {
     if (!playing || durationMs <= 0) return;
@@ -886,21 +895,26 @@ export function HostLobby() {
 
               {isHost && (
                 <>
-                  <DemoPackStrip
-                    disabled={!isHost || assetsUnavailable}
-                    fileError={assetsUnavailable ? LOCAL_ASSETS_NOTE : fileError}
-                    onPlayDemo={(id) => void playDemo(id)}
-                    onOpenSoundboard={() => {
-                      setShowSoundboard(true);
-                      scrollToPanel("demo");
-                    }}
-                    onUploadClick={() => {
-                      scrollToPanel("sources");
-                      fileRef.current?.click();
-                    }}
-                  />
+                  {!desktopApp && (
+                    <DemoPackStrip
+                      disabled={!isHost || assetsUnavailable}
+                      fileError={assetsUnavailable ? LOCAL_ASSETS_NOTE : fileError}
+                      onPlayDemo={(id) => void playDemo(id)}
+                      onOpenSoundboard={() => {
+                        setShowSoundboard(true);
+                        scrollToPanel("demo");
+                      }}
+                      onUploadClick={() => {
+                        scrollToPanel("sources");
+                        fileRef.current?.click();
+                      }}
+                    />
+                  )}
 
+                  {!desktopApp && (
                   <PanelCard id="panel-sources" title="Sources">
+                    {!desktopApp && (
+                      <>
                     <input
                       ref={fileRef}
                       type="file"
@@ -938,6 +952,8 @@ export function HostLobby() {
                       </Button>
                     )}
 
+                      </>
+                    )}
                     <div className={`mt-4 ${showSoundboard ? "ring-1 ring-accent/40 rounded-md p-3" : ""}`}>
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
                         Soundboard one-shots
@@ -951,7 +967,7 @@ export function HostLobby() {
                         >
                           Hand off the music
                         </Button>
-                        {SOUNDBOARD_IDS.map((id) => (
+                        {!desktopApp && SOUNDBOARD_IDS.map((id) => (
                           <Button
                             key={id}
                             size="sm"
@@ -967,6 +983,7 @@ export function HostLobby() {
                       </div>
                     </div>
                   </PanelCard>
+                  )}
 
                   <BluetoothSpeakers speakers={btSpeakers} />
                 </>
