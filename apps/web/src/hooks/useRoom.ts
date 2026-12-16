@@ -118,6 +118,8 @@ export function useRoom() {
   /** Set synchronously on room.joined, so a device.state right behind it is not dropped. */
   const localNodeIdRef = useRef<string | null>(null);
   const spotlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Host-clock start of the spotlight on the map, so its expiry can be re-checked once the clock syncs. */
+  const spotlightStartRef = useRef<number | null>(null);
   const calibRef = useRef<CalibrationSession | null>(null);
   const audioRef = useRef<RoomAudioSession | null>(null);
   const joinStarted = useRef<number | null>(null);
@@ -317,6 +319,7 @@ export function useRoom() {
         break;
       case "spotlight.state":
         // The server only says "off" while we are attached, so expire the highlight ourselves too.
+        spotlightStartRef.current = msg.active ? (msg.startedHostMs ?? null) : null;
         if (spotlightTimer.current) clearTimeout(spotlightTimer.current);
         spotlightTimer.current = msg.active
           ? setTimeout(
@@ -585,6 +588,22 @@ export function useRoom() {
 
   // Energy-Reactive Surround: while the host's preset is on, report the music's loudness and
   // beats (a few numbers, never audio). Stops when the preset, the surround switch or the room goes.
+  // Once the clock has synced, drop a spotlight highlight whose time is up (a catch-up that arrived
+  // before the first clock sample could not work this out).
+  const spotlightShown = state.spotlightNodeIds.length > 0;
+  useEffect(() => {
+    if (!spotlightShown) return;
+    const id = setInterval(() => {
+      const start = spotlightStartRef.current;
+      const clock = clockRef.current;
+      if (start === null || !clock || clock.quality().samples === 0) return;
+      if (clock.hostTimeNow() >= start + spotlightDurationMs()) {
+        setState((s) => ({ ...s, spotlightNodeIds: [] }));
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [spotlightShown]);
+
   const energyOn =
     state.session?.role === "host" && state.surround.enabled && state.surround.presetId === "energy_reactive";
   useEffect(() => {
