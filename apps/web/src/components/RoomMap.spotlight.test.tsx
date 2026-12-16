@@ -19,8 +19,17 @@ describe("RoomMap spotlight pulse", () => {
     const html = renderToStaticMarkup(<RoomMap devices={devices} spotlightNodeIds={["b"]} />);
     const marks = html.match(/data-spotlight="true"/g) ?? [];
     expect(marks.length).toBe(1);
-    const i = html.indexOf('data-spotlight="true"');
-    expect(html.slice(Math.max(0, i - 400), i + 400)).toContain("b");
+    // The mark sits in the device group whose position matches "b", not another device's.
+    const pos = (h: string) =>
+      (h.split("<g ").find((g) => g.includes('data-spotlight="true"')) ?? "").match(
+        /translate\(([-\d.]+),([-\d.]+)\)/,
+      )?.[0];
+    const forB = pos(html);
+    expect(forB).toBeDefined();
+    for (const other of ["a", "c"]) {
+      const h = renderToStaticMarkup(<RoomMap devices={devices} spotlightNodeIds={[other]} />);
+      expect(pos(h)).not.toBe(forB);
+    }
   });
 
   test("no spotlight, no marks", () => {

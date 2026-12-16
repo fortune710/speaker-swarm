@@ -20,11 +20,20 @@ export class MicCapture {
   private watchdog: ReturnType<typeof setTimeout> | null = null;
   private cleanups: Array<() => void> = [];
 
+  /** Bumped by stop(): a permission prompt answered after a stop() belongs to a cancelled request. */
+  private generation = 0;
+
   async start(): Promise<MicCaptureResult> {
+    const gen = this.generation;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { ...DESIRED },
       video: false,
     });
+    if (gen !== this.generation) {
+      // Cleanup ran while the prompt was open (e.g. the server ended the session): never go live.
+      for (const t of stream.getTracks()) t.stop();
+      throw new Error("Microphone request was cancelled");
+    }
     this.stream = stream;
     const track = stream.getAudioTracks()[0];
     if (!track) throw new Error("No audio track");
@@ -50,6 +59,7 @@ export class MicCapture {
   }
 
   stop(): void {
+    this.generation += 1;
     if (this.watchdog) clearTimeout(this.watchdog);
     for (const t of this.stream?.getTracks() ?? []) {
       t.stop();

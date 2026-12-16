@@ -20,6 +20,8 @@ export class AudioEngine {
   private spatialGain: GainNode;
   private masterUserGain: GainNode;
   readonly mixer: DeviceMixer;
+  /** Calibration chirps enter here: past the device gate and crossover, so mute/solo/level settings never colour a measurement. */
+  readonly calibrationOut: GainNode;
   /** Program audio of a local file, read by Energy-Reactive Surround. Silent: no output. */
   readonly programTap: AnalyserNode;
   private unlocked = false;
@@ -35,6 +37,8 @@ export class AudioEngine {
     this.programTap.fftSize = 2048;
     this.spatialGain.connect(this.mixer.input);
     this.mixer.output.connect(this.masterUserGain);
+    this.calibrationOut = this.ctx.createGain();
+    this.calibrationOut.connect(this.masterUserGain);
     this.masterUserGain.connect(this.ctx.destination);
     this.ctx.addEventListener("statechange", () => {
       // Track suspend/resume for playback queueing

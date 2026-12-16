@@ -2,6 +2,7 @@ import { localModeReady } from "./useLocalMode";
 import {
   ClockService,
   gateFromState,
+  spotlightDurationMs,
   type PresenceNode,
   type Role,
   type ServerMessage,
@@ -114,6 +115,9 @@ export function useRoom() {
   const clientRef = useRef<SignalingClient>(getSignalingClient());
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
+  /** Set synchronously on room.joined, so a device.state right behind it is not dropped. */
+  const localNodeIdRef = useRef<string | null>(null);
+  const spotlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const calibRef = useRef<CalibrationSession | null>(null);
   const audioRef = useRef<RoomAudioSession | null>(null);
   const joinStarted = useRef<number | null>(null);
@@ -181,6 +185,7 @@ export function useRoom() {
       case "room.joined": {
         // Set before any later latency.state is handled (the updater below may run late).
         audioRef.current?.setLocalNodeId(msg.nodeId);
+        localNodeIdRef.current = msg.nodeId;
         setState((s) => {
           const session: RoomSession = {
             code: msg.code,
@@ -299,7 +304,7 @@ export function useRoom() {
         break;
       case "device.state":
         {
-          const me = sessionRef.current?.nodeId;
+          const me = localNodeIdRef.current ?? sessionRef.current?.nodeId;
           if (me) audioRef.current?.setDeviceGate(gateFromState(me, msg.devices));
         }
         nativeMix.onDeviceState(msg.devices);
@@ -310,6 +315,14 @@ export function useRoom() {
         setState((s) => ({ ...s, soundPosition: msg.position }));
         break;
       case "spotlight.state":
+        // The server only says "off" while we are attached, so expire the highlight ourselves too.
+        if (spotlightTimer.current) clearTimeout(spotlightTimer.current);
+        spotlightTimer.current = msg.active
+          ? setTimeout(
+              () => setState((s) => ({ ...s, spotlightNodeIds: [] })),
+              spotlightDurationMs() + 200,
+            )
+          : null;
         setState((s) => ({ ...s, spotlightNodeIds: msg.active ? msg.targetNodeIds : [] }));
         break;
       case "throw.state":
@@ -569,6 +582,7 @@ export function useRoom() {
     if (!energyOn) return;
     const engine = AudioEngine.get();
     energyBus.start((m) => clientRef.current.send(m), engine.ctx.sampleRate);
+    // A local file feeds the analyser; live capture feeds the bus itself, so the tap stays off then.
     const tap = new EnergyTap(engine.programTap);
     tap.start();
     return () => {

@@ -15,7 +15,7 @@ export class EnergyTap {
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      if (!energyBus.active) return;
+      if (!energyBus.active || energyBus.liveSource) return;
       this.analyser.getFloatTimeDomainData(this.buf);
       // Only the newest 20 ms are new since the last poll.
       const fresh = Math.min(this.buf.length, Math.round(this.analyser.context.sampleRate * 0.02));

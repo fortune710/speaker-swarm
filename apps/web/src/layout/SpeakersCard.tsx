@@ -18,6 +18,7 @@ export function SpeakersCard({
   onSetDevice,
   onNormalize,
   onCalibrateDevice,
+  canCalibrateDevice,
   onAdd,
 }: {
   nodes: PresenceNode[];
@@ -29,6 +30,8 @@ export function SpeakersCard({
   onNormalize: () => void;
   /** Quick-calibrate one device; omit when the room has not been calibrated yet. */
   onCalibrateDevice?: (nodeId: string) => void;
+  /** Quick calibration needs two other placed speakers to listen; false hides the button for that one. */
+  canCalibrateDevice?: (nodeId: string) => boolean;
   onAdd: () => void;
 }) {
   return (
@@ -72,7 +75,11 @@ export function SpeakersCard({
               isHost={isHost}
               onSetRole={(role) => onSetRole(n.nodeId, role)}
               onSetDevice={(patch) => onSetDevice(n.nodeId, patch)}
-              onCalibrate={onCalibrateDevice ? () => onCalibrateDevice(n.nodeId) : undefined}
+              onCalibrate={
+                onCalibrateDevice && (canCalibrateDevice?.(n.nodeId) ?? true)
+                  ? () => onCalibrateDevice(n.nodeId)
+                  : undefined
+              }
             />
           );
         })}

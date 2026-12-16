@@ -99,6 +99,7 @@ export class LiveHostSession {
 
   private set(p: Partial<LiveHostState>): void {
     this.state = { ...this.state, ...p };
+    energyBus.setLive(this.state.live);
     for (const l of this.listeners) l(this.state);
   }
 
@@ -142,7 +143,11 @@ export class LiveHostSession {
           // context time → host time: this tab's clock + (host offset applied by the room session)
           const hostMs = this.hostNowMs() - (live.currentTime - ev.data.contextTime) * 1000;
           this.host.pushSamples(ev.data.samples, hostMs);
-          energyBus.feed(ev.data.samples);
+          // The energy analyser takes mono: average the interleaved left/right pairs.
+          const inter = ev.data.samples;
+          const mono = new Float32Array(inter.length >> 1);
+          for (let i = 0; i < mono.length; i++) mono[i] = (inter[2 * i]! + inter[2 * i + 1]!) / 2;
+          energyBus.feed(mono);
           let peak = 0;
           for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
           this.set({ level: Math.max(peak, this.state.level * 0.9) });
@@ -174,7 +179,7 @@ export class LiveHostSession {
         onLevel: (l) => {
           const lin = Number.isFinite(l.peakDb) ? 10 ** (l.peakDb / 20) : 0;
           this.set({ level: Math.min(1, lin) });
-          energyBus.feedPeak(Math.min(1, lin), 100);
+          energyBus.feedPeak(Math.min(1, lin), 20); // one level per 20 ms native frame
         },
         onState: (captureState) => this.set({ captureState }),
         onPrompt: (prompt) => this.set({ prompt }),

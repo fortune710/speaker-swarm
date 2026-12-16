@@ -34,10 +34,18 @@ import {
   type RoomDurableState,
 } from "./store/types";
 
-/**
- * In-memory session extras for layout / latency / surround / throws.
- * Durable snapshot is mirrored to StateStore via {@link persistDurable}.
- */
+/** Where on the ramp the envelope has this value (inverse of the smoothstep ramp), in ms. */
+function rampPositionMs(env: number): number {
+  const e = Math.min(1, Math.max(0, env));
+  let lo = 0;
+  let hi: number = SPOTLIGHT_TIMING.rampMs;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (spotlightEnvelope(mid) < e) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
 /** `throw.intent` with this sound hands the spotlight to a speaker instead of throwing a sound. */
 const PROGRAM_SOUND_ID = "program";
 /** How long a quick calibration waits for devices to say they are listening. */
@@ -49,6 +57,10 @@ const ENERGY_STALE_MS = 1500;
 /** How long the level then takes to fall to zero. */
 const ENERGY_FADE_MS = 1000;
 
+/**
+ * In-memory session extras for layout / latency / surround / throws.
+ * Durable snapshot is mirrored to StateStore via {@link persistDurable}.
+ */
 export class RoomSessionController {
   durable: RoomDurableState = defaultRoomDurableState();
   private readonly surround = new SurroundEngine();
@@ -71,6 +83,8 @@ export class RoomSessionController {
     participants: Set<string>;
     ready: Set<string>;
     started: boolean;
+    /** Whether a position was published; if not, the host is told when the session ends. */
+    placed: boolean;
     timers: Array<ReturnType<typeof setTimeout>>;
   } | null = null;
   /** Untransformed calibrated positions (before flip/rotate). */
@@ -122,10 +136,27 @@ export class RoomSessionController {
     );
   }
 
-  beginCalibSession(sessionId: string): void {
+  /** A quick calibration is running; a full one must wait (and vice versa is refused below). */
+  calibrationBusy(): boolean {
+    return this.single !== null;
+  }
+
+  beginCalibSession(sessionId: string, opts: { keepLevels?: boolean } = {}): void {
     this.activeCalibSessionId = sessionId;
     this.calibMeasurements.clear();
-    this.levelObservations.clear();
+    // A quick calibration must not wipe the room-wide readings "Match volumes" relies on.
+    if (!opts.keepLevels) this.levelObservations.clear();
+  }
+
+  /** End the session with this id (full or quick). False when it is not the running one. */
+  cancelCalibSession(sessionId: string): boolean {
+    if (this.single?.sessionId === sessionId) {
+      this.endSingle();
+      return true;
+    }
+    if (this.activeCalibSessionId !== sessionId) return false;
+    this.clearCalibSession();
+    return true;
   }
 
   /**
@@ -142,6 +173,7 @@ export class RoomSessionController {
       return { ok: false, message: "That speaker cannot listen, so it cannot be calibrated this way" };
     }
     if (this.single) return { ok: false, message: "A quick calibration is already running" };
+
     this.seedCalibratedBase();
     const anchors = this.pickAnchors(targetId);
     if (anchors.length < 2) {
@@ -151,7 +183,7 @@ export class RoomSessionController {
       };
     }
     const sessionId = `single-${Date.now().toString(36)}-${targetId}`;
-    this.beginCalibSession(sessionId);
+    this.beginCalibSession(sessionId, { keepLevels: true });
     const participants = new Set([targetId, ...anchors]);
     const s = {
       sessionId,
@@ -160,6 +192,7 @@ export class RoomSessionController {
       participants,
       ready: new Set<string>(),
       started: false,
+      placed: false,
       timers: [] as Array<ReturnType<typeof setTimeout>>,
     };
     this.single = s;
@@ -232,6 +265,14 @@ export class RoomSessionController {
     if (!s) return;
     for (const t of s.timers) clearTimeout(t);
     this.single = null;
+    if (!s.placed && s.started) {
+      this.room.send(s.requesterId, {
+        v: PROTOCOL_VERSION,
+        type: "error",
+        code: "BAD_MESSAGE",
+        message: "Could not locate that device. Check its microphone and try again",
+      } as AnyMessage);
+    }
     if (this.activeCalibSessionId === s.sessionId) this.clearCalibSession();
     for (const id of s.participants) {
       this.room.send(id, { v: PROTOCOL_VERSION, type: "calib.done", sessionId: s.sessionId });
@@ -245,9 +286,23 @@ export class RoomSessionController {
     this.calibratedBase = mergeManualOverrides(src.map(cloneLayoutNode), this.durable.manualOverrides);
   }
 
+  /**
+   * Where every placed speaker is right now, in the untransformed frame: the calibrated base with
+   * the host's manual positions on top, including speakers that were only ever placed by hand.
+   */
+  private anchorSnapshot(): LayoutNode[] {
+    const base = this.calibratedBase.map(cloneLayoutNode);
+    for (const [nodeId, position] of Object.entries(this.durable.manualOverrides)) {
+      if (!base.some((n) => n.nodeId === nodeId)) {
+        base.push({ nodeId, position: { ...position }, uncertaintyM: 0, calibrated: false, manualOverride: true });
+      }
+    }
+    return mergeManualOverrides(base, this.durable.manualOverrides);
+  }
+
   /** Up to three connected speakers with a known position, well spread out and best placed. */
   private pickAnchors(targetId: string): string[] {
-    const pool = this.calibratedBase.filter(
+    const pool = this.anchorSnapshot().filter(
       (n) => n.nodeId !== targetId && this.room.get(n.nodeId) && !this.room.isVirtual(n.nodeId),
     );
     if (pool.length === 0) return [];
@@ -279,7 +334,7 @@ export class RoomSessionController {
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-32));
 
     // The device's own output latency, from hearing itself, so it can be taken off the flight time.
-    let outputMs = this.durable.latencyByNode[s.targetId]?.measuredOutputLatencyMs ?? 0;
+    let outputMs: number | undefined = this.durable.latencyByNode[s.targetId]?.measuredOutputLatencyMs;
     const self = (this.calibMeasurements.get(s.targetId) ?? []).filter(
       (m) => m.emitterNodeId === s.targetId && m.confidence >= 0.5 && isFiniteNumber(m.tdoaMs),
     );
@@ -295,10 +350,13 @@ export class RoomSessionController {
       this.broadcastLatency();
     }
 
+    // Without the device's own output delay the flight times are wrong by metres: wait for it.
+    if (outputMs === undefined) return;
+    const known = this.anchorSnapshot();
     const anchors: PlacementAnchor[] = [];
     for (const [receiverId, list] of this.calibMeasurements) {
       if (receiverId === s.targetId) continue;
-      const base = this.calibratedBase.find((n) => n.nodeId === receiverId);
+      const base = known.find((n) => n.nodeId === receiverId);
       if (!base) continue;
       const heard = list.filter(
         (m) => m.emitterNodeId === s.targetId && isFiniteNumber(m.tdoaMs) && m.confidence >= 0.3,
@@ -306,7 +364,7 @@ export class RoomSessionController {
       if (heard.length === 0) continue;
       // The most confident readings, and their median, so one bad echo does not decide.
       const flights = heard
-        .map((m) => delayMsToMeters(Math.max(0.1, (m.tdoaMs as number) - outputMs)))
+        .map((m) => delayMsToMeters(Math.max(0.1, (m.tdoaMs as number) - (outputMs as number))))
         .sort((a, b) => a - b);
       anchors.push({
         position: base.position,
@@ -315,7 +373,7 @@ export class RoomSessionController {
       });
     }
     if (anchors.length < 2) return;
-    const others = this.calibratedBase.filter((n) => n.nodeId !== s.targetId);
+    const others = known.filter((n) => n.nodeId !== s.targetId);
     const centre = {
       x: others.reduce((a, n) => a + n.position.x, 0) / Math.max(1, others.length),
       y: others.reduce((a, n) => a + n.position.y, 0) / Math.max(1, others.length),
@@ -332,6 +390,7 @@ export class RoomSessionController {
     const at = this.calibratedBase.findIndex((n) => n.nodeId === s.targetId);
     if (at >= 0) this.calibratedBase[at] = entry;
     else this.calibratedBase.push(entry);
+    s.placed = true;
     this.publishLayout("mds");
   }
 
@@ -748,6 +807,12 @@ export class RoomSessionController {
     if (this.durable.surround.enabled || this.surround.enableMix(now) > 0 || this.spotlight) {
       const frame = this.surround.tick(now, devices, this.currentEnergy(now));
       const sp = this.spotlight;
+      const surroundOwnsMix = this.durable.surround.enabled || this.surround.enableMix(now) > 0;
+      if (sp && !surroundOwnsMix) {
+        // Surround is off, so nodes are playing at full gain: hand off from (and back to) that,
+        // not from the 1/sqrt(n) resting mix.
+        frame.mixes = frame.mixes.map((m) => ({ ...m, gain: 1 }));
+      }
       if (sp) {
         const elapsed = now - sp.startedMs;
         frame.mixes = applySpotlight(frame.mixes, sp.targetIds, spotlightEnvelope(elapsed), frame.floor);
@@ -781,7 +846,7 @@ export class RoomSessionController {
     const devices: DevicePose[] = placed.map((n) => ({
       nodeId: n.nodeId,
       position: n.position,
-      active: Boolean(this.room.get(n.nodeId)),
+      active: this.room.hasNode(n.nodeId),
       speakerType: this.room.speakerTypeOf(n.nodeId),
     }));
     const placedIds = new Set(placed.map((n) => n.nodeId));
@@ -871,10 +936,28 @@ export class RoomSessionController {
         : flickTargetDevice(origin, velocity, poses);
     if (!target) return;
     const now = serverNowMs();
-    this.spotlight = { targetIds: [target], startedMs: now };
+    // A second swipe while one is running carries on from the emphasis already in place instead of
+    // snapping back to the room's own mix: start it at the point on the ramp that matches.
+    const current = this.spotlight ? spotlightEnvelope(now - this.spotlight.startedMs) : 0;
+    const resumeAt = current > 0 ? rampPositionMs(current) : 0;
+    this.spotlight = { targetIds: [target], startedMs: now - resumeAt };
     this.broadcastSpotlight(true);
     this.ensureSpatialLoop();
     this.tickSpatial();
+  }
+
+  /** The running spotlight as a message, for someone who joins while it is on. */
+  spotlightStateMessage() {
+    const s = this.spotlight;
+    if (!s || serverNowMs() - s.startedMs >= spotlightDurationMs()) return null;
+    return {
+      v: PROTOCOL_VERSION,
+      type: "spotlight.state" as const,
+      active: true,
+      targetNodeIds: s.targetIds,
+      startedHostMs: s.startedMs,
+      ...SPOTLIGHT_TIMING,
+    };
   }
 
   private broadcastSpotlight(active: boolean): void {

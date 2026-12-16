@@ -998,8 +998,9 @@ export function HostLobby() {
               onSetRole={(nodeId, role) => setRole(nodeId, role)}
               onSetDevice={(nodeId, patch) => setDevice(nodeId, patch)}
               onNormalize={() => normalizeVolumes()}
-              onCalibrateDevice={
-                state.layout.filter((n) => n.calibrated).length >= 2 ? (id) => calibrateDevice(id) : undefined
+              onCalibrateDevice={(id) => calibrateDevice(id)}
+              canCalibrateDevice={(id) =>
+                state.layout.filter((n) => n.calibrated && n.nodeId !== id).length >= 2
               }
               onAdd={() => void copyLink()}
             />

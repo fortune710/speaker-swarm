@@ -348,8 +348,9 @@ export class RoomAudioSession {
     if (!this.throwBus) {
       this.throwBus = this.engine.ctx.createGain();
       this.throwBus.gain.value = 1;
-      // Route through userGain so the transport volume slider still applies.
-      this.throwBus.connect(this.engine.userGain);
+      // Through the device gate (mute / solo / level) and then the volume slider, but past the
+      // spatial gain and the crossover filters.
+      this.throwBus.connect(this.engine.mixer.output);
     }
     return this.throwBus;
   }

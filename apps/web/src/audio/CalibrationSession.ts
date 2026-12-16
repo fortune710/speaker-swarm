@@ -72,6 +72,8 @@ export class CalibrationSession {
         constraintsHonored: result.constraintsHonored,
       });
     } catch (err) {
+      // Cancelled while the permission prompt was open: say nothing about a session that is over.
+      if (!this.state.active || this.state.sessionId !== sessionId) return;
       const denied =
         err instanceof DOMException &&
         (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
@@ -208,7 +210,7 @@ export class CalibrationSession {
     buf.copyToChannel(new Float32Array(pcm), 0);
     const src = this.engine.ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(this.engine.gain);
+    src.connect(this.engine.calibrationOut);
     src.start();
   }
 
