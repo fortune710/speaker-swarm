@@ -69,3 +69,12 @@ describe("broadcast extension config", () => {
     expect(src).not.toContain("case .audioMic");
   });
 });
+
+describe("app.json", () => {
+  test("declares the plugin, the App Group and the EAS extension statically", () => {
+    expect(app.plugins).toContain("./plugins/broadcast-extension");
+    // EAS reads these before any plugin runs, so they must be in the file itself.
+    expect(app.ios.entitlements["com.apple.security.application-groups"]).toContain(APP_GROUP);
+    expect(app.extra.eas.build.experimental.ios.appExtensions[0].bundleIdentifier).toBe(EXTENSION_BUNDLE_ID);
+  });
+});

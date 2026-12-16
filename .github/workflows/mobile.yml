@@ -52,6 +52,47 @@ jobs:
         working-directory: apps/mobile
         run: bunx expo export --platform android --output-dir dist-android
 
+  # The only job that compiles Swift/Kotlin and signs the iOS extension. It runs when native code,
+  # config plugins or EAS config change, and needs the EXPO_TOKEN secret (skipped on forks).
+  dev-build:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: native
+        with:
+          filters: |
+            native:
+              - 'apps/mobile/modules/**'
+              - 'apps/mobile/plugins/**'
+              - 'apps/mobile/app.json'
+              - 'apps/mobile/eas.json'
+      - uses: oven-sh/setup-bun@v2
+        if: steps.native.outputs.native == 'true'
+        with:
+          bun-version: latest
+      - uses: expo/expo-github-action@v8
+        if: steps.native.outputs.native == 'true'
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Install
+        if: steps.native.outputs.native == 'true'
+        working-directory: .
+        run: bun install --frozen-lockfile
+      - name: Dev build Android
+        if: steps.native.outputs.native == 'true'
+        run: eas build --platform android --profile development --non-interactive --wait
+      # A device build, not a simulator one, so the extension's provisioning profile is exercised.
+      - name: Dev build iOS (signed, with the broadcast extension)
+        if: steps.native.outputs.native == 'true'
+        run: eas build --platform ios --profile development-device --non-interactive --wait
+
   build:
     if: github.event_name == 'workflow_dispatch'
     needs: check
