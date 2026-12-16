@@ -96,6 +96,37 @@ describe("Throw-to-Hand-Off (DEF-232)", () => {
     expect(Math.max(...g) - Math.min(...g)).toBeLessThan(0.02);
   }, 15_000);
 
+  test("a second swipe during the hold hands over smoothly: no speaker jumps", async () => {
+    const { host, hostIn, nodes } = await room();
+    const [a, b] = [nodes[1]!.nodeId, nodes[2]!.nodeId];
+    const swipe = (target: string) =>
+      send(host, {
+        type: "throw.intent",
+        soundId: "program",
+        origin: { x: 0, y: 0 },
+        velocity: { x: 4, y: 3 },
+        targetNodeId: target,
+        hostTimeMs: Date.now(),
+      });
+    swipe(a);
+    await until(() => {
+      const f = [...hostIn].reverse().find((m) => m.type === "spatial.frame");
+      return f && gains(f)[a]! > 0.6 ? f : undefined;
+    });
+    const mark = hostIn.length;
+    swipe(b);
+    await new Promise((r) => setTimeout(r, 400));
+    const frames = hostIn.slice(mark).filter((m) => m.type === "spatial.frame");
+    expect(frames.length).toBeGreaterThan(5);
+    // Between consecutive frames (~33 ms) no speaker's gain jumps by more than 0.15.
+    for (let i = 1; i < frames.length; i++) {
+      for (const id of [a, b]) {
+        const d = Math.abs(gains(frames[i]!)[id]! - gains(frames[i - 1]!)[id]!);
+        expect(d).toBeLessThan(0.15);
+      }
+    }
+  }, 10_000);
+
   test("a swipe with no named speaker picks the one it points toward", async () => {
     const { host, hostIn, nodes } = await room();
     send(host, {

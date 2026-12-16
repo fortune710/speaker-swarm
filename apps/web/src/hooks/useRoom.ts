@@ -320,7 +320,13 @@ export function useRoom() {
         spotlightTimer.current = msg.active
           ? setTimeout(
               () => setState((s) => ({ ...s, spotlightNodeIds: [] })),
-              spotlightDurationMs() + 200,
+              // Time left from the message's own start (host clock); a resend near the end is short.
+              Math.max(
+                0,
+                msg.startedHostMs !== undefined && clockRef.current
+                  ? msg.startedHostMs + spotlightDurationMs() - clockRef.current.hostTimeNow()
+                  : spotlightDurationMs(),
+              ) + 200,
             )
           : null;
         setState((s) => ({ ...s, spotlightNodeIds: msg.active ? msg.targetNodeIds : [] }));

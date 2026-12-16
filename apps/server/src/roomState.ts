@@ -48,6 +48,8 @@ function rampPositionMs(env: number): number {
 }
 /** `throw.intent` with this sound hands the spotlight to a speaker instead of throwing a sound. */
 const PROGRAM_SOUND_ID = "program";
+/** How long the speaker that loses the spotlight takes to ease back to the room's mix. */
+const SPOTLIGHT_HANDOVER_MS = 600;
 /** How long a quick calibration waits for devices to say they are listening. */
 const SINGLE_READY_TIMEOUT_MS = 3000;
 /** After the last chirp, how long reports can still arrive before the session is closed. */
@@ -75,6 +77,8 @@ export class RoomSessionController {
   private activeCalibSessionId: string | null = null;
   /** Hand-off spotlight in progress (DEF-232): who has it and since when. */
   private spotlight: { targetIds: string[]; startedMs: number } | null = null;
+  /** The speaker a swipe just took the spotlight from: its emphasis eases out instead of snapping off. */
+  private fadingSpotlight: { targetIds: string[]; fromEnv: number; atMs: number } | null = null;
   /** A quick one-device calibration in progress (DEF-231). */
   private single: {
     sessionId: string;
@@ -334,7 +338,9 @@ export class RoomSessionController {
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-32));
 
     // The device's own output latency, from hearing itself, so it can be taken off the flight time.
-    let outputMs: number | undefined = this.durable.latencyByNode[s.targetId]?.measuredOutputLatencyMs;
+    // A trim-only entry (no calibration session) is a placeholder, not a measured latency.
+    const stored = this.durable.latencyByNode[s.targetId];
+    let outputMs: number | undefined = stored && stored.sessionId !== "" ? stored.measuredOutputLatencyMs : undefined;
     const self = (this.calibMeasurements.get(s.targetId) ?? []).filter(
       (m) => m.emitterNodeId === s.targetId && m.confidence >= 0.5 && isFiniteNumber(m.tdoaMs),
     );
@@ -813,6 +819,12 @@ export class RoomSessionController {
         // not from the 1/sqrt(n) resting mix.
         frame.mixes = frame.mixes.map((m) => ({ ...m, gain: 1 }));
       }
+      const fd = this.fadingSpotlight;
+      if (fd) {
+        const k = 1 - (now - fd.atMs) / SPOTLIGHT_HANDOVER_MS;
+        if (k <= 0) this.fadingSpotlight = null;
+        else frame.mixes = applySpotlight(frame.mixes, fd.targetIds, fd.fromEnv * k, frame.floor);
+      }
       if (sp) {
         const elapsed = now - sp.startedMs;
         frame.mixes = applySpotlight(frame.mixes, sp.targetIds, spotlightEnvelope(elapsed), frame.floor);
@@ -939,8 +951,16 @@ export class RoomSessionController {
     // A second swipe while one is running carries on from the emphasis already in place instead of
     // snapping back to the room's own mix: start it at the point on the ramp that matches.
     const current = this.spotlight ? spotlightEnvelope(now - this.spotlight.startedMs) : 0;
-    const resumeAt = current > 0 ? rampPositionMs(current) : 0;
-    this.spotlight = { targetIds: [target], startedMs: now - resumeAt };
+    const prev = this.spotlight;
+    const sameTarget = prev !== null && prev.targetIds.length === 1 && prev.targetIds[0] === target;
+    if (prev && !sameTarget && current > 0) {
+      // A new speaker takes over: the old one eases out while the new one ramps in from zero.
+      this.fadingSpotlight = { targetIds: prev.targetIds, fromEnv: current, atMs: now };
+      this.spotlight = { targetIds: [target], startedMs: now };
+    } else {
+      const resumeAt = current > 0 ? rampPositionMs(current) : 0;
+      this.spotlight = { targetIds: [target], startedMs: now - resumeAt };
+    }
     this.broadcastSpotlight(true);
     this.ensureSpatialLoop();
     this.tickSpatial();
