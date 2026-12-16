@@ -40,8 +40,8 @@ export class SignalingClient {
   private url: string | undefined;
   private readonly maxBackoffMs: number;
   private readonly maxConnectAttempts: number;
-  private readonly guard: NetworkGuard | undefined;
-  private readonly prepare: ((url: string) => Promise<void>) | undefined;
+  private guard: NetworkGuard | undefined;
+  private prepare: ((url: string) => Promise<void>) | undefined;
   private opening = false;
   private handlers = new Set<Handler>();
   private connectionHandlers = new Set<ConnectionHandler>();
@@ -60,6 +60,16 @@ export class SignalingClient {
     this.maxConnectAttempts = opts.maxConnectAttempts ?? 4;
     this.guard = opts.guard;
     this.prepare = opts.prepare;
+  }
+
+  /** Switch local-only mode on or off for the next connection. */
+  setGuard(guard: NetworkGuard | undefined): void {
+    this.guard = guard;
+  }
+
+  /** Set (or clear) the hook that runs before each socket opens. */
+  setPrepare(prepare: ((url: string) => Promise<void>) | undefined): void {
+    this.prepare = prepare;
   }
 
   getUrl(): string | undefined {

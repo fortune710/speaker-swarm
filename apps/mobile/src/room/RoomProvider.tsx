@@ -27,6 +27,9 @@ import {
 } from "@/lib/joinLink";
 import { syncLocksNative } from "../../modules/swarm-audio";
 import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
+import { nativeLan } from "../../modules/swarm-audio";
+import { createLanPrepare, lanSignalingUrl, type LanRoom } from "@/lan/lan";
+import { localMode } from "@/lan/localModeStore";
 import { createCalibration } from "@/calibration/createCalibration";
 import type { CalibUiState, MobileCalibrationSession } from "@/calibration/MobileCalibrationSession";
 import { createPlayerPort } from "@/playback/createPlayerPort";
@@ -52,6 +55,8 @@ interface RoomApi {
   /** Create a room on the current server and become its host. */
   createRoom: () => Promise<void>;
   leave: () => void;
+  /** Join a room found on the local network (no internet needed). */
+  joinLan: (room: LanRoom) => Promise<void>;
   /** Calibration status: `micOn` is true only while the mic is actually capturing. */
   calibration: CalibUiState;
   /** Re-align playback with the room and restart it (after another app took the audio). */
@@ -406,6 +411,11 @@ export function RoomProvider({ children }: PropsWithChildren) {
     // setUrl() closes the old socket, whose disconnect handler cancels any pending op, so begin after it.
     if (target.origin) client.setUrl(signalingUrlForOrigin(target.origin));
     const op = pendingRef.current.begin();
+    client.setGuard(localMode.guard());
+    if (target.origin) {
+      client.setPrepare(undefined);
+      client.setUrl(signalingUrlForOrigin(target.origin));
+    }
     try {
       await client.connect();
       if (!pendingRef.current.isCurrent(op)) return; // the user left while connecting
@@ -428,8 +438,24 @@ export function RoomProvider({ children }: PropsWithChildren) {
     }
   }, []);
 
+  const joinLan = useCallback(
+    async (room: LanRoom) => {
+      const client = clientRef.current;
+      client.setPrepare(
+        createLanPrepare(room, async (h, p, fp) => {
+          if (!nativeLan) throw new Error("This build cannot trust a local relay's certificate.");
+          await nativeLan.pin(h, p, fp);
+        }),
+      );
+      client.setUrl(lanSignalingUrl(room));
+      await join({ code: room.code });
+    },
+    [join],
+  );
+
   const createRoom = useCallback(async () => {
     const client = clientRef.current;
+    client.setGuard(localMode.guard());
     dispatch({ type: "connecting" });
     sessionRef.current = undefined;
     const op = pendingRef.current.begin();
@@ -471,8 +497,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
 
   const api = useMemo(
-    () => ({ state, calibration, join, createRoom, leave, resumePlayback }),
-    [state, calibration, join, createRoom, leave, resumePlayback],
+    () => ({ state, calibration, join, joinLan, createRoom, leave, resumePlayback }),
+    [state, calibration, join, joinLan, createRoom, leave, resumePlayback],
   );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }
