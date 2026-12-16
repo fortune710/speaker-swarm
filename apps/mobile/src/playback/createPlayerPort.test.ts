@@ -2,7 +2,11 @@
 import { describe, expect, mock, test } from "bun:test";
 
 mock.module("expo-audio", () => ({ createAudioPlayer: () => ({}) }));
-mock.module("../../modules/swarm-audio", () => ({ getOutputLatencyMs: () => 7 }));
+mock.module("../../modules/swarm-audio", () => ({
+  getOutputLatencyMs: () => 7,
+  // Native player surface absent: constructing the default native engine must fail.
+  nativePlayer: null,
+}));
 
 const { createPlayerPort } = await import("./createPlayerPort");
 const { PlayerPort } = await import("./PlayerPort");
@@ -49,5 +53,29 @@ describe("createPlayerPort", () => {
       }
     }
     expect(() => createPlayerPort({ backend: Broken })).toThrow("nope");
+  });
+
+  test("preferNative uses the native engine when the module provides it", async () => {
+    const { createFakeNativePlayer } = await import("../testing/fakeNativePlayer");
+    const { NativeBackend } = await import("./NativeBackend");
+    const native = createFakeNativePlayer();
+    const { port, backendKind } = createPlayerPort({
+      backend: class extends NativeBackend {
+        constructor() {
+          super({ native });
+        }
+      },
+      fallback: ExpoAudioBackend,
+    });
+    expect(backendKind).toBe("custom");
+    native.setLatencyMs(31);
+    expect(port.getOutputLatencyMs()).toBe(31);
+  });
+
+  test("native: true falls back to expo-audio and reports why when the module has no player", () => {
+    const reports: string[] = [];
+    const { backendKind } = createPlayerPort({ native: true, onFallback: (e) => reports.push(e.message) });
+    expect(backendKind).toBe("fallback");
+    expect(reports[0]).toMatch(/native player/i);
   });
 });
