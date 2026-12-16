@@ -1,8 +1,13 @@
 import { NativeModule, requireNativeModule } from "expo";
 
-import type { AudioRouteInfo } from "./SwarmAudio.types";
+import type { AudioRouteInfo, SwarmAudioEvents } from "./SwarmAudio.types";
 
-declare class SwarmAudioModule extends NativeModule {
+/** `addListener` payload typing: each event name maps to a one-argument handler. */
+type SwarmAudioNativeEvents = {
+  [K in keyof SwarmAudioEvents]: (payload: SwarmAudioEvents[K]) => void;
+};
+
+declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   /** Output latency reported for the current route, or null where the OS has no such API. */
   getOutputLatencyMs(): number | null;
   getRouteInfo(): AudioRouteInfo;
