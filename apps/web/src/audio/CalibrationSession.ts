@@ -25,6 +25,9 @@ export type CalibUiState = {
 
 type Listener = (s: CalibUiState) => void;
 
+/** How long before a native chirp plays it is handed to the desktop engine (it cannot be recalled after). */
+const NATIVE_HANDOVER_MS = 200;
+
 /**
  * Client-side calibration orchestrator: mic capture + chirp emit + worklet detect.
  */
@@ -107,9 +110,17 @@ export class CalibrationSession {
     // Speakers this app drives natively cannot play a browser chirp: the desktop app plays it.
     for (const slot of nativeSlots) {
       const delayMs = this.msUntil(slot.hostTimeMs);
-      void this.native.play(slot.endpointId, delayMs, msg.chirpSpec).catch(() => {
-        // The speaker may have just disconnected; it will simply report no measurement.
-      });
+      // The desktop engine cannot cancel a chirp it has queued, so hand it over only shortly
+      // before it plays; until then a cancel (cleanup) can still stop it.
+      const lead = Math.max(0, delayMs - NATIVE_HANDOVER_MS);
+      const t = setTimeout(() => {
+        this.timers.delete(t);
+        if (this.state.sessionId !== msg.sessionId) return;
+        void this.native.play(slot.endpointId, delayMs - lead, msg.chirpSpec).catch(() => {
+          // The speaker may have just disconnected; it will simply report no measurement.
+        });
+      }, lead);
+      this.timers.add(t);
     }
     // Schedule chirp emits for our slots
     for (const slot of mySlots) {
