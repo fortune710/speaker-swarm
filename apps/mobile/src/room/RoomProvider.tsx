@@ -28,8 +28,13 @@ import {
 import { syncLocksNative } from "../../modules/swarm-audio";
 import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
 import { nativeLan } from "../../modules/swarm-audio";
+import { nativeLan, syncLocksNative, type NowPlaying } from "../../modules/swarm-audio";
 import { createLanPrepare, lanSignalingUrl, type LanRoom } from "@/lan/lan";
 import { localMode } from "@/lan/localModeStore";
+import { startHostCalibration } from "@/calibration/startHostCalibration";
+import { createHostSession } from "@/host/createHostSession";
+import type { HostSession } from "@/host/HostSession";
+import { buildJoinLink } from "@/lib/joinLink";
 import { createCalibration } from "@/calibration/createCalibration";
 import type { CalibUiState, MobileCalibrationSession } from "@/calibration/MobileCalibrationSession";
 import { createPlayerPort } from "@/playback/createPlayerPort";
@@ -57,6 +62,14 @@ interface RoomApi {
   leave: () => void;
   /** Join a room found on the local network (no internet needed). */
   joinLan: (room: LanRoom) => Promise<void>;
+  /** The host's source controller; null until this device has created a room. */
+  host: HostSession | null;
+  /** What the OS is playing, while the host is on system audio. Local only, never sent. */
+  nowPlaying: NowPlaying | null;
+  /** The invite link (QR) for the room this device hosts. */
+  inviteLink: string | null;
+  /** Ask every speaker to take part in a calibration run. */
+  startCalibration: () => void;
   /** Calibration status: `micOn` is true only while the mic is actually capturing. */
   calibration: CalibUiState;
   /** Re-align playback with the room and restart it (after another app took the audio). */
@@ -96,6 +109,9 @@ export function RoomProvider({ children }: PropsWithChildren) {
   );
   const [state, dispatch] = useReducer(roomReducer, initialRoomState);
   const calibrationRef = useRef<MobileCalibrationSession | null>(null);
+  const hostRef = useRef<HostSession | null>(null);
+  const [nowPlaying, setNowPlaying] = useState<NowPlaying | null>(null);
+  const [host, setHost] = useState<HostSession | null>(null);
   const [calibration, setCalibration] = useState<CalibUiState>({
     active: false,
     micOn: false,
@@ -189,6 +205,19 @@ export function RoomProvider({ children }: PropsWithChildren) {
           reportHealthRef.current?.();
           keepAliveRef.current?.start();
           void leaveNotificationRef.current.show(msg.code);
+          const clock = clockRef.current;
+          const origin = originForSignalingUrl(clientRef.current.getUrl());
+          if (clock && origin) {
+            hostRef.current?.dispose();
+            hostRef.current = createHostSession({
+              client: clientRef.current,
+              clock,
+              origin,
+              room: { code: session.code, nodeId: session.nodeId, resumeToken: session.resumeToken },
+              onNowPlaying: setNowPlaying,
+            });
+            setHost(hostRef.current);
+          }
           break;
         }
         case "presence.update":
@@ -227,6 +256,9 @@ export function RoomProvider({ children }: PropsWithChildren) {
           calibrationRef.current?.onDone(msg.sessionId);
           break;
         case "room.closed":
+          hostRef.current?.dispose();
+          hostRef.current = null;
+          setHost(null);
           calibrationRef.current?.onBackground();
           sessionRef.current = undefined;
           stopPlayback();
@@ -479,6 +511,9 @@ export function RoomProvider({ children }: PropsWithChildren) {
       // already disconnected
     }
     sessionRef.current = undefined;
+    hostRef.current?.dispose();
+    hostRef.current = null;
+    setHost(null);
     stopPlayback();
     keepAliveRef.current?.stop();
     void leaveNotificationRef.current.hide();
@@ -494,11 +529,34 @@ export function RoomProvider({ children }: PropsWithChildren) {
     if (state.status !== "joined") calibrationRef.current?.onBackground();
   }, [state.status]);
 
+  const inviteLink = useMemo(() => {
+    const session = state.session;
+    const origin = originForSignalingUrl(clientRef.current.getUrl());
+    if (!host || !session || !origin) return null;
+    try {
+      return buildJoinLink({ origin, code: session.code, joinToken: session.joinToken });
+    } catch {
+      return null;
+    }
+  }, [host, state.session]);
+
+  const startCalibration = useCallback(() => {
+    const clock = clockRef.current;
+    if (!clock) return;
+    startHostCalibration({
+      send: (m) => clientRef.current.send(m as never),
+      nodeIds: state.nodes.map((n) => n.nodeId),
+      hostNowMs: () => clock.hostTimeNow(),
+      timers: realTimers,
+      newId: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    });
+  }, [state.nodes]);
+
   const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
 
   const api = useMemo(
-    () => ({ state, calibration, join, joinLan, createRoom, leave, resumePlayback }),
-    [state, calibration, join, joinLan, createRoom, leave, resumePlayback],
+    () => ({ state, calibration, host, nowPlaying, inviteLink, startCalibration, join, joinLan, createRoom, leave, resumePlayback }),
+    [state, calibration, host, nowPlaying, inviteLink, startCalibration, join, joinLan, createRoom, leave, resumePlayback],
   );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }
