@@ -55,6 +55,7 @@ export function Artwork({
     >
       {src && (
         <img
+          key={src}
           src={src}
           alt=""
           draggable={false}

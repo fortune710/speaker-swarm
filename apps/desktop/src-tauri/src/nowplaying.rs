@@ -41,20 +41,26 @@ pub fn nowplaying_set_active(state: State<'_, NowPlayingState>, active: bool) {
 
 /// A footer button press for the app that is playing (play/pause, next, previous).
 /// Returns whether a player took it; the changed state is pushed to the page straight away.
+///
+/// Async and on a blocking worker: reading and controlling a player runs helper programs that
+/// can take seconds, which must not freeze the window. The new state is published while the
+/// tracker is still locked, so an older watcher update can never arrive after it.
 #[tauri::command]
-pub fn nowplaying_control(
-    app: AppHandle,
-    state: State<'_, NowPlayingState>,
-    control: Control,
-) -> bool {
-    let (ok, change) = match state.tracker.lock().unwrap().as_mut() {
-        Some(t) => t.control(control),
-        None => return false,
-    };
-    if let Some(now) = change {
-        let _ = app.emit("nowplaying://changed", now);
-    }
-    ok
+pub async fn nowplaying_control(app: AppHandle, control: Control) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<NowPlayingState>();
+        let mut guard = state.tracker.lock().unwrap();
+        let Some(t) = guard.as_mut() else {
+            return false;
+        };
+        let (ok, change) = t.control(control);
+        if let Some(now) = change {
+            let _ = app.emit("nowplaying://changed", now);
+        }
+        ok
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Poll while active and tell the UI only when the track or play state changes.
@@ -67,11 +73,12 @@ pub fn watch(app: AppHandle) {
         if !state.active.load(Ordering::SeqCst) {
             continue;
         }
-        let change = match state.tracker.lock().unwrap().as_mut() {
-            Some(t) => t.poll(),
-            None => continue,
+        // Publish while still holding the lock, in step with `nowplaying_control`.
+        let mut guard = state.tracker.lock().unwrap();
+        let Some(t) = guard.as_mut() else {
+            continue;
         };
-        if let Some(now) = change {
+        if let Some(now) = t.poll() {
             let _ = app.emit("nowplaying://changed", now);
         }
     });

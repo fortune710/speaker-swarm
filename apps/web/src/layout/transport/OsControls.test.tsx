@@ -6,7 +6,7 @@ const noop = () => undefined;
 const base = {
   playing: false,
   positionMs: 0,
-  durationMs: 0,
+  durationMs: 180000,
   isHost: true,
   hasTrack: true,
   shuffle: false,
@@ -36,6 +36,10 @@ describe("TransportControls driving the OS player", () => {
     expect(isDisabled(button(out, "Shuffle off"))).toBe(true);
     expect(isDisabled(button(out, "Repeat off"))).toBe(true);
     expect(out).toMatch(/<input[^>]*\sdisabled/);
+  });
+
+  test("the same fixture does allow seeking when the OS player is not the source", () => {
+    expect(html({ osControlled: false })).not.toMatch(/<input[^>]*\sdisabled/);
   });
 
   test("a guest still cannot press anything", () => {

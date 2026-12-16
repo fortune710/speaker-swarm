@@ -777,6 +777,19 @@ export function HostLobby() {
       <WorkspaceShell
         banners={
           <>
+            {desktopApp && liveState.prompt && (
+              <div role="alert" className="bg-[#5a4a1f] px-4 py-2 text-center text-sm text-ink">
+                <strong>{liveState.prompt.title}</strong> {liveState.prompt.body}{" "}
+                {liveState.prompt.deepLink && (
+                  <a className="underline" href={liveState.prompt.deepLink}>
+                    {liveState.prompt.actionLabel}
+                  </a>
+                )}
+                <Button size="sm" variant="ghost" className="ml-2" onClick={() => liveRef.current?.retryNative()}>
+                  Try again
+                </Button>
+              </div>
+            )}
             {state.notice && (
               <div className="bg-[#5a4a1f] px-4 py-2 text-center text-sm font-semibold text-ink">
                 {state.notice}

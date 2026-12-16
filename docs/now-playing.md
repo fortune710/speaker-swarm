@@ -1,8 +1,10 @@
 # Now Playing from the OS (desktop only)
 
 The host page footer shows the title, artist, album and cover of what the computer is
-playing, while the host streams system audio. It is read-only (no play/pause control of the
-other app), shown on the host page only, and never sent to the server or to other devices.
+playing, while the host streams system audio. The footer's play/pause, previous and next
+buttons control that player (macOS Spotify and Music, Linux MPRIS through `playerctl`, Windows
+media session); shuffle, repeat and seeking are not supported there and stay disabled. It is shown
+on the host page only, and never sent to the server or to other devices.
 It does not depend on how audio travels, so it works on cloud, LAN and Bluetooth rooms alike.
 
 ## Backends (`apps/desktop/src-tauri/crates/swarm-nowplaying`)
