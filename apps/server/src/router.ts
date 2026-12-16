@@ -290,10 +290,12 @@ export class MessageRouter {
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.start":
+        if (!room.session.isCurrentCalibSession(msg.sessionId)) break;
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.cancel":
         // A stale cancel (older session id) must not end a newer one.
+        if (!room.session.isCurrentCalibSession(msg.sessionId)) break;
         room.session.cancelCalibSession(msg.sessionId);
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;

@@ -141,6 +141,11 @@ export class RoomSessionController {
   }
 
   /** A quick calibration is running; a full one must wait (and vice versa is refused below). */
+  /** Is this the running session (full or quick)? Stale starts and cancels are not relayed. */
+  isCurrentCalibSession(sessionId: string): boolean {
+    return this.activeCalibSessionId === sessionId || this.single?.sessionId === sessionId;
+  }
+
   calibrationBusy(): boolean {
     return this.single !== null;
   }
@@ -187,7 +192,7 @@ export class RoomSessionController {
       };
     }
     const sessionId = `single-${Date.now().toString(36)}-${targetId}`;
-    this.beginCalibSession(sessionId, { keepLevels: true });
+    // A quick calibration has its own session id; a full one that is running keeps its own.
     const participants = new Set([targetId, ...anchors]);
     const s = {
       sessionId,
@@ -277,7 +282,6 @@ export class RoomSessionController {
         message: "Could not locate that device. Check its microphone and try again",
       } as AnyMessage);
     }
-    if (this.activeCalibSessionId === s.sessionId) this.clearCalibSession();
     for (const id of s.participants) {
       this.room.send(id, { v: PROTOCOL_VERSION, type: "calib.done", sessionId: s.sessionId });
     }
@@ -296,12 +300,24 @@ export class RoomSessionController {
    */
   private anchorSnapshot(): LayoutNode[] {
     const base = this.calibratedBase.map(cloneLayoutNode);
-    for (const [nodeId, position] of Object.entries(this.durable.manualOverrides)) {
+    // Manual positions are dragged on the displayed (flipped / rotated) map; bring them back to
+    // the base frame so every anchor is in one coordinate system.
+    const inBase: Record<string, { x: number; y: number }> = {};
+    const entries = Object.entries(this.durable.manualOverrides);
+    const asNodes: LayoutNode[] = entries.map(([nodeId, position]) => ({
+      nodeId,
+      position: { ...position },
+      uncertaintyM: 0,
+      calibrated: false,
+      manualOverride: true,
+    }));
+    for (const n of invertLayoutTransform(asNodes, this.durable.layoutTransform)) inBase[n.nodeId] = n.position;
+    for (const [nodeId, position] of Object.entries(inBase)) {
       if (!base.some((n) => n.nodeId === nodeId)) {
         base.push({ nodeId, position: { ...position }, uncertaintyM: 0, calibrated: false, manualOverride: true });
       }
     }
-    return mergeManualOverrides(base, this.durable.manualOverrides);
+    return mergeManualOverrides(base, inBase);
   }
 
   /** Up to three connected speakers with a known position, well spread out and best placed. */
@@ -405,12 +421,12 @@ export class RoomSessionController {
     sessionId: string,
     measurements: CalibMeasurement[],
   ): boolean {
-    if (!this.activeCalibSessionId || sessionId !== this.activeCalibSessionId) {
-      return false;
-    }
     if (this.single?.sessionId === sessionId) {
       this.ingestSingleReport(nodeId, measurements);
       return true;
+    }
+    if (!this.activeCalibSessionId || sessionId !== this.activeCalibSessionId) {
+      return false;
     }
     const prev = this.calibMeasurements.get(nodeId) ?? [];
     this.calibMeasurements.set(nodeId, [...prev, ...measurements].slice(-128));

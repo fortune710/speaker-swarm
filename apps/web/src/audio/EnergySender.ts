@@ -22,15 +22,18 @@ export class EnergySender {
 
   constructor(
     private readonly send: (m: EnergyMessage) => void,
-    sampleRate: number,
+    private readonly sampleRate: number,
     private readonly now: () => number = () => performance.now(),
   ) {
     this.analyzer = new EnergyAnalyzer(sampleRate);
   }
 
   /** Feed program audio (mono or the first channel). */
-  feed(samples: Float32Array): void {
-    const r = this.analyzer.push(samples);
+  feed(samples: Float32Array, inputRate?: number): void {
+    // The analyser counts time in samples at its own rate; bring other-rate input to it.
+    const r = this.analyzer.push(
+      inputRate && inputRate !== this.sampleRate ? resample(samples, inputRate, this.sampleRate) : samples,
+    );
     if (r.beat) this.beatPending = true;
     const t = this.now();
     if (t - this.lastSentAt < SEND_EVERY_MS) return;
@@ -41,8 +44,8 @@ export class EnergySender {
   }
 
   /** For sources that only report a loudness (native capture): treated as a short steady tone. */
-  feedPeak(peak: number, durationMs: number, sampleRate = 48_000): void {
-    const n = Math.max(1, Math.round((sampleRate * durationMs) / 1000));
+  feedPeak(peak: number, durationMs: number): void {
+    const n = Math.max(1, Math.round((this.sampleRate * durationMs) / 1000));
     this.feed(new Float32Array(n).fill(Math.min(1, Math.max(0, peak))));
   }
 
@@ -59,4 +62,12 @@ export class EnergySender {
       // The room connection may be down; the audio path must never see that.
     }
   }
+}
+
+/** Nearest-sample rate conversion: enough for loudness and beats, which never look at fine detail. */
+function resample(x: Float32Array, from: number, to: number): Float32Array {
+  const n = Math.max(1, Math.round((x.length * to) / from));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = x[Math.min(x.length - 1, Math.floor((i * from) / to))]!;
+  return out;
 }

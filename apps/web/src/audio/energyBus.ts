@@ -26,8 +26,8 @@ export const energyBus = {
     sender?.stop();
     sender = null;
   },
-  feed(samples: Float32Array): void {
-    sender?.feed(samples);
+  feed(samples: Float32Array, inputRate?: number): void {
+    sender?.feed(samples, inputRate);
   },
   feedPeak(peak: number, durationMs: number): void {
     sender?.feedPeak(peak, durationMs);

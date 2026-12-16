@@ -40,6 +40,8 @@ export class LiveHostSession {
   /** Bumped on dispose/end; a tab startup that sees a newer value was cancelled. */
   private startToken = 0;
   private starting = false;
+  /** Native capture is starting: its first level events may arrive before `live` is set. */
+  private nativeStarting = false;
   /** Bumped only by startNative(): tells a cancelled start whether a newer one now owns the capture. */
   private nativeStarts = 0;
 
@@ -99,7 +101,7 @@ export class LiveHostSession {
 
   private set(p: Partial<LiveHostState>): void {
     this.state = { ...this.state, ...p };
-    energyBus.setLive(this.state.live);
+    energyBus.setLive(this.state.live || this.starting || this.nativeStarting);
     for (const l of this.listeners) l(this.state);
   }
 
@@ -147,7 +149,7 @@ export class LiveHostSession {
           const inter = ev.data.samples;
           const mono = new Float32Array(inter.length >> 1);
           for (let i = 0; i < mono.length; i++) mono[i] = (inter[2 * i]! + inter[2 * i + 1]!) / 2;
-          energyBus.feed(mono);
+          energyBus.feed(mono, 48_000);
           let peak = 0;
           for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
           this.set({ level: Math.max(peak, this.state.level * 0.9) });
@@ -173,6 +175,8 @@ export class LiveHostSession {
     const mine = ++this.nativeStarts;
     // Announced before capture starts so the first frames are not dropped.
     this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
+    this.nativeStarting = true;
+    energyBus.setLive(true);
     try {
       const ran = await this.native.start({
         onFrame: (b) => this.host.relayFrame(b),
@@ -208,8 +212,11 @@ export class LiveHostSession {
         }
         return;
       }
+      this.nativeStarting = false;
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
+      this.nativeStarting = false;
+      energyBus.setLive(this.state.live || this.starting);
       if (token !== this.startToken) return;
       this.host.end("error");
       this.set({ error: (e as Error).message, live: false, source: null });
