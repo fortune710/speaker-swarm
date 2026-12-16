@@ -14,7 +14,7 @@ interface Sent {
   [k: string]: unknown;
 }
 
-function setup(nodeId: string | undefined = "me") {
+function setup(nodeId: string | null = "me") {
   const timers = new FakeTimers();
   const mic = createFakeMic(SR);
   const sent: Sent[] = [];
@@ -22,7 +22,7 @@ function setup(nodeId: string | undefined = "me") {
   const states: { active: boolean; micOn: boolean }[] = [];
   const session = new MobileCalibrationSession({
     client: { send: (m) => void sent.push(m as Sent) },
-    getNodeId: () => nodeId,
+    getNodeId: () => nodeId ?? undefined,
     mic,
     timers,
     nowHostMs: () => timers.now,
@@ -191,7 +191,7 @@ describe("MobileCalibrationSession", () => {
   });
 
   test("no node id yet: onStart does nothing", async () => {
-    const x = setup(undefined);
+    const x = setup(null);
     await x.session.onPrepare("s1");
     await x.session.onStart({ sessionId: "s1", chirpSpec: spec, reps: 1, schedule: [] });
     expect(x.timers.pendingCount()).toBe(0);
