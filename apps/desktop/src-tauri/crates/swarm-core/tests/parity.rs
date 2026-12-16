@@ -106,6 +106,10 @@ fn poses(v: &Value) -> Vec<DevicePose> {
             node_id: d["nodeId"].as_str().unwrap().into(),
             position: vec2(&d["position"]),
             active: d["active"].as_bool().unwrap(),
+            speaker_type: d
+                .get("speakerType")
+                .and_then(Value::as_str)
+                .and_then(SpeakerType::parse),
         })
         .collect()
 }
@@ -660,6 +664,8 @@ fn preset(s: &str) -> SurroundPresetId {
     match s {
         "noop" => SurroundPresetId::Noop,
         "gentle_drift" => SurroundPresetId::GentleDrift,
+        "zone_split" => SurroundPresetId::ZoneSplit,
+        "energy_reactive" => SurroundPresetId::EnergyReactive,
         _ => SurroundPresetId::RoomOrbit,
     }
 }
@@ -696,6 +702,14 @@ fn check_frame(frame: &SurroundFrame, e: &Value, what: &str) {
             1e-9,
             &format!("{what}.rate"),
         );
+        // Zone presets add band gains; every other preset must leave them out.
+        for (got, key) in [(m.low_gain, "lowGain"), (m.high_gain, "highGain")] {
+            match (got, em.get(key).and_then(Value::as_f64)) {
+                (None, None) => {}
+                (Some(g), Some(e)) => close(g, e, 1e-9, &format!("{what}.{key}")),
+                (g, e) => panic!("{what}.{key}: rust {g:?} vs ts {e:?}"),
+            }
+        }
     }
 }
 
@@ -715,7 +729,18 @@ fn surround_parity() {
             .iter()
             .zip(c["expected"]["frames"].as_array().unwrap())
         {
-            check_frame(&eng.tick(*t, &devices), e, &format!("{label}@{t}"));
+            let en = i.get("energies").and_then(|v| v.as_array()).map(|a| {
+                let k = fv(&i["times"]).iter().position(|x| x == t).unwrap();
+                EnergyState {
+                    level: f(&a[k]["level"]),
+                    beat_count: a[k]["beatCount"].as_u64().unwrap(),
+                }
+            });
+            check_frame(
+                &eng.tick_with_energy(*t, &devices, en),
+                e,
+                &format!("{label}@{t}"),
+            );
         }
         eng.set_enabled(false, f(&i["disableAtMs"]));
         for (t, e) in fv(&i["reverseTimes"])

@@ -5,3 +5,4 @@ export * from "./mds";
 export * from "./refine";
 export * from "./layoutSolver";
 export * from "./latency";
+export * from "./placeDevice";

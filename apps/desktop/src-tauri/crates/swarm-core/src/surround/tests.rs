@@ -1,6 +1,6 @@
 use super::*;
 use crate::solver::Vec2;
-use crate::spatial::DevicePose;
+use crate::spatial::{DevicePose, SpeakerType};
 
 fn devices() -> Vec<DevicePose> {
     [
@@ -14,6 +14,7 @@ fn devices() -> Vec<DevicePose> {
         node_id: (*id).into(),
         position: Vec2::new(*x, *y),
         active: true,
+        speaker_type: None,
     })
     .collect()
 }
@@ -33,6 +34,7 @@ fn ctx<'a>(
         intensity: i,
         speed: s,
         enable_mix: mix,
+        energy: None,
     }
 }
 
@@ -233,6 +235,7 @@ fn soak_30_devices_for_30_minutes_holds_effective_floor() {
             node_id: format!("n{i}"),
             position: Vec2::new((i % 6) as f64 * 1.2, (i / 6) as f64 * 1.2),
             active: true,
+            speaker_type: None,
         })
         .collect();
     let mut e = SurroundEngine::default();
@@ -251,4 +254,157 @@ fn soak_30_devices_for_30_minutes_holds_effective_floor() {
         );
         t += 500.0;
     }
+}
+
+fn typed(types: &[Option<SpeakerType>]) -> Vec<DevicePose> {
+    types
+        .iter()
+        .enumerate()
+        .map(|(i, t)| DevicePose {
+            node_id: format!("n{i}"),
+            position: Vec2::new(i as f64 * 1.5, (i % 2) as f64 * 2.0),
+            active: true,
+            speaker_type: *t,
+        })
+        .collect()
+}
+
+fn zone_engine() -> SurroundEngine {
+    let mut e = SurroundEngine::default();
+    e.set_preset(SurroundPresetId::ZoneSplit);
+    e.set_enabled(true, 0.0);
+    e
+}
+
+#[test]
+fn zone_split_gives_bass_to_laptops_and_bluetooth_speakers_only() {
+    use SpeakerType::*;
+    let d = typed(&[
+        Some(Laptop),
+        Some(Phone),
+        Some(BluetoothSpeaker),
+        Some(Tablet),
+    ]);
+    let f = zone_engine().tick(5000.0, &d);
+    let low: Vec<f64> = f.mixes.iter().map(|m| m.low_gain.unwrap()).collect();
+    let want = 1.0 / 2f64.sqrt();
+    assert!((low[0] - want).abs() < 1e-12 && (low[2] - want).abs() < 1e-12);
+    assert_eq!(low[1], 0.0);
+    assert_eq!(low[3], 0.0);
+}
+
+#[test]
+fn zone_split_falls_back_to_everyone_playing_bass_when_nobody_can() {
+    use SpeakerType::*;
+    let d = typed(&[Some(Phone), Some(Tablet), None]);
+    let f = zone_engine().tick(5000.0, &d);
+    let want = 1.0 / 3f64.sqrt();
+    for m in &f.mixes {
+        assert!((m.low_gain.unwrap() - want).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn zone_split_high_band_carries_the_moving_gain_and_other_presets_have_no_bands() {
+    use SpeakerType::*;
+    let d = typed(&[Some(Laptop), Some(Phone), Some(Phone)]);
+    let f = zone_engine().tick(5000.0, &d);
+    for m in &f.mixes {
+        assert_eq!(m.high_gain, Some(m.gain));
+    }
+    let mut e = SurroundEngine::default();
+    e.set_preset(SurroundPresetId::GentleDrift);
+    e.set_enabled(true, 0.0);
+    let f = e.tick(5000.0, &d);
+    assert!(f
+        .mixes
+        .iter()
+        .all(|m| m.low_gain.is_none() && m.high_gain.is_none()));
+}
+
+#[test]
+fn zone_split_motion_matches_gentle_drift() {
+    let d = devices();
+    let c = ctx(
+        &d,
+        7300.0,
+        1000.0,
+        SurroundIntensity::Balanced,
+        SurroundSpeed::Medium,
+        1.0,
+    );
+    assert_eq!(
+        sample_preset(SurroundPresetId::ZoneSplit, &c),
+        sample_preset(SurroundPresetId::GentleDrift, &c)
+    );
+}
+
+fn dist(a: Vec2, b: Vec2) -> f64 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+}
+
+fn energy_engine(i: SurroundIntensity, s: SurroundSpeed) -> SurroundEngine {
+    let mut e = SurroundEngine::default();
+    e.set_preset(SurroundPresetId::EnergyReactive);
+    e.set_intensity(i);
+    e.set_speed(s);
+    e.set_enabled(true, 0.0);
+    e
+}
+
+fn energy(level: f64, beat_count: u64) -> Option<EnergyState> {
+    Some(EnergyState { level, beat_count })
+}
+
+#[test]
+fn energy_reactive_rests_in_the_middle_in_silence_or_without_a_reading() {
+    let d = devices();
+    let centre = Vec2::new(2.0, 1.5);
+    let e = energy_engine(SurroundIntensity::Balanced, SurroundSpeed::Medium);
+    for en in [None, energy(0.0, 0)] {
+        let f = e.tick_with_energy(5000.0, &d, en);
+        assert!(dist(f.sound_position, centre) < 1e-6);
+    }
+}
+
+#[test]
+fn energy_reactive_hands_the_emphasis_to_the_next_speaker_on_each_beat() {
+    let d = devices();
+    let e = energy_engine(SurroundIntensity::Dramatic, SurroundSpeed::Medium);
+    let nearest = |beat: u64| {
+        let f = e.tick_with_energy(5000.0, &d, energy(1.0, beat));
+        d.iter()
+            .min_by(|a, b| {
+                dist(f.sound_position, a.position)
+                    .partial_cmp(&dist(f.sound_position, b.position))
+                    .unwrap()
+            })
+            .unwrap()
+            .node_id
+            .clone()
+    };
+    let seq: Vec<String> = (0..5).map(nearest).collect();
+    assert_eq!(seq[0], "a");
+    assert_eq!(seq[1], "b");
+    assert_eq!(seq[2], "c");
+    assert_eq!(seq[3], "d");
+    assert_eq!(seq[4], seq[0]);
+}
+
+#[test]
+fn energy_reactive_reach_grows_with_level_and_intensity() {
+    let d = devices();
+    let centre = Vec2::new(2.0, 1.5);
+    let far = |i, level| {
+        let e = energy_engine(i, SurroundSpeed::Medium);
+        dist(
+            e.tick_with_energy(5000.0, &d, energy(level, 1))
+                .sound_position,
+            centre,
+        )
+    };
+    assert!(far(SurroundIntensity::Balanced, 0.2) < far(SurroundIntensity::Balanced, 0.6));
+    assert!(far(SurroundIntensity::Balanced, 0.6) < far(SurroundIntensity::Balanced, 1.0));
+    assert!(far(SurroundIntensity::Subtle, 0.8) < far(SurroundIntensity::Balanced, 0.8));
+    assert!(far(SurroundIntensity::Balanced, 0.8) < far(SurroundIntensity::Dramatic, 0.8));
 }

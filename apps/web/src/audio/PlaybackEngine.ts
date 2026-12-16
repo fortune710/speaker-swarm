@@ -112,6 +112,8 @@ export class PlaybackEngine {
     src.buffer = this.buffer;
     src.playbackRate.value = this.rate;
     src.connect(this.engine.gain);
+    // Unmodified program audio for the energy reader (before the surround gains).
+    src.connect(this.engine.programTap);
 
     if (when <= now) {
       const lateSec = now - when;

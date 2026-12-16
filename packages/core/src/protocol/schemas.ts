@@ -35,6 +35,9 @@ export const presenceNodeSchema = z.object({
   speakerType: speakerTypeSchema.optional(),
   /** True for a speaker the host drives natively (e.g. a Bluetooth speaker): it has no socket of its own. */
   virtual: z.boolean().optional(),
+  muted: z.boolean().optional(),
+  solo: z.boolean().optional(),
+  levelGain: z.number().min(0).max(1).optional(),
 });
 
 export const vec2Schema = z.object({
@@ -73,6 +76,8 @@ export const roomJoinSchema = envelopeBase.extend({
   joinToken: z.string().optional(),
   resumeToken: z.string().optional(),
   displayName: z.string().optional(),
+  /** The device's own guess (from its user agent); the host may override it with `device.set`. */
+  speakerType: speakerTypeSchema.optional(),
 });
 
 export const roomJoinedSchema = envelopeBase.extend({
@@ -275,12 +280,20 @@ export const calibMeasurementSchema = z.object({
   confidence: z.number().min(0).max(1),
   peakSample: z.number().optional(),
   snrDb: z.number().optional(),
+  /** Loudness of the received chirp in dB (scalar only), used by "Match volumes". */
+  levelDb: z.number().finite().optional(),
 });
 
 export const calibReportSchema = envelopeBase.extend({
   type: z.literal("calib.report"),
   sessionId: z.string().min(1),
   measurements: z.array(calibMeasurementSchema).max(64),
+});
+
+/** Host asks to measure just one speaker (a new device, or one that was moved). */
+export const calibSingleSchema = envelopeBase.extend({
+  type: z.literal("calib.single"),
+  nodeId: z.string().min(1),
 });
 
 export const calibDoneSchema = envelopeBase.extend({
@@ -359,18 +372,28 @@ export const delayTrimSchema = envelopeBase.extend({
   delayTrimMs: z.number().finite().min(-50).max(50),
 });
 
+export const surroundPresetIdSchema = z.enum(["noop", "gentle_drift", "room_orbit", "zone_split", "energy_reactive"]);
+
 export const surroundSetSchema = envelopeBase.extend({
   type: z.literal("surround.set"),
   enabled: z.boolean().optional(),
-  presetId: z.enum(["noop", "gentle_drift", "room_orbit"]).optional(),
+  presetId: surroundPresetIdSchema.optional(),
   intensity: z.enum(["subtle", "balanced", "dramatic"]).optional(),
   speed: z.enum(["slow", "medium", "dynamic"]).optional(),
+});
+
+/** The host's reading of the music: a few scalars, never audio. */
+export const audioEnergySchema = envelopeBase.extend({
+  type: z.literal("audio.energy"),
+  level: z.number().min(0).max(1),
+  beatCount: z.number().int().min(0),
+  beat: z.boolean().optional(),
 });
 
 export const surroundStateSchema = envelopeBase.extend({
   type: z.literal("surround.state"),
   enabled: z.boolean(),
-  presetId: z.enum(["noop", "gentle_drift", "room_orbit"]),
+  presetId: surroundPresetIdSchema,
   intensity: z.enum(["subtle", "balanced", "dramatic"]),
   speed: z.enum(["slow", "medium", "dynamic"]),
   epochHostMs: z.number(),
@@ -382,6 +405,12 @@ const nodeMixSchema = z.object({
   pan: z.number().default(0),
   delayMs: z.number().default(0),
   playbackRate: z.number().default(1),
+  /**
+   * Absolute bass and mid/high band gains (Smart Zone Split). When present they replace `gain`;
+   * absent means one broadband `gain`.
+   */
+  lowGain: z.number().min(0).max(1).optional(),
+  highGain: z.number().min(0).max(1).optional(),
 });
 
 export const spatialFrameSchema = envelopeBase.extend({
@@ -392,6 +421,33 @@ export const spatialFrameSchema = envelopeBase.extend({
   mixes: z.array(nodeMixSchema),
 });
 
+export const deviceSetSchema = envelopeBase.extend({
+  type: z.literal("device.set"),
+  nodeId: z.string().min(1),
+  muted: z.boolean().optional(),
+  solo: z.boolean().optional(),
+  displayName: z.string().min(1).max(40).optional(),
+  speakerType: speakerTypeSchema.optional(),
+});
+
+export const deviceStateSchema = envelopeBase.extend({
+  type: z.literal("device.state"),
+  devices: z.array(
+    z.object({
+      nodeId: z.string().min(1),
+      muted: z.boolean(),
+      solo: z.boolean(),
+      levelGain: z.number().min(0).max(1),
+      speakerType: speakerTypeSchema.optional(),
+      displayName: z.string().optional(),
+    }),
+  ),
+});
+
+export const deviceNormalizeSchema = envelopeBase.extend({
+  type: z.literal("device.normalize"),
+});
+
 export const throwIntentSchema = envelopeBase.extend({
   type: z.literal("throw.intent"),
   soundId: z.string().min(1),
@@ -399,6 +455,17 @@ export const throwIntentSchema = envelopeBase.extend({
   velocity: vec2Schema,
   targetNodeId: z.string().optional(),
   hostTimeMs: z.number(),
+});
+
+/** The hand-off spotlight started or ended; clients use it for visual feedback only. */
+export const spotlightStateSchema = envelopeBase.extend({
+  type: z.literal("spotlight.state"),
+  active: z.boolean(),
+  targetNodeIds: z.array(z.string().min(1)),
+  startedHostMs: z.number(),
+  rampMs: z.number(),
+  holdMs: z.number(),
+  releaseMs: z.number(),
 });
 
 export const throwStateSchema = envelopeBase.extend({
@@ -496,6 +563,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   calibPrepareSchema,
   calibStartSchema,
   calibCancelSchema,
+  calibSingleSchema,
   calibReportSchema,
   layoutOverrideSchema,
   layoutTransformSchema,
@@ -505,6 +573,9 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   endpointAddSchema,
   endpointRemoveSchema,
   surroundSetSchema,
+  audioEnergySchema,
+  deviceSetSchema,
+  deviceNormalizeSchema,
   throwIntentSchema,
   nodeHealthSchema,
   demoPlaySchema,
@@ -542,7 +613,9 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   latencyStateSchema,
   surroundStateSchema,
   spatialFrameSchema,
+  deviceStateSchema,
   throwStateSchema,
+  spotlightStateSchema,
   demoPlaySchema,
   streamStartSchema,
   streamStopSchema,

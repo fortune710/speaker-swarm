@@ -32,7 +32,7 @@ const LATENCY = {
 function SyncVisual() {
   return (
     <div className="pointer-events-none select-none">
-      <SpeakersCard nodes={NODES} latencyByNode={LATENCY} isHost={false} onSetRole={() => {}} onAdd={() => {}} />
+      <SpeakersCard nodes={NODES} latencyByNode={LATENCY} isHost={false} onSetRole={() => {}} onSetDevice={() => {}} onNormalize={() => {}} onAdd={() => {}} />
     </div>
   );
 }

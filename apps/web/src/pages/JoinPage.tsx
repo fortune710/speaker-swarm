@@ -130,6 +130,7 @@ export function JoinPage() {
             )}
             <div className="mt-4 text-left">
               <RoomMap
+                spotlightNodeIds={state.spotlightNodeIds}
                 devices={state.nodes.map((n) => {
                   const layout = state.layout.find((l) => l.nodeId === n.nodeId);
                   return {

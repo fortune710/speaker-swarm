@@ -1,11 +1,16 @@
 import { mark } from "../lib/telemetry";
+import { DeviceMixer } from "./DeviceMixer";
+
+/** Where Smart Zone Split divides bass from mids/highs (the ticket allows ~120-200 Hz). */
+export const ZONE_SPLIT_HZ = 160;
 
 /**
  * Singleton AudioContext unlocked inside a user gesture.
  * Creates AudioContext({ latencyHint: 'interactive' }) and plays a silent
  * 1-sample buffer to unlock iOS Safari.
  *
- * Graph: sources → spatialGain → userGain → destination.
+ * Graph: sources → spatialGain → mixer (optional bass/treble split, then the host's
+ * mute/solo/level gate) → userGain → destination.
  * Spatial frames automate `gain` (spatialGain); the transport volume slider
  * owns `userGain` so the two never overwrite each other.
  */
@@ -14,6 +19,11 @@ export class AudioEngine {
   readonly ctx: AudioContext;
   private spatialGain: GainNode;
   private masterUserGain: GainNode;
+  readonly mixer: DeviceMixer;
+  /** Calibration chirps enter here: past the device gate and crossover, so mute/solo/level settings never colour a measurement. */
+  readonly calibrationOut: GainNode;
+  /** Program audio of a local file, read by Energy-Reactive Surround. Silent: no output. */
+  readonly programTap: AnalyserNode;
   private unlocked = false;
 
   private constructor() {
@@ -22,7 +32,13 @@ export class AudioEngine {
     this.masterUserGain = this.ctx.createGain();
     this.spatialGain.gain.value = 1;
     this.masterUserGain.gain.value = 1;
-    this.spatialGain.connect(this.masterUserGain);
+    this.mixer = new DeviceMixer(this.ctx, ZONE_SPLIT_HZ);
+    this.programTap = this.ctx.createAnalyser();
+    this.programTap.fftSize = 2048;
+    this.spatialGain.connect(this.mixer.input);
+    this.mixer.output.connect(this.masterUserGain);
+    this.calibrationOut = this.ctx.createGain();
+    this.calibrationOut.connect(this.masterUserGain);
     this.masterUserGain.connect(this.ctx.destination);
     this.ctx.addEventListener("statechange", () => {
       // Track suspend/resume for playback queueing

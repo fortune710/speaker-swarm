@@ -54,9 +54,15 @@ export type MessageType =
   | "endpoint.remove"
   | "surround.set"
   | "surround.state"
+  | "audio.energy"
   | "spatial.frame"
+  | "calib.single"
+  | "device.set"
+  | "device.state"
+  | "device.normalize"
   | "throw.intent"
   | "throw.state"
+  | "spotlight.state"
   | "node.health"
   | "demo.play"
   | "stream.start"
@@ -83,6 +89,12 @@ export interface PresenceNode {
   skewWarning?: boolean;
   speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
   virtual?: boolean;
+  /** Host has muted this speaker. */
+  muted?: boolean;
+  /** Host has soloed this speaker. */
+  solo?: boolean;
+  /** Linear level-match gain (1 = untouched). */
+  levelGain?: number;
 }
 
 export interface EnvelopeBase {

@@ -47,8 +47,10 @@ import { SurroundCard } from "../layout/SurroundCard";
 import { SpeakersCard, countBluetoothBridges } from "../layout/SpeakersCard";
 import { BT_BRIDGE_MS, deviceKindFor } from "../layout/SpeakerRow";
 import { useToast } from "../hooks/toastContext";
+import { newDevicesToOffer } from "../lib/newDevices";
 import { endpointNodeId, measurementOutcome, missingMicMessage } from "../lib/endpointCalibration";
 import { getOwnedEndpoints } from "../lib/ownedEndpoints";
+import { guessSpeakerType } from "../lib/platform";
 import { BluetoothSpeakers } from "../layout/BluetoothSpeakers";
 import { useBluetoothSpeakers } from "../hooks/useBluetoothSpeakers";
 import { canUseNativeOutput } from "../lib/nativeOutput";
@@ -76,6 +78,9 @@ export function HostLobby() {
   const {
     state,
     setRole,
+    setDevice,
+    normalizeVolumes,
+    calibrateDevice,
     setThrowAllowed,
     client,
     clock,
@@ -215,6 +220,7 @@ export function HostLobby() {
           code: parsed.code,
           resumeToken: parsed.resumeToken,
           joinToken: parsed.joinToken,
+          speakerType: guessSpeakerType(navigator),
         });
       });
     } catch {
@@ -262,6 +268,23 @@ export function HostLobby() {
   });
 
   const { showToast } = useToast();
+  // A device that joins an already-calibrated room can be placed on its own, in about a second.
+  const seenNodes = useRef(state.nodes);
+  useEffect(() => {
+    const offers = newDevicesToOffer(seenNodes.current, state.nodes, state.layout);
+    seenNodes.current = state.nodes;
+    if (!isHost) return;
+    for (const id of offers) {
+      const name = state.nodes.find((n) => n.nodeId === id)?.displayName ?? "A new device";
+      showToast({
+        status: "info",
+        title: "New device — calibrate?",
+        description: `${name} joined. Measure just this one so it lands in the right spot on the map.`,
+        duration: 12_000,
+        action: { label: "Calibrate", onClick: () => calibrateDevice(id) },
+      });
+    }
+  }, [state.nodes, state.layout, isHost, showToast, calibrateDevice]);
   const latencyStamps = useRef<Record<string, number | undefined>>({});
   latencyStamps.current = Object.fromEntries(
     Object.entries(state.latencyByNode).map(([id, l]) => [id, l.calibratedAtHostMs]),
@@ -792,6 +815,7 @@ export function HostLobby() {
                 <RoomMap
                   devices={mapDevices}
                   sounds={sounds}
+                  spotlightNodeIds={state.spotlightNodeIds}
                   height={340}
                   interactive={isHost}
                   showHint={false}
@@ -920,6 +944,14 @@ export function HostLobby() {
                         Soundboard one-shots
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          active={selectedThrowSound === "program"}
+                          title="Swipe toward a speaker to hand it the music for a few seconds"
+                          onClick={() => setSelectedThrowSound("program")}
+                        >
+                          Hand off the music
+                        </Button>
                         {SOUNDBOARD_IDS.map((id) => (
                           <Button
                             key={id}
@@ -964,6 +996,17 @@ export function HostLobby() {
               latencyByNode={state.latencyByNode}
               isHost={isHost}
               onSetRole={(nodeId, role) => setRole(nodeId, role)}
+              onSetDevice={(nodeId, patch) => setDevice(nodeId, patch)}
+              onNormalize={() => normalizeVolumes()}
+              onCalibrateDevice={(id) => calibrateDevice(id)}
+              canCalibrateDevice={(id) =>
+                state.layout.filter(
+                  (n) =>
+                    n.calibrated &&
+                    n.nodeId !== id &&
+                    state.nodes.some((p) => p.nodeId === n.nodeId && p.connected && !p.virtual),
+                ).length >= 2
+              }
               onAdd={() => void copyLink()}
             />
           </>

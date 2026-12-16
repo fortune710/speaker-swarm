@@ -36,6 +36,7 @@ import {
   estimateOutputLatencyMs,
   flickTargetDevice,
   hostMsToContextTime,
+  lr4Coefficients,
   launchThrow,
   parabolicRefine,
   pickFirstStrongPeak,
@@ -387,6 +388,59 @@ function surroundCases() {
       });
     }
   }
+  // Smart Zone Split needs speaker types to pick who carries the bass.
+  const typed: DevicePose[] = [
+    { nodeId: "a", position: { x: 0, y: 0 }, active: true, speakerType: "laptop" },
+    { nodeId: "b", position: { x: 4, y: 0.5 }, active: true, speakerType: "phone" },
+    { nodeId: "c", position: { x: 4.5, y: 3 }, active: true, speakerType: "bluetooth_speaker" },
+    { nodeId: "d", position: { x: 0.3, y: 3.2 }, active: true, speakerType: "tablet" },
+    { nodeId: "e", position: { x: 2, y: 1.4 }, active: false, speakerType: "laptop" },
+  ];
+  const noBass = typed.map((d) => ({ ...d, speakerType: d.speakerType === "laptop" || d.speakerType === "bluetooth_speaker" ? ("phone" as const) : d.speakerType }));
+  for (const [label, devs] of [["typed", typed], ["noBass", noBass]] as const) {
+    for (const [intensity, speed] of [["subtle", "medium"], ["dramatic", "dynamic"]] as const) {
+      const eng = new SurroundEngine();
+      eng.setPreset("zone_split");
+      eng.setIntensity(intensity);
+      eng.setSpeed(speed);
+      eng.setEnabled(true, 1000);
+      const times = [1000, 1100, 1250, 1500, 2000, 7300, 90_000];
+      const frames = times.map((t) => eng.tick(t, devs));
+      eng.setEnabled(false, 90_500);
+      const afterReverse = [90_500, 90_700, 91_100].map((t) => eng.tick(t, devs));
+      out.push({
+        name: "engine",
+        input: { presetId: "zone_split", intensity, speed, devices: devs, enableAtMs: 1000, times, disableAtMs: 90_500, reverseTimes: [90_500, 90_700, 91_100], label },
+        expected: { frames, afterReverse },
+      });
+    }
+  }
+  // Energy-Reactive follows the host's reading of the music (level and beat count per tick).
+  for (const [intensity, speed] of [["subtle", "slow"], ["balanced", "medium"], ["dramatic", "dynamic"]] as const) {
+    const eng = new SurroundEngine();
+    eng.setPreset("energy_reactive");
+    eng.setIntensity(intensity);
+    eng.setSpeed(speed);
+    eng.setEnabled(true, 1000);
+    const times = [1000, 1100, 1250, 1500, 2000, 3300, 7300, 30_000, 90_000];
+    const energies = [
+      { level: 0, beatCount: 0 },
+      { level: 0.2, beatCount: 0 },
+      { level: 0.5, beatCount: 1 },
+      { level: 1, beatCount: 2 },
+      { level: 0.8, beatCount: 3 },
+      { level: 0.35, beatCount: 4 },
+      { level: 1, beatCount: 5 },
+      { level: 0.6, beatCount: 11 },
+      { level: 0, beatCount: 12 },
+    ];
+    const frames = times.map((t, k) => eng.tick(t, devices, energies[k]));
+    out.push({
+      name: "engine",
+      input: { presetId: "energy_reactive", intensity, speed, devices, enableAtMs: 1000, times, energies, disableAtMs: 90_500, reverseTimes: [] },
+      expected: { frames, afterReverse: [] },
+    });
+  }
   out.push({ name: "hull", input: { points: devices.map((d) => d.position) }, expected: { hull: convexHull(devices.map((d) => d.position)) } });
   return out;
 }
@@ -397,7 +451,19 @@ write("solver", solverCases());
 write("spatial", spatialCases());
 write("trajectory", trajectoryCases());
 write("slew", slewCases());
+// ------------------------------------------------------------- crossover
+function crossoverCases() {
+  return [48000, 44100, 96000].flatMap((fs) =>
+    [120, 160, 200].map((fc) => ({
+      name: "lr4",
+      input: { fc, fs },
+      expected: lr4Coefficients(fc, fs),
+    })),
+  );
+}
+
 write("surround", surroundCases());
+write("crossover", crossoverCases());
 if (CHECK) {
   if (drift.length > 0) {
     console.error(`Parity fixtures are out of date with the TS core (${drift.length} mismatches):`);

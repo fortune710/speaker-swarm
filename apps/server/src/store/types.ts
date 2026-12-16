@@ -1,4 +1,4 @@
-import type { Role } from "@swarm/core";
+import type { Role, SurroundPresetId } from "@swarm/core";
 import type { RoomAsset } from "../Room";
 
 export type TombstoneReason = "host_left" | "idle" | "explicit";
@@ -56,7 +56,7 @@ export interface RoomDurableState {
   >;
   surround: {
     enabled: boolean;
-    presetId: "noop" | "gentle_drift" | "room_orbit";
+    presetId: SurroundPresetId;
     intensity: "subtle" | "balanced" | "dramatic";
     speed: "slow" | "medium" | "dynamic";
     /** 0 is a valid epoch; use 0 when unset for wire compat. */
@@ -64,6 +64,18 @@ export interface RoomDurableState {
   };
   /** Host preference when a node reports low battery. */
   lowBatteryPolicy: "keep" | "drop";
+  /** Per-speaker host settings (mute, type, level match, name). Absent in older snapshots. */
+  devices?: Record<
+    string,
+    {
+      muted: boolean;
+      speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
+      levelGain: number;
+      displayName?: string;
+    }
+  >;
+  /** Soloed speakers; when non-empty only these play. */
+  soloNodeIds?: string[];
 }
 
 /** Durable node record — WebSocket stays process-local. */
@@ -148,6 +160,8 @@ export function defaultRoomDurableState(): RoomDurableState {
       epochHostMs: 0,
     },
     lowBatteryPolicy: "keep",
+    devices: {},
+    soloNodeIds: [],
   };
 }
 

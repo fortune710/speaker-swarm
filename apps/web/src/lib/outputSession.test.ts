@@ -119,7 +119,7 @@ describe("OutputSession", () => {
     await s.start(["a"], { a: 20 }, 250);
     log.length = 0;
     await s.setPlayout(500, { a: 20 });
-    expect(log).toEqual(["start a @500", "offset a=20"]);
+    expect(log).toEqual(["start a @500", "offset a=20", "owned a"]);
     expect(s.running).toBe(true);
   });
 

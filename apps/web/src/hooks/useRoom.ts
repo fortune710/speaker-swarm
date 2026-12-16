@@ -1,12 +1,18 @@
 import { localModeReady } from "./useLocalMode";
 import {
   ClockService,
+  gateFromState,
+  spotlightDurationMs,
   type PresenceNode,
   type Role,
   type ServerMessage,
   type SessionMetrics,
+  type SurroundPresetId,
 } from "@swarm/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AudioEngine } from "../audio/AudioEngine";
+import { EnergyTap } from "../audio/EnergyTap";
+import { energyBus } from "../audio/energyBus";
 import { CalibrationSession, type CalibUiState } from "../audio/CalibrationSession";
 import { RoomAudioSession } from "../audio/RoomAudioSession";
 import { getSignalingClient, type SignalingClient } from "../signaling/SignalingClient";
@@ -14,6 +20,8 @@ import { useNodeHealth } from "./useNodeHealth";
 import { mark, getMark } from "../lib/telemetry";
 import { describeRoomClosed } from "../lib/localMode";
 import { getLocalModeState } from "../lib/localModeStore";
+import { guessSpeakerType } from "../lib/platform";
+import { nativeMix } from "../lib/nativeMixSingleton";
 
 const RESUME_KEY = "swarm.resume";
 
@@ -35,7 +43,7 @@ export interface LayoutNodeState {
 
 export interface SurroundUiState {
   enabled: boolean;
-  presetId: "noop" | "gentle_drift" | "room_orbit";
+  presetId: SurroundPresetId;
   intensity: "subtle" | "balanced" | "dramatic";
   speed: "slow" | "medium" | "dynamic";
   epochHostMs: number;
@@ -53,6 +61,8 @@ export interface RoomState {
   layout: LayoutNodeState[];
   layoutTransform: { rotationRad: number; flipX: boolean; flipY: boolean };
   surround: SurroundUiState;
+  /** Speakers holding the hand-off spotlight right now (empty when none). */
+  spotlightNodeIds: string[];
   latencyByNode: Record<
     string,
     {
@@ -105,6 +115,11 @@ export function useRoom() {
   const clientRef = useRef<SignalingClient>(getSignalingClient());
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
+  /** Set synchronously on room.joined, so a device.state right behind it is not dropped. */
+  const localNodeIdRef = useRef<string | null>(null);
+  const spotlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Host-clock start of the spotlight on the map, so its expiry can be re-checked once the clock syncs. */
+  const spotlightStartRef = useRef<number | null>(null);
   const calibRef = useRef<CalibrationSession | null>(null);
   const audioRef = useRef<RoomAudioSession | null>(null);
   const joinStarted = useRef<number | null>(null);
@@ -121,6 +136,7 @@ export function useRoom() {
     layout: [],
     layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
     surround: defaultSurround,
+    spotlightNodeIds: [],
     latencyByNode: {},
     soundPosition: null,
     throws: [],
@@ -142,6 +158,7 @@ export function useRoom() {
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case "room.created": {
+        localNodeIdRef.current = msg.nodeId;
         const session: RoomSession = {
           code: msg.code,
           nodeId: msg.nodeId,
@@ -171,6 +188,7 @@ export function useRoom() {
       case "room.joined": {
         // Set before any later latency.state is handled (the updater below may run late).
         audioRef.current?.setLocalNodeId(msg.nodeId);
+        localNodeIdRef.current = msg.nodeId;
         setState((s) => {
           const session: RoomSession = {
             code: msg.code,
@@ -287,9 +305,36 @@ export function useRoom() {
           };
         });
         break;
+      case "device.state":
+        {
+          const me = localNodeIdRef.current ?? sessionRef.current?.nodeId;
+          if (me) audioRef.current?.setDeviceGate(gateFromState(me, msg.devices));
+        }
+        nativeMix.onDeviceState(msg.devices);
+        break;
       case "spatial.frame":
         audioRef.current?.onSpatialFrame(msg.mixes);
+        nativeMix.onSpatialFrame(msg.mixes);
         setState((s) => ({ ...s, soundPosition: msg.position }));
+        break;
+      case "spotlight.state":
+        // The server only says "off" while we are attached, so expire the highlight ourselves too.
+        spotlightStartRef.current = msg.active ? (msg.startedHostMs ?? null) : null;
+        if (spotlightTimer.current) clearTimeout(spotlightTimer.current);
+        spotlightTimer.current = msg.active
+          ? setTimeout(
+              () => setState((s) => ({ ...s, spotlightNodeIds: [] })),
+              // Time left from the message's own start (host clock); a resend near the end is short.
+              Math.max(
+                0,
+                // Before the first clock sample the host clock is unknown: keep the whole span.
+                msg.startedHostMs !== undefined && clockRef.current && clockRef.current.quality().samples > 0
+                  ? msg.startedHostMs + spotlightDurationMs() - clockRef.current.hostTimeNow()
+                  : spotlightDurationMs(),
+              ) + 200,
+            )
+          : null;
+        setState((s) => ({ ...s, spotlightNodeIds: msg.active ? msg.targetNodeIds : [] }));
         break;
       case "throw.state":
         void audioRef.current?.onThrowState(msg);
@@ -368,11 +413,11 @@ export function useRoom() {
         void calibRef.current?.onStart(msg);
         break;
       case "calib.cancel":
-        calibRef.current?.onCancel();
+        calibRef.current?.onCancel(msg.sessionId);
         calibStarted.current = null;
         break;
       case "calib.done":
-        calibRef.current?.onDone();
+        calibRef.current?.onDone(msg.sessionId);
         if (calibStarted.current) {
           const dur = performance.now() - calibStarted.current;
           calibStarted.current = null;
@@ -403,10 +448,12 @@ export function useRoom() {
       case "room.closed":
         saveResume(null);
         sessionRef.current = undefined;
+        localNodeIdRef.current = null;
         pendingThrowAck.current = null;
         clockRef.current?.stop();
         calibRef.current?.onCancel();
         audioRef.current?.stopAll();
+        nativeMix.reset();
         setState((s) => ({
           ...s,
           status: "error",
@@ -419,6 +466,15 @@ export function useRoom() {
       case "error":
         // A rejected throw (e.g. FORBIDDEN) will never be acknowledged.
         pendingThrowAck.current = null;
+        if (msg.code === "FORBIDDEN" || msg.code === "BAD_MESSAGE") {
+          // A rejected action (e.g. Match volumes before calibration) is not fatal: keep the room joined
+          // so node health reporting continues, and show the message as a notice.
+          setState((s) =>
+            s.status === "joined" ? { ...s, notice: msg.message } : { ...s, status: "error", error: msg.message, errorCode: msg.code },
+          );
+          setTimeout(() => setState((s) => (s.notice === msg.message ? { ...s, notice: undefined } : s)), 6000);
+          break;
+        }
         setState((s) => ({
           ...s,
           status: "error",
@@ -511,6 +567,7 @@ export function useRoom() {
           code: resume.code,
           resumeToken: resume.resumeToken,
           joinToken: resume.joinToken,
+          speakerType: guessSpeakerType(navigator),
         });
       } catch {
         // ignore
@@ -537,6 +594,39 @@ export function useRoom() {
       audioRef.current = null;
     };
   }, [handleServerMessage]);
+
+  // Energy-Reactive Surround: while the host's preset is on, report the music's loudness and
+  // beats (a few numbers, never audio). Stops when the preset, the surround switch or the room goes.
+  // Once the clock has synced, drop a spotlight highlight whose time is up (a catch-up that arrived
+  // before the first clock sample could not work this out).
+  const spotlightShown = state.spotlightNodeIds.length > 0;
+  useEffect(() => {
+    if (!spotlightShown) return;
+    const id = setInterval(() => {
+      const start = spotlightStartRef.current;
+      const clock = clockRef.current;
+      if (start === null || !clock || clock.quality().samples === 0) return;
+      if (clock.hostTimeNow() >= start + spotlightDurationMs()) {
+        setState((s) => ({ ...s, spotlightNodeIds: [] }));
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [spotlightShown]);
+
+  const energyOn =
+    state.session?.role === "host" && state.surround.enabled && state.surround.presetId === "energy_reactive";
+  useEffect(() => {
+    if (!energyOn) return;
+    const engine = AudioEngine.get();
+    energyBus.start((m) => clientRef.current.send(m), engine.ctx.sampleRate);
+    // A local file feeds the analyser; live capture feeds the bus itself, so the tap stays off then.
+    const tap = new EnergyTap(engine.programTap);
+    tap.start();
+    return () => {
+      tap.stop();
+      energyBus.stop();
+    };
+  }, [energyOn]);
 
   // Keep playback host offset aligned with clock sync.
   useEffect(() => {
@@ -579,6 +669,7 @@ export function useRoom() {
           resumeToken:
             resume && resume.code === opts.code ? resume.resumeToken : undefined,
           displayName: opts.displayName,
+          speakerType: guessSpeakerType(navigator),
         });
       } catch {
         setState((s) => ({
@@ -596,6 +687,32 @@ export function useRoom() {
     clientRef.current.send({ type: "role.set", nodeId, role });
   }, []);
 
+  /** Host-only: mute, solo, rename or retype one speaker. */
+  const setDevice = useCallback(
+    (
+      nodeId: string,
+      patch: {
+        muted?: boolean;
+        solo?: boolean;
+        displayName?: string;
+        speakerType?: "phone" | "tablet" | "laptop" | "bluetooth_speaker";
+      },
+    ) => {
+      clientRef.current.send({ type: "device.set", nodeId, ...patch });
+    },
+    [],
+  );
+
+  /** Host-only: even out speaker loudness using the last calibration's readings. */
+  /** Measure just one speaker (a new device, or one that moved); the others stay put. */
+  const calibrateDevice = useCallback((nodeId: string) => {
+    clientRef.current.send({ type: "calib.single", nodeId });
+  }, []);
+
+  const normalizeVolumes = useCallback(() => {
+    clientRef.current.send({ type: "device.normalize" });
+  }, []);
+
   const setThrowAllowed = useCallback((throwAllowed: boolean) => {
     clientRef.current.send({ type: "room.permissions", throwAllowed });
   }, []);
@@ -608,9 +725,11 @@ export function useRoom() {
     }
     saveResume(null);
     sessionRef.current = undefined;
+    localNodeIdRef.current = null;
     pendingThrowAck.current = null;
     clockRef.current?.stop();
     audioRef.current?.stopAll();
+    nativeMix.reset();
     setState((s) => ({
       status: "idle",
       nodes: [],
@@ -620,6 +739,7 @@ export function useRoom() {
       layout: [],
       layoutTransform: { rotationRad: 0, flipX: false, flipY: false },
       surround: defaultSurround,
+      spotlightNodeIds: [],
       latencyByNode: {},
       soundPosition: null,
       throws: [],
@@ -670,6 +790,9 @@ export function useRoom() {
       createRoom,
       joinRoom,
       setRole,
+      setDevice,
+      normalizeVolumes,
+      calibrateDevice,
       setThrowAllowed,
       leave,
       retryConnect,
@@ -683,6 +806,9 @@ export function useRoom() {
       createRoom,
       joinRoom,
       setRole,
+      setDevice,
+      normalizeVolumes,
+      calibrateDevice,
       setThrowAllowed,
       leave,
       retryConnect,

@@ -1,5 +1,5 @@
 use crate::solver::Vec2;
-use crate::spatial::DevicePose;
+use crate::spatial::{DevicePose, SpeakerType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurroundIntensity {
@@ -20,6 +20,8 @@ pub enum SurroundPresetId {
     Noop,
     GentleDrift,
     RoomOrbit,
+    ZoneSplit,
+    EnergyReactive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +57,13 @@ pub fn speed_period_sec(s: SurroundSpeed) -> f64 {
     }
 }
 
+/// What the music is doing, as reported by the host (Energy-Reactive only).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnergyState {
+    pub level: f64,
+    pub beat_count: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct SurroundPresetContext<'a> {
     pub host_time_ms: f64,
@@ -63,6 +72,7 @@ pub struct SurroundPresetContext<'a> {
     pub intensity: SurroundIntensity,
     pub speed: SurroundSpeed,
     pub enable_mix: f64,
+    pub energy: Option<EnergyState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +90,58 @@ pub fn sample_preset(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Surro
         },
         SurroundPresetId::GentleDrift => gentle_drift(ctx),
         SurroundPresetId::RoomOrbit => room_orbit(ctx),
+        // Zone Split moves its mids and highs exactly like Gentle Drift.
+        SurroundPresetId::ZoneSplit => gentle_drift(ctx),
+        SurroundPresetId::EnergyReactive => energy_reactive(ctx),
+    }
+}
+
+/// Who should carry the bass for a zone preset (`None` for presets without zones): the active
+/// speakers that can reproduce bass. Phones and tablets cannot.
+pub fn bass_node_ids(id: SurroundPresetId, ctx: &SurroundPresetContext) -> Option<Vec<String>> {
+    match id {
+        SurroundPresetId::ZoneSplit => Some(
+            ctx.devices
+                .iter()
+                .filter(|d| {
+                    d.active
+                        && matches!(
+                            d.speaker_type,
+                            Some(SpeakerType::Laptop | SpeakerType::BluetoothSpeaker)
+                        )
+                })
+                .map(|d| d.node_id.clone())
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+/// Energy-Reactive: the emphasis follows the music. Quiet parts rest in the middle of the room;
+/// louder music reaches toward the speakers with a little drift, and each beat hands the emphasis
+/// to the next speaker. Same maths as `energyReactivePreset` in `@swarm/core`.
+fn energy_reactive(ctx: &SurroundPresetContext) -> SurroundPresetSample {
+    let level = ctx.energy.map_or(0.0, |e| e.level).clamp(0.0, 1.0);
+    let depth = intensity_params(ctx.intensity).depth;
+    let c = centroid(ctx.devices);
+    let drift = gentle_drift(ctx);
+    let active: Vec<&DevicePose> = ctx.devices.iter().filter(|d| d.active).collect();
+    let (mut x, mut y) = (c.x, c.y);
+    if !active.is_empty() {
+        let beat = ctx.energy.map_or(0, |e| e.beat_count) as usize;
+        let target = active[beat % active.len()].position;
+        let reach = level * (0.4 + 0.6 * depth);
+        x += (target.x - c.x) * reach;
+        y += (target.y - c.y) * reach;
+    }
+    // A little drift keeps it alive between beats; it fades with the level.
+    let k = level * 0.3;
+    SurroundPresetSample {
+        position: Vec2::new(
+            x + (drift.position.x - c.x) * k,
+            y + (drift.position.y - c.y) * k,
+        ),
+        velocity: Vec2::new(drift.velocity.x * k, drift.velocity.y * k),
     }
 }
 

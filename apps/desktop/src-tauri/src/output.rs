@@ -167,6 +167,47 @@ pub fn output_set_offset(
     }
 }
 
+/// Gains must be real numbers from 0 (silent) to 1 (full).
+pub fn validate_mix(gain: f64, low: Option<f64>, high: Option<f64>) -> Result<(), String> {
+    for (name, v) in [("gain", Some(gain)), ("low", low), ("high", high)] {
+        if let Some(v) = v {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err(format!("{name} must be a number from 0 to 1"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// How loud one speaker plays, and whether its sound is split into bass and mid/high bands.
+/// Called as the host mutes / solos a speaker and as the surround engine moves the sound.
+#[tauri::command]
+pub fn output_set_mix(
+    state: State<'_, OutputState>,
+    id: String,
+    gain: f64,
+    low: Option<f64>,
+    high: Option<f64>,
+) -> Result<(), String> {
+    validate_mix(gain, low, high)?;
+    match state
+        .engine
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        Some(e) => e
+            .set_mix(
+                &id,
+                gain as f32,
+                low.map(|v| v as f32),
+                high.map(|v| v as f32),
+            )
+            .map_err(|e| e.to_string()),
+        None => Err("outputs are not started".into()),
+    }
+}
+
 /// The chirp as the web sends it (a subset of the shared `ChirpSpec`).
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -262,6 +303,17 @@ pub fn watch(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mix_must_be_finite_and_between_zero_and_one() {
+        assert!(validate_mix(0.0, None, None).is_ok());
+        assert!(validate_mix(1.0, Some(0.0), Some(1.0)).is_ok());
+        assert!(validate_mix(f64::NAN, None, None).is_err());
+        assert!(validate_mix(-0.1, None, None).is_err());
+        assert!(validate_mix(1.5, None, None).is_err());
+        assert!(validate_mix(0.5, Some(f64::INFINITY), None).is_err());
+        assert!(validate_mix(0.5, None, Some(-1.0)).is_err());
+    }
+
     use super::*;
 
     fn running() -> OutputState {

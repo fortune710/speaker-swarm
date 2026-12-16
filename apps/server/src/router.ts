@@ -282,17 +282,35 @@ export class MessageRouter {
         this.broadcastReadiness(room, msg.assetId);
         break;
       case "calib.prepare":
+        if (room.session.calibrationBusy()) {
+          ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "A calibration is already running", msg.id)));
+          break;
+        }
         room.session.beginCalibSession(msg.sessionId);
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.start":
+        if (!room.session.isCurrentCalibSession(msg.sessionId)) break;
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
       case "calib.cancel":
-        room.session.clearCalibSession();
+        // A stale cancel (older session id) must not end a newer one.
+        if (!room.session.isCurrentCalibSession(msg.sessionId)) break;
+        room.session.cancelCalibSession(msg.sessionId);
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage);
         break;
+      case "calib.single": {
+        if (!room.hasNode(msg.nodeId)) {
+          ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Unknown speaker", msg.id)));
+          break;
+        }
+        const r = room.session.startSingleCalibration(msg.nodeId, client.nodeId);
+        if (!r.ok) ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", r.message, msg.id)));
+        break;
+      }
       case "calib.ready":
+        // A quick one-device calibration handles its own readiness; the host's full flow does not.
+        if (room.session.onCalibReady(client.nodeId, msg.sessionId, msg.mic)) break;
         room.broadcast({ ...msg, v: PROTOCOL_VERSION } as AnyMessage, client.nodeId);
         break;
       case "calib.report":
@@ -334,12 +352,14 @@ export class MessageRouter {
           type: "presence.delta",
           ...(r.created ? { added: [r.node] } : { updated: [r.node] }),
         });
+        room.session.broadcastDeviceState();
         break;
       }
       case "endpoint.remove": {
         const removed = room.removeVirtualNode(msg.endpointId);
         if (removed) {
           room.broadcast({ v: PROTOCOL_VERSION, type: "presence.delta", removed: [removed] });
+          room.session.broadcastDeviceState();
           room.session.solveAndBroadcast();
         }
         break;
@@ -351,6 +371,30 @@ export class MessageRouter {
           intensity: msg.intensity,
           speed: msg.speed,
         });
+        break;
+      case "audio.energy":
+        room.session.setEnergy(msg.level, msg.beatCount);
+        break;
+      case "device.set":
+        if (!room.hasNode(msg.nodeId)) {
+          ws.send(JSON.stringify(errorMsg("BAD_MESSAGE", "Unknown speaker", msg.id)));
+          break;
+        }
+        room.session.setDevice(msg.nodeId, {
+          muted: msg.muted,
+          solo: msg.solo,
+          displayName: msg.displayName,
+          speakerType: msg.speakerType,
+        });
+        break;
+      case "device.normalize":
+        if (!room.session.normalizeLevels()) {
+          ws.send(
+            JSON.stringify(
+              errorMsg("BAD_MESSAGE", "Calibrate the room first: no loudness readings yet", msg.id),
+            ),
+          );
+        }
         break;
       case "throw.intent":
         if (!room.throwAllowed && client.role !== "host") {
@@ -515,6 +559,7 @@ export class MessageRouter {
     const result = await room.join(ws, {
       resumeToken: msg.resumeToken,
       displayName: msg.displayName,
+      speakerType: msg.speakerType,
     });
     if ("error" in result) {
       ws.send(JSON.stringify(errorMsg(result.error, "Room is full", msg.id)));
@@ -552,6 +597,8 @@ export class MessageRouter {
       },
       client.nodeId,
     );
+    // Existing nodes recompute their gates now that a speaker joined (e.g. a returning solo).
+    room.session.broadcastDeviceState();
 
     if (room.currentAssetId) {
       const asset = room.assets.get(room.currentAssetId);
@@ -615,6 +662,9 @@ export class MessageRouter {
       type: "surround.state",
       ...room.session.durable.surround,
     });
+    room.send(client.nodeId, room.session.deviceStateMessage());
+    const spot = room.session.spotlightStateMessage();
+    if (spot) room.send(client.nodeId, spot);
   }
 
   private async onLeave(room: Room, client: ConnectedClient): Promise<void> {
@@ -624,6 +674,8 @@ export class MessageRouter {
       type: "presence.delta",
       removed: [client.nodeId],
     });
+    // A soloed speaker leaving changes everyone else's gate.
+    room.session.broadcastDeviceState();
     if (hostLeft) {
       const gen = (room.hostCloseGeneration = (room.hostCloseGeneration ?? 0) + 1);
       const deadline = serverNowMs() + this.config.resumeGraceMs;

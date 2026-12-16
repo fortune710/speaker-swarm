@@ -25,6 +25,9 @@ export type CalibUiState = {
 
 type Listener = (s: CalibUiState) => void;
 
+/** How long before a native chirp plays it is handed to the desktop engine (it cannot be recalled after). */
+const NATIVE_HANDOVER_MS = 200;
+
 /**
  * Client-side calibration orchestrator: mic capture + chirp emit + worklet detect.
  */
@@ -34,6 +37,8 @@ export class CalibrationSession {
   private listeners = new Set<Listener>();
   private workletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  /** Scheduled chirps and the report timer of the running session; cleanup() cancels them. */
+  private timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(
     private readonly client: SignalingClient,
@@ -64,7 +69,7 @@ export class CalibrationSession {
     try {
       const result = await this.mic.start();
       this.setState({ micOn: true });
-      await this.ensureWorklet();
+      await this.ensureWorklet(sessionId);
       this.client.send({
         type: "calib.ready",
         sessionId,
@@ -72,6 +77,8 @@ export class CalibrationSession {
         constraintsHonored: result.constraintsHonored,
       });
     } catch (err) {
+      // Cancelled while the permission prompt was open: say nothing about a session that is over.
+      if (!this.state.active || this.state.sessionId !== sessionId) return;
       const denied =
         err instanceof DOMException &&
         (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
@@ -93,7 +100,8 @@ export class CalibrationSession {
   }): Promise<void> {
     const nodeId = this.getNodeId();
     if (!nodeId) return;
-    await this.ensureWorklet();
+    await this.ensureWorklet(msg.sessionId);
+    if (this.state.sessionId !== msg.sessionId) return;
 
     const { web: mySlots, native: nativeSlots } = splitCalibrationSlots(
       msg.schedule,
@@ -103,16 +111,28 @@ export class CalibrationSession {
     // Speakers this app drives natively cannot play a browser chirp: the desktop app plays it.
     for (const slot of nativeSlots) {
       const delayMs = this.msUntil(slot.hostTimeMs);
-      void this.native.play(slot.endpointId, delayMs, msg.chirpSpec).catch(() => {
-        // The speaker may have just disconnected; it will simply report no measurement.
-      });
+      // The desktop engine cannot cancel a chirp it has queued, so hand it over only shortly
+      // before it plays; until then a cancel (cleanup) can still stop it.
+      const lead = Math.max(0, delayMs - NATIVE_HANDOVER_MS);
+      const t = setTimeout(() => {
+        this.timers.delete(t);
+        if (this.state.sessionId !== msg.sessionId) return;
+        void this.native.play(slot.endpointId, Math.max(0, this.msUntil(slot.hostTimeMs)), msg.chirpSpec).catch(() => {
+          // The speaker may have just disconnected; it will simply report no measurement.
+        });
+      }, lead);
+      this.timers.add(t);
     }
     // Schedule chirp emits for our slots
     for (const slot of mySlots) {
       const delay = this.msUntil(slot.hostTimeMs);
-      setTimeout(() => {
+      const t = setTimeout(() => {
+        this.timers.delete(t);
+        // A chirp from a session that was cancelled or replaced must never play into a newer one.
+        if (this.state.sessionId !== msg.sessionId) return;
         void this.emitChirp(msg.chirpSpec);
       }, delay);
+      this.timers.add(t);
     }
 
     // Configure detector slots (frame estimates from host times — approximate)
@@ -140,6 +160,7 @@ export class CalibrationSession {
       tdoaMs?: number;
       confidence: number;
       peakSample?: number;
+      levelDb?: number;
     }> = [];
 
     const onMsg = (ev: MessageEvent) => {
@@ -151,6 +172,7 @@ export class CalibrationSession {
         tdoaMs?: number;
         confidence: number;
         peakSample?: number;
+        levelDb?: number;
         rejected?: boolean;
       };
       if (data.type !== "measurement" || data.rejected) return;
@@ -161,6 +183,7 @@ export class CalibrationSession {
         tdoaMs: data.tdoaMs,
         confidence: data.confidence,
         peakSample: data.peakSample,
+        levelDb: data.levelDb,
       });
     };
     this.workletNode?.port.addEventListener("message", onMsg);
@@ -169,7 +192,11 @@ export class CalibrationSession {
     const doneAt = last
       ? this.msUntil(last.hostTimeMs) + 600
       : 8000;
-    setTimeout(() => {
+    const doneTimer = setTimeout(() => {
+      this.timers.delete(doneTimer);
+      // This run was cancelled or replaced (e.g. a quick calibration began): do not report for it
+      // or clean up the session that now owns the microphone.
+      if (this.state.sessionId !== msg.sessionId) return;
       this.workletNode?.port.removeEventListener("message", onMsg);
       this.client.send({
         type: "calib.report",
@@ -178,19 +205,29 @@ export class CalibrationSession {
       });
       this.cleanup();
     }, doneAt);
+    this.timers.add(doneTimer);
   }
 
-  onCancel(): void {
+  /** A cancel or done for another session (e.g. an older full run) must not end this one. */
+  private isStale(sessionId?: string): boolean {
+    return sessionId !== undefined && this.state.sessionId !== undefined && this.state.sessionId !== sessionId;
+  }
+
+  onCancel(sessionId?: string): void {
+    if (this.isStale(sessionId)) return;
     this.cleanup();
   }
 
-  onDone(): void {
+  onDone(sessionId?: string): void {
+    if (this.isStale(sessionId)) return;
     this.cleanup();
   }
 
-  private async ensureWorklet(): Promise<void> {
+  private async ensureWorklet(sessionId: string): Promise<void> {
     if (this.workletNode) return;
     await this.engine.ctx.audioWorklet.addModule("/worklets/chirpDetector.worklet.js");
+    // The session ended (cancelled or replaced) while the module loaded: leave no stale worklet.
+    if (this.state.sessionId !== sessionId || this.workletNode) return;
     this.workletNode = new AudioWorkletNode(this.engine.ctx, "chirp-detector");
     const stream = this.mic.getStream();
     if (stream) {
@@ -205,11 +242,13 @@ export class CalibrationSession {
     buf.copyToChannel(new Float32Array(pcm), 0);
     const src = this.engine.ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(this.engine.gain);
+    src.connect(this.engine.calibrationOut);
     src.start();
   }
 
   private cleanup(): void {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
     this.workletNode?.port.postMessage({ type: "stop" });
     try {
       this.sourceNode?.disconnect();

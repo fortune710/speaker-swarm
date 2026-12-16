@@ -1,3 +1,4 @@
+import { energyBus } from "./energyBus";
 import { encodePcm16Payload } from "@swarm/core/stream";
 import { LiveStreamHost } from "./LiveStreamHost";
 import { NativeCapture, getTauri, type CapturePrompt, type CaptureState } from "./NativeCapture";
@@ -39,6 +40,8 @@ export class LiveHostSession {
   /** Bumped on dispose/end; a tab startup that sees a newer value was cancelled. */
   private startToken = 0;
   private starting = false;
+  /** Native capture is starting: its first level events may arrive before `live` is set. */
+  private nativeStartingId = 0;
   /** Bumped only by startNative(): tells a cancelled start whether a newer one now owns the capture. */
   private nativeStarts = 0;
 
@@ -96,8 +99,14 @@ export class LiveHostSession {
     return () => this.listeners.delete(fn);
   }
 
+  /** The file tap stays quiet only while live capture is, or is about to be, the source. */
+  private syncEnergyBus(): void {
+    energyBus.setLive(this, this.state.live || this.nativeStartingId !== 0);
+  }
+
   private set(p: Partial<LiveHostState>): void {
     this.state = { ...this.state, ...p };
+    this.syncEnergyBus();
     for (const l of this.listeners) l(this.state);
   }
 
@@ -141,6 +150,12 @@ export class LiveHostSession {
           // context time → host time: this tab's clock + (host offset applied by the room session)
           const hostMs = this.hostNowMs() - (live.currentTime - ev.data.contextTime) * 1000;
           this.host.pushSamples(ev.data.samples, hostMs);
+          // The energy analyser takes mono: one power-preserving sample per interleaved L/R frame, so
+          // opposite-phase channels do not cancel to silence.
+          const inter = ev.data.samples;
+          const mono = new Float32Array(inter.length >> 1);
+          for (let i = 0; i < mono.length; i++) mono[i] = Math.sqrt((inter[2 * i]! ** 2 + inter[2 * i + 1]! ** 2) / 2);
+          energyBus.feed(mono, 48_000);
           let peak = 0;
           for (const v of ev.data.samples) peak = Math.max(peak, Math.abs(v));
           this.set({ level: Math.max(peak, this.state.level * 0.9) });
@@ -155,6 +170,7 @@ export class LiveHostSession {
       }
     } finally {
       this.starting = false;
+      this.syncEnergyBus();
     }
   }
 
@@ -166,12 +182,15 @@ export class LiveHostSession {
     const mine = ++this.nativeStarts;
     // Announced before capture starts so the first frames are not dropped.
     this.host.begin("system-audio", this.state.playoutDelayMs, "opus");
+    this.nativeStartingId = mine;
+    energyBus.setLive(this, true);
     try {
       const ran = await this.native.start({
         onFrame: (b) => this.host.relayFrame(b),
         onLevel: (l) => {
           const lin = Number.isFinite(l.peakDb) ? 10 ** (l.peakDb / 20) : 0;
           this.set({ level: Math.min(1, lin) });
+          energyBus.feedPeak(Math.min(1, lin), 20); // one level per 20 ms native frame
         },
         onState: (captureState) => this.set({ captureState }),
         onPrompt: (prompt) => this.set({ prompt }),
@@ -192,6 +211,8 @@ export class LiveHostSession {
       if (!ran || token !== this.startToken) {
         // A newer startNative() superseded this one and now owns the capture and the stream.
         if (mine !== this.nativeStarts) return;
+        if (this.nativeStartingId === mine) this.nativeStartingId = 0;
+        this.syncEnergyBus();
         void this.native.stop();
         try {
           this.host.end("host-stopped");
@@ -200,8 +221,11 @@ export class LiveHostSession {
         }
         return;
       }
+      if (this.nativeStartingId === mine) this.nativeStartingId = 0;
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
+      if (this.nativeStartingId === mine) this.nativeStartingId = 0;
+      this.syncEnergyBus();
       if (token !== this.startToken) return;
       this.host.end("error");
       this.set({ error: (e as Error).message, live: false, source: null });
@@ -211,8 +235,11 @@ export class LiveHostSession {
   stop(): void {
     if (this.state.source === "system-audio") {
       void this.native?.stop();
-      this.host.end("host-stopped");
-      this.set({ live: false, source: null, level: 0, prompt: null });
+      try {
+        this.host.end("host-stopped");
+      } finally {
+        this.set({ live: false, source: null, level: 0, prompt: null });
+      }
       return;
     }
     this.capture.stop();
@@ -237,6 +264,9 @@ export class LiveHostSession {
 
   dispose(): void {
     this.startToken++;
+    this.nativeStartingId = 0;
+    this.state = { ...this.state, live: false };
+    this.syncEnergyBus();
     void this.native?.stop();
     this.capture.stop();
     // Native capture has no ended callback, so announce the end here; otherwise the server

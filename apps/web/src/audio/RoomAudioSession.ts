@@ -256,15 +256,32 @@ export class RoomAudioSession {
     applyNodeLatency(this.playback, mine);
   }
 
-  onSpatialFrame(mixes: Array<{ nodeId: string; gain: number; playbackRate?: number }>): void {
+  /** The host's mute / solo / level-match for this device. Independent of surround. */
+  setDeviceGate(gain: number): void {
+    this.engine.mixer.setGate(gain);
+  }
+
+  onSpatialFrame(
+    mixes: Array<{
+      nodeId: string;
+      gain: number;
+      playbackRate?: number;
+      lowGain?: number;
+      highGain?: number;
+    }>,
+  ): void {
     if (!this.localNodeId) return;
     const mine = mixes.find((m) => m.nodeId === this.localNodeId);
     if (!mine) return;
+    // Zone presets split bass from mids/highs on this device; every other preset leaves it a straight wire.
+    this.engine.mixer.setBands(mine.lowGain, mine.highGain);
+    // Band gains are absolute, so with a split active the broadband gain stays out of the way.
+    const gain = mine.lowGain !== undefined || mine.highGain !== undefined ? 1 : mine.gain;
     const now = this.engine.ctx.currentTime;
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(this.currentMixGain, now);
-    this.engine.gain.gain.linearRampToValueAtTime(mine.gain, now + 0.05);
-    this.currentMixGain = mine.gain;
+    this.engine.gain.gain.linearRampToValueAtTime(gain, now + 0.05);
+    this.currentMixGain = gain;
   }
 
   async onThrowState(msg: {
@@ -331,8 +348,9 @@ export class RoomAudioSession {
     if (!this.throwBus) {
       this.throwBus = this.engine.ctx.createGain();
       this.throwBus.gain.value = 1;
-      // Route through userGain so the transport volume slider still applies.
-      this.throwBus.connect(this.engine.userGain);
+      // Through the device gate (mute / solo / level) and then the volume slider, but past the
+      // spatial gain and the crossover filters.
+      this.throwBus.connect(this.engine.mixer.output);
     }
     return this.throwBus;
   }
@@ -368,6 +386,8 @@ export class RoomAudioSession {
     this.engine.gain.gain.cancelScheduledValues(now);
     this.engine.gain.gain.setValueAtTime(1, now);
     this.currentMixGain = 1;
+    this.engine.mixer.setBands(undefined, undefined);
+    this.engine.mixer.setGate(1);
   }
 
   dispose(): void {
