@@ -17,6 +17,7 @@ class SwarmAudioModule : Module() {
     get() = appContext.reactContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
   private var player: NativePlayer? = null
+  private var mic: NativeMic? = null
 
   private fun ensurePlayer(): NativePlayer =
     player ?: NativePlayer { status -> sendEvent("playerStatus", status) }.also { player = it }
@@ -35,6 +36,18 @@ class SwarmAudioModule : Module() {
     Name("SwarmAudio")
 
     Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus")
+
+    // Raw mic for calibration (P3-06). RECORD_AUDIO is requested from JS before this is called.
+    AsyncFunction("micStart") {
+      val context = appContext.reactContext ?: throw IllegalStateException("no context")
+      mic?.stop()
+      NativeMic(context) { chunk -> sendEvent("micChunk", chunk) }.also { mic = it }.start()
+    }
+    Function("micStop") {
+      mic?.stop()
+      mic = null
+    }
+    Function("micNowMs") { NativeMic.nowMs() }
 
     // Low-latency player (P3-05).
     AsyncFunction("playerLoad") { url: String, _: Boolean, _: Boolean -> ensurePlayer().load(url) }
@@ -86,6 +99,7 @@ class SwarmAudioModule : Module() {
 
     OnDestroy {
       player?.dispose()
+      mic?.stop()
       releaseLocks()
     }
 

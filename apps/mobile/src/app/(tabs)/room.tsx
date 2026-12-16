@@ -7,7 +7,7 @@ import { describePlayback } from "@/room/playbackLabel";
 import { useRoomContext } from "@/room/RoomProvider";
 
 export default function RoomScreen() {
-  const { state, leave, resumePlayback } = useRoomContext();
+  const { state, calibration, leave, resumePlayback } = useRoomContext();
   const { session } = state;
   const battery = useBatteryPrompt();
 
@@ -49,6 +49,18 @@ export default function RoomScreen() {
           <CardDescription>{describePlayback(state.playback)}</CardDescription>
         </CardHeader>
       </Card>
+
+      {calibration.micOn ? (
+        <Card variant="muted">
+          <CardHeader>
+            <CardTitle className="text-primary">Microphone on</CardTitle>
+            <CardDescription>
+              Listening for calibration chirps only. Nothing is recorded or sent; the mic turns off when
+              calibration ends.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      ) : null}
 
       {state.playback.status === "interrupted" ? (
         <Button onPress={resumePlayback} className="self-stretch">

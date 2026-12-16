@@ -70,3 +70,19 @@ export const nativePlayer: NativePlayerApi | null = (() => {
     dispose: () => need(m.playerDispose).call(m),
   };
 })();
+
+/** Native raw-mic surface plus the clock its chunk times use; null on a binary without it. */
+export const nativeMicModule: {
+  start(): Promise<{ sampleRate: number; constraintsHonored: boolean }>;
+  stop(): void;
+  nowMs(): number;
+  onChunk(l: (c: { samples: ArrayLike<number>; hostTimeMs: number }) => void): () => void;
+} | null =
+  SwarmAudioModule.micStart && SwarmAudioModule.micStop && SwarmAudioModule.micNowMs
+    ? {
+        start: () => SwarmAudioModule.micStart!(),
+        stop: () => SwarmAudioModule.micStop!(),
+        nowMs: () => SwarmAudioModule.micNowMs!(),
+        onChunk: (l) => onSwarmAudio("micChunk", l),
+      }
+    : null;
