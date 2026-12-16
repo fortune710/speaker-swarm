@@ -50,6 +50,8 @@ function rampPositionMs(env: number): number {
 const PROGRAM_SOUND_ID = "program";
 /** How long the speaker that loses the spotlight takes to ease back to the room's mix. */
 const SPOTLIGHT_HANDOVER_MS = 600;
+/** A full calibration is treated as running this long after it starts, unless cancelled. */
+const FULL_CALIB_WINDOW_MS = 30_000;
 /** How long a quick calibration waits for devices to say they are listening. */
 const SINGLE_READY_TIMEOUT_MS = 3000;
 /** After the last chirp, how long reports can still arrive before the session is closed. */
@@ -75,6 +77,8 @@ export class RoomSessionController {
   private levelObservations = new Map<string, LevelObservation>();
   /** Active calibration session; reports for other ids are ignored. */
   private activeCalibSessionId: string | null = null;
+  /** When the running full calibration began; a quick one waits for it (a full one has no end message). */
+  private fullCalibStartedMs = 0;
   /** Hand-off spotlight in progress (DEF-232): who has it and since when. */
   private spotlight: { targetIds: string[]; startedMs: number } | null = null;
   /** The speaker a swipe just took the spotlight from: its emphasis eases out instead of snapping off. */
@@ -152,6 +156,7 @@ export class RoomSessionController {
 
   beginCalibSession(sessionId: string, opts: { keepLevels?: boolean } = {}): void {
     this.activeCalibSessionId = sessionId;
+    this.fullCalibStartedMs = serverNowMs();
     this.calibMeasurements.clear();
     // A quick calibration must not wipe the room-wide readings "Match volumes" relies on.
     if (!opts.keepLevels) this.levelObservations.clear();
@@ -182,6 +187,9 @@ export class RoomSessionController {
       return { ok: false, message: "That speaker cannot listen, so it cannot be calibrated this way" };
     }
     if (this.single) return { ok: false, message: "A quick calibration is already running" };
+    if (this.activeCalibSessionId && serverNowMs() - this.fullCalibStartedMs < FULL_CALIB_WINDOW_MS) {
+      return { ok: false, message: "A full calibration is running; try again when it finishes" };
+    }
 
     this.seedCalibratedBase();
     const anchors = this.pickAnchors(targetId);
@@ -300,8 +308,20 @@ export class RoomSessionController {
    */
   private anchorSnapshot(): LayoutNode[] {
     const base = this.calibratedBase.map(cloneLayoutNode);
-    // Manual positions are dragged on the displayed (flipped / rotated) map; bring them back to
-    // the base frame so every anchor is in one coordinate system.
+    const inBase = this.manualsInBaseFrame();
+    for (const [nodeId, position] of Object.entries(inBase)) {
+      if (!base.some((n) => n.nodeId === nodeId)) {
+        base.push({ nodeId, position: { ...position }, uncertaintyM: 0, calibrated: false, manualOverride: true });
+      }
+    }
+    return mergeManualOverrides(base, inBase);
+  }
+
+  /**
+   * Manual positions are dragged on the displayed (flipped / rotated) map; bring them back to the
+   * base frame so every position is in one coordinate system.
+   */
+  private manualsInBaseFrame(): Record<string, { x: number; y: number }> {
     const inBase: Record<string, { x: number; y: number }> = {};
     const entries = Object.entries(this.durable.manualOverrides);
     const asNodes: LayoutNode[] = entries.map(([nodeId, position]) => ({
@@ -312,12 +332,7 @@ export class RoomSessionController {
       manualOverride: true,
     }));
     for (const n of invertLayoutTransform(asNodes, this.durable.layoutTransform)) inBase[n.nodeId] = n.position;
-    for (const [nodeId, position] of Object.entries(inBase)) {
-      if (!base.some((n) => n.nodeId === nodeId)) {
-        base.push({ nodeId, position: { ...position }, uncertaintyM: 0, calibrated: false, manualOverride: true });
-      }
-    }
-    return mergeManualOverrides(base, inBase);
+    return inBase;
   }
 
   /** Up to three connected speakers with a known position, well spread out and best placed. */
@@ -448,6 +463,7 @@ export class RoomSessionController {
 
   clearCalibSession(): void {
     this.activeCalibSessionId = null;
+    this.fullCalibStartedMs = 0;
     this.calibMeasurements.clear();
   }
 
@@ -526,7 +542,7 @@ export class RoomSessionController {
       manualOverrides: this.durable.manualOverrides,
     });
     // Store untransformed base (manuals already merged by solver).
-    this.calibratedBase = mergeManualOverrides(result.nodes, this.durable.manualOverrides);
+    this.calibratedBase = mergeManualOverrides(result.nodes, this.manualsInBaseFrame());
     this.publishLayout(result.mode === "mds" ? "mds" : result.mode);
   }
 
@@ -541,7 +557,16 @@ export class RoomSessionController {
             calibrated: n.calibrated,
             manualOverride: n.manualOverride,
           }));
-    const withManuals = mergeManualOverrides(base, this.durable.manualOverrides);
+    // Positions the host dragged are in the displayed frame: put them back in the base frame
+    // before the transform is applied once more, and keep hand-placed speakers the base lacks.
+    const inBase = this.manualsInBaseFrame();
+    const withExtras = [...base];
+    for (const [nodeId, position] of Object.entries(inBase)) {
+      if (!withExtras.some((n) => n.nodeId === nodeId)) {
+        withExtras.push({ nodeId, position: { ...position }, uncertaintyM: 0, calibrated: false, manualOverride: true });
+      }
+    }
+    const withManuals = mergeManualOverrides(withExtras, inBase);
     this.durable.layoutBase = withManuals.map(cloneLayoutNode);
     const transformed = applyLayoutTransform(withManuals, this.durable.layoutTransform);
     this.durable.layoutNodes = transformed.map((n) => ({

@@ -99,9 +99,14 @@ export class LiveHostSession {
     return () => this.listeners.delete(fn);
   }
 
+  /** The file tap stays quiet only while live capture is, or is about to be, the source. */
+  private syncEnergyBus(): void {
+    energyBus.setLive(this.state.live || this.starting || this.nativeStarting);
+  }
+
   private set(p: Partial<LiveHostState>): void {
     this.state = { ...this.state, ...p };
-    energyBus.setLive(this.state.live || this.starting || this.nativeStarting);
+    this.syncEnergyBus();
     for (const l of this.listeners) l(this.state);
   }
 
@@ -164,6 +169,7 @@ export class LiveHostSession {
       }
     } finally {
       this.starting = false;
+      this.syncEnergyBus();
     }
   }
 
@@ -204,6 +210,8 @@ export class LiveHostSession {
       if (!ran || token !== this.startToken) {
         // A newer startNative() superseded this one and now owns the capture and the stream.
         if (mine !== this.nativeStarts) return;
+        this.nativeStarting = false;
+        this.syncEnergyBus();
         void this.native.stop();
         try {
           this.host.end("host-stopped");
@@ -216,7 +224,7 @@ export class LiveHostSession {
       this.set({ live: true, source: "system-audio" });
     } catch (e) {
       this.nativeStarting = false;
-      energyBus.setLive(this.state.live || this.starting);
+      this.syncEnergyBus();
       if (token !== this.startToken) return;
       this.host.end("error");
       this.set({ error: (e as Error).message, live: false, source: null });

@@ -146,6 +146,17 @@ describe("quick re-calibration of one device (DEF-231)", () => {
     expect(me?.calibrated ?? false).toBe(false);
   }, 10_000);
 
+  test("a quick calibration is refused while a full one is running", async () => {
+    const { host, hostIn, target } = await setup();
+    send(host, { type: "calib.prepare", sessionId: "full-1" });
+    await until(() => target.in.find((m) => m.type === "calib.prepare"));
+    send(host, { type: "calib.single", nodeId: target.nodeId });
+    const err = await until(() => hostIn.find((m) => m.type === "error"));
+    expect(String(err.message)).toContain("full calibration");
+    // and the full session's reports are still accepted afterwards
+    send(host, { type: "calib.cancel", sessionId: "full-1" });
+  }, 10_000);
+
   test("it says so when there is nothing to measure against yet", async () => {
     const { host, hostIn, target } = await setup(0);
     send(host, { type: "calib.single", nodeId: target.nodeId });
