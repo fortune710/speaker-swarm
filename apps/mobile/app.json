@@ -14,7 +14,11 @@
       "supportsTablet": false,
       "icon": "./assets/expo.icon",
       "infoPlist": {
-        "NSBluetoothAlwaysUsageDescription": "Swarm Speaker uses Bluetooth only to find rooms hosted nearby. It never reads your devices or shares your name."
+        "NSBluetoothAlwaysUsageDescription": "Swarm Speaker uses Bluetooth only to find rooms hosted nearby. It never reads your devices or shares your name.",
+        "NSBonjourServices": [
+          "_swarmspeaker._tcp"
+        ],
+        "NSLocalNetworkUsageDescription": "Swarm Speaker uses your local network to find and join rooms hosted on the same Wi-Fi, even with no internet."
       }
     },
     "android": {
@@ -33,7 +37,10 @@
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.WAKE_LOCK",
         "android.permission.BLUETOOTH_SCAN",
-        "android.permission.BLUETOOTH_ADVERTISE"
+        "android.permission.BLUETOOTH_ADVERTISE",
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.NEARBY_WIFI_DEVICES"
       ]
     },
     "plugins": [

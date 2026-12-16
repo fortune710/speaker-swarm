@@ -6,6 +6,8 @@ import {
   type ServerMessage,
 } from "@swarm/core/protocol";
 
+import type { NetworkGuard } from "../lan/networkGuard";
+
 type Handler = (msg: ServerMessage | AnyMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
 type BinaryHandler = (data: ArrayBuffer) => void;
@@ -22,6 +24,10 @@ export interface SignalingClientOptions {
   maxBackoffMs?: number;
   /** After this many failed attempts the pending initial connect() rejects. Recovery of an established session retries indefinitely. */
   maxConnectAttempts?: number;
+  /** Local-only mode: every URL is checked before a socket is opened. */
+  guard?: NetworkGuard;
+  /** Runs before each socket opens, e.g. to pin a LAN relay's certificate. A rejection fails the connect. */
+  prepare?: (url: string) => Promise<void>;
 }
 
 /**
@@ -34,6 +40,9 @@ export class SignalingClient {
   private url: string | undefined;
   private readonly maxBackoffMs: number;
   private readonly maxConnectAttempts: number;
+  private readonly guard: NetworkGuard | undefined;
+  private readonly prepare: ((url: string) => Promise<void>) | undefined;
+  private opening = false;
   private handlers = new Set<Handler>();
   private connectionHandlers = new Set<ConnectionHandler>();
   private binaryHandlers = new Set<BinaryHandler>();
@@ -49,6 +58,8 @@ export class SignalingClient {
     this.url = opts.url;
     this.maxBackoffMs = opts.maxBackoffMs ?? 8000;
     this.maxConnectAttempts = opts.maxConnectAttempts ?? 4;
+    this.guard = opts.guard;
+    this.prepare = opts.prepare;
   }
 
   getUrl(): string | undefined {
@@ -69,7 +80,7 @@ export class SignalingClient {
     const pending = new Promise<void>((resolve, reject) => {
       this.waiters.push({ resolve, reject });
     });
-    if (!this.ws) {
+    if (!this.ws && !this.opening) {
       // A backoff retry may be pending; this manual attempt replaces it.
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
@@ -92,8 +103,33 @@ export class SignalingClient {
   }
 
   private openSocket(): void {
-    if (!this.url) return;
-    const ws = new WebSocket(this.url);
+    const url = this.url;
+    if (!url) return;
+    try {
+      this.guard?.checkUrl(url);
+    } catch (e) {
+      this.settle(false, e instanceof Error ? e : new Error(String(e)));
+      return;
+    }
+    if (!this.prepare) {
+      this.openChecked(url);
+      return;
+    }
+    this.opening = true;
+    this.prepare(url).then(
+      () => {
+        this.opening = false;
+        if (!this.intentionalClose && this.url === url) this.openChecked(url);
+      },
+      (e: unknown) => {
+        this.opening = false;
+        this.settle(false, e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  }
+
+  private openChecked(url: string): void {
+    const ws = new WebSocket(url);
     // Frames must arrive as ArrayBuffers; the React Native default would hand back Blobs.
     ws.binaryType = "arraybuffer";
     this.ws = ws;

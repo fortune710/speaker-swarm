@@ -85,6 +85,8 @@ export interface SwarmAudioEvents {
   engineError: EngineError;
   playerStatus: NativePlayerStatus;
   bleSighting: { uuid: string; rssi: number };
+  lanFound: { fullname: string; host: string; port: number; txt: Record<string, string> };
+  lanLost: { fullname: string };
 }
 
 export type SwarmAudioEventName = keyof SwarmAudioEvents;
