@@ -13,7 +13,7 @@ const os = (over: Partial<NowPlayingInfo> = {}): NowPlayingInfo => ({
   ...over,
 });
 const call = (over: Partial<Parameters<typeof footerTrack>[0]> = {}) =>
-  footerTrack({ os: os(), own, systemAudioLive: true, localOnly: false, ...over });
+  footerTrack({ os: os(), own, systemAudioLive: true, ...over });
 
 describe("footerTrack", () => {
   test("shows the OS track while system audio is live", () => {
@@ -46,10 +46,10 @@ describe("footerTrack", () => {
     expect(call({ os: os({ artist: "", album: "" }) }).subtitle).toBeUndefined();
   });
 
-  test("remote artwork is dropped in local-only mode, inline artwork is kept", () => {
-    expect(call({ localOnly: true }).artworkUrl).toBeUndefined();
+  test("https artwork is kept even in local-only mode (an unreachable image falls back to the default cover), inline artwork too", () => {
+    expect(call().artworkUrl).toBe("https://i.scdn.co/x.jpg");
     const inline = "data:image/png;base64,AAAA";
-    expect(call({ localOnly: true, os: os({ artwork: inline }) }).artworkUrl).toBe(inline);
+    expect(call({ os: os({ artwork: inline }) }).artworkUrl).toBe(inline);
   });
 
   test("artwork that is not https or an image data URL is never used", () => {

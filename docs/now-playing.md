@@ -23,8 +23,8 @@ macOS does not ask for permission at launch.
 - Cover art is decoded, shrunk to fit 256 x 256 (aspect kept, never enlarged) and re-encoded
   in Rust, so a large cover still shows. Only PNG and JPEG are accepted; sources over 8 MB or
   4096 px on a side are refused rather than decoded; the result is capped at 300 KB. The last
-  result is cached, so the 2 s poll does not redo the work. Remote covers must be `https`. In local-only mode remote covers are dropped, so that mode makes
-  no internet request.
+  result is cached, so the 2 s poll does not redo the work. Remote covers must be `https`. In local-only mode the host's page still loads the cover from the internet; with no
+  connection the image fails and the default gradient cover shows.
 
 ## Not verified
 

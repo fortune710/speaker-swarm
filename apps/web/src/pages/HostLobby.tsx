@@ -155,7 +155,6 @@ export function HostLobby() {
     os: osNow,
     own: { title: trackTitle, subtitle: trackSubtitle },
     systemAudioLive,
-    localOnly: local.enabled,
   });
   const joinUrl = useMemo(
     () =>
