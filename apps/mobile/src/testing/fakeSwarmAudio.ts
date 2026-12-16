@@ -29,7 +29,7 @@ export function createFakeSwarmAudio(): FakeSwarmAudio {
     outputs: [{ name: "Speaker", type: "2" }],
   };
   let latencyMs: number | null = null;
-  let ignoringBattery = false;
+  const ignoringBattery = false;
   const calls: string[] = [];
 
   return {

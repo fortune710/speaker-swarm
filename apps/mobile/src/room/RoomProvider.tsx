@@ -32,6 +32,7 @@ import { SignalingClient } from "@/signaling/SignalingClient";
 
 import { nowMs } from "./clock";
 import { describeJoinError } from "./errors";
+import { sessionFromCreated } from "./hostSession";
 import { createRoomPlayback, type RoomPlayback } from "./roomPlayback";
 import {
   computeNodeHealth,
@@ -44,6 +45,8 @@ import {
 interface RoomApi {
   state: RoomState;
   join: (target: JoinTarget) => Promise<void>;
+  /** Create a room on the current server and become its host. */
+  createRoom: () => Promise<void>;
   leave: () => void;
   /** Re-align playback with the room and restart it (after another app took the audio). */
   resumePlayback: () => void;
@@ -134,6 +137,18 @@ export function RoomProvider({ children }: PropsWithChildren) {
           // After a resume the status stays "joined", so the health effect won't rerun.
           reportHealthRef.current?.();
           startPlayback(msg.code);
+          keepAliveRef.current?.start();
+          void leaveNotificationRef.current.show(msg.code);
+          break;
+        }
+        case "room.created": {
+          // The server sends the host no room.joined: this is where its session begins.
+          const session = sessionFromCreated(msg);
+          sessionRef.current = session;
+          dispatch({ type: "hosted", session });
+          clockRef.current?.start();
+          clockRef.current?.burst();
+          reportHealthRef.current?.();
           keepAliveRef.current?.start();
           void leaveNotificationRef.current.show(msg.code);
           break;
@@ -349,6 +364,21 @@ export function RoomProvider({ children }: PropsWithChildren) {
     }
   }, []);
 
+  const createRoom = useCallback(async () => {
+    const client = clientRef.current;
+    dispatch({ type: "connecting" });
+    sessionRef.current = undefined;
+    try {
+      await client.connect();
+      client.send({
+        type: "room.create",
+        displayName: Device.deviceName ?? Device.modelName ?? undefined,
+      });
+    } catch {
+      dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+    }
+  }, []);
+
   const leave = useCallback(() => {
     try {
       clientRef.current.send({ type: "room.leave" });
@@ -370,8 +400,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
 
   const api = useMemo(
-    () => ({ state, join, leave, resumePlayback }),
-    [state, join, leave, resumePlayback],
+    () => ({ state, join, createRoom, leave, resumePlayback }),
+    [state, join, createRoom, leave, resumePlayback],
   );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }

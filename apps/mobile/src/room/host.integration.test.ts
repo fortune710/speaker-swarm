@@ -51,6 +51,14 @@ function track(client: SignalingClient) {
       });
     } else if (msg.type === "presence.update") {
       state = roomReducer(state, { type: "presence", nodes: msg.nodes });
+    } else if (msg.type === "presence.delta") {
+      // A joining or leaving device arrives as a delta, same as RoomProvider handles it.
+      state = roomReducer(state, {
+        type: "presenceDelta",
+        added: msg.added,
+        updated: msg.updated,
+        removed: msg.removed,
+      });
     }
   });
   return () => state;
