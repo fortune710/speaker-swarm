@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   isValidRoomCode,
   normalizeRoomCode,
 } from "@swarm/core";
 import { AudioEngine } from "../audio/AudioEngine";
+import {
+  installContextResumer,
+  setupMediaSession,
+  startKeepAlive,
+} from "../audio/backgroundPlayback";
 import {
   installWakeLockVisibilityHandler,
   isWakeLockUnsupported,
@@ -30,6 +35,8 @@ export function JoinPage() {
   const [ui, setUi] = useState<JoinUiState>("idle");
   const [localError, setLocalError] = useState<string | null>(null);
   const [wakeOk, setWakeOk] = useState<boolean | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const keepAlive = useRef<{ stop: () => void } | null>(null);
 
   useEffect(() => {
     void getSignalingClient().connect();
@@ -47,6 +54,25 @@ export function JoinPage() {
       setUi("connecting");
     }
   }, [state]);
+
+  // While joined: show the room as a player, and bring the audio back after a lock or a call.
+  useEffect(() => {
+    if (ui !== "joined") return;
+    const engine = AudioEngine.get();
+    const offSession = setupMediaSession(
+      typeof navigator !== "undefined" ? navigator.mediaSession : undefined,
+      (init) => new MediaMetadata(init),
+      { title: "Swarm", artist: `Room ${normalizeRoomCode(code)}` },
+      { onPlay: () => void engine.ctx.resume(), onPause: () => undefined },
+    );
+    const offResume = installContextResumer(engine.ctx, document, setAudioBlocked);
+    return () => {
+      offSession();
+      offResume();
+      keepAlive.current?.stop();
+      keepAlive.current = null;
+    };
+  }, [ui, code]);
 
   const codeValid = useMemo(() => isValidRoomCode(code), [code]);
 
@@ -66,6 +92,8 @@ export function JoinPage() {
 
     const engine = AudioEngine.get();
     await engine.unlock();
+    // Still inside the tap: a silent loop keeps the tab alive as media when the screen locks.
+    keepAlive.current = startKeepAlive(() => new Audio());
 
     await joinRoom({ code: normalized, joinToken: token });
 
@@ -124,6 +152,18 @@ export function JoinPage() {
               {wakeOk === false || isWakeLockUnsupported()
                 ? "Keep this screen on for the best experience."
                 : "Screen wake lock active."}
+            </p>
+            {audioBlocked && (
+              <Button
+                className="mt-3"
+                variant="primary"
+                onClick={() => void AudioEngine.get().unlock()}
+              >
+                Playback paused. Tap to resume.
+              </Button>
+            )}
+            <p className="text-sm text-muted">
+              On iPhone, locking the screen may still pause playback.
             </p>
             {!state.throwAllowed && (
               <p className="text-sm text-muted">Throwing is disabled by the host.</p>
