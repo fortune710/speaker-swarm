@@ -21,7 +21,6 @@ function render(nodes: PresenceNode[], isHost: boolean) {
       onSetRole={noop}
       onSetDevice={noop}
       onNormalize={noop}
-      onAdd={noop}
     />,
   );
 }

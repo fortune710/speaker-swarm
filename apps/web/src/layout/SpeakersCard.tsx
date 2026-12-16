@@ -1,5 +1,4 @@
 import type { PresenceNode } from "@swarm/core";
-import { PlusIcon } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { PanelCard } from "@/components/ui/PanelCard";
 import {
@@ -19,7 +18,6 @@ export function SpeakersCard({
   onNormalize,
   onCalibrateDevice,
   canCalibrateDevice,
-  onAdd,
 }: {
   nodes: PresenceNode[];
   latencyByNode: Record<string, NodeLatency>;
@@ -32,7 +30,6 @@ export function SpeakersCard({
   onCalibrateDevice?: (nodeId: string) => void;
   /** Quick calibration needs two other placed speakers to listen; false hides the button for that one. */
   canCalibrateDevice?: (nodeId: string) => boolean;
-  onAdd: () => void;
 }) {
   return (
     <PanelCard
@@ -56,9 +53,6 @@ export function SpeakersCard({
               Match volumes
             </Button>
           )}
-          <Button size="sm" variant="outline" icon={<PlusIcon size={14} />} onClick={onAdd}>
-            Add
-          </Button>
         </div>
       }
     >
