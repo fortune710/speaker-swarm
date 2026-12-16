@@ -230,6 +230,60 @@ describe("LiveHostSession tab startup", () => {
       expect(energyBus.liveSource).toBe(false);
     });
 
+    test("a level event that arrives before startup returns finds the bus already live", async () => {
+      chromeUa();
+      const { session } = setup();
+      let liveAtLevel: boolean | undefined;
+      (session as unknown as { native: unknown }).native = {
+        start: async (cb: { onLevel: (l: { peakDb: number }) => void }) => {
+          cb.onLevel({ peakDb: -6 }); // arrives before start() resolves
+          liveAtLevel = energyBus.liveSource;
+          return true;
+        },
+        stop: async () => {},
+      };
+      await session.startNative();
+      expect(liveAtLevel).toBe(true);
+    });
+
+    test("disposing while native startup is pending leaves the bus not live once it settles", async () => {
+      chromeUa();
+      const { session } = setup();
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      withNative(session, async () => {
+        await gate;
+        return false;
+      });
+      const started = session.startNative();
+      session.dispose();
+      expect(energyBus.liveSource).toBe(false);
+      open();
+      await started;
+      expect(energyBus.liveSource).toBe(false);
+    });
+
+    test("an older native start that rejects does not clear a newer pending start's mark", async () => {
+      chromeUa();
+      const { session } = setup();
+      const gates: Array<(fail: boolean) => void> = [];
+      let n = 0;
+      withNative(session, async () => {
+        const i = n++;
+        const fail = await new Promise<boolean>((r) => gates.push(r));
+        if (i === 0 && fail) throw new Error("capture failed");
+        return true;
+      });
+      const a = session.startNative();
+      const b = session.startNative();
+      gates[0]!(true);
+      await a;
+      expect(energyBus.liveSource).toBe(true);
+      gates[1]!(false);
+      await b;
+      expect(energyBus.liveSource).toBe(true);
+    });
+
     test("an older native start finishing does not clear a newer start's mark", async () => {
       chromeUa();
       const { session } = setup();

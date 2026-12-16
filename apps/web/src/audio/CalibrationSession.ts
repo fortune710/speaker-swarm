@@ -175,6 +175,9 @@ export class CalibrationSession {
       ? this.msUntil(last.hostTimeMs) + 600
       : 8000;
     setTimeout(() => {
+      // This run was cancelled or replaced (e.g. a quick calibration began): do not report for it
+      // or clean up the session that now owns the microphone.
+      if (this.state.sessionId !== msg.sessionId) return;
       this.workletNode?.port.removeEventListener("message", onMsg);
       this.client.send({
         type: "calib.report",

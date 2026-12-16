@@ -203,6 +203,7 @@ export class RoomSessionController {
     // A full session that is past its window is over: drop its id so its late cancel is ignored.
     this.activeCalibSessionId = null;
     this.fullCalibStartedMs = 0;
+    this.calibMeasurements.clear(); // readings of the old full run must not feed this placement
     const participants = new Set([targetId, ...anchors]);
     const s = {
       sessionId,
