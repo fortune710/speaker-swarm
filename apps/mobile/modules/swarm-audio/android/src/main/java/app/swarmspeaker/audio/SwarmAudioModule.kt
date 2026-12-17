@@ -1,7 +1,10 @@
 package app.swarmspeaker.audio
 
 import android.content.Context
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.os.Handler
+import android.os.Looper
 import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.PowerManager
@@ -18,6 +21,17 @@ class SwarmAudioModule : Module() {
 
   private var player: NativePlayer? = null
   private var mic: NativeMic? = null
+  private var deviceCallback: AudioDeviceCallback? = null
+
+  private fun routeMap(): Map<String, Any> {
+    val outputs = audioManager
+      ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+      ?.map { device: AudioDeviceInfo ->
+        mapOf("name" to device.productName.toString(), "type" to device.type.toString())
+      }
+      ?: emptyList()
+    return mapOf("platform" to "android", "outputs" to outputs)
+  }
 
   private fun ensurePlayer(): NativePlayer =
     player ?: NativePlayer { status -> sendEvent("playerStatus", status) }.also { player = it }
@@ -36,6 +50,24 @@ class SwarmAudioModule : Module() {
     Name("SwarmAudio")
 
     Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus")
+
+    // Route changes (P3-07): Bluetooth speaker connecting or disconnecting, headphones, etc.
+    OnStartObserving {
+      val cb = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) {
+          sendEvent("routeChanged", routeMap())
+        }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) {
+          sendEvent("routeChanged", routeMap())
+        }
+      }
+      deviceCallback = cb
+      audioManager?.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+    }
+    OnStopObserving {
+      deviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
+      deviceCallback = null
+    }
 
     // Raw mic for calibration (P3-06). RECORD_AUDIO is requested from JS before this is called.
     AsyncFunction("micStart") {
@@ -103,21 +135,13 @@ class SwarmAudioModule : Module() {
       releaseLocks()
     }
 
-    // Android has no public per-route output latency API; P3-05 measures it through Oboe.
+    // Android has no public per-route output latency API; the player reports a buffer-depth estimate and calibration measures the real value.
     Function("getOutputLatencyMs") {
       val latencyMs: Double? = null
       latencyMs
     }
 
     // Current audio outputs, e.g. built-in speaker or a Bluetooth A2DP device.
-    Function("getRouteInfo") {
-      val outputs = audioManager
-        ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        ?.map { device: AudioDeviceInfo ->
-          mapOf("name" to device.productName.toString(), "type" to device.type.toString())
-        }
-        ?: emptyList()
-      mapOf("platform" to "android", "outputs" to outputs)
-    }
+    Function("getRouteInfo") { routeMap() }
   }
 }

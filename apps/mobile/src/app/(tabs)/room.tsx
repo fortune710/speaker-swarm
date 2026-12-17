@@ -1,5 +1,6 @@
 import { Text, View } from "react-native";
 
+import { useAudioRoute } from "@/audio/useAudioRoute";
 import { useBatteryPrompt } from "@/android/useBatteryPrompt";
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
@@ -10,6 +11,7 @@ export default function RoomScreen() {
   const { state, calibration, leave, resumePlayback } = useRoomContext();
   const { session } = state;
   const battery = useBatteryPrompt();
+  const route = useAudioRoute();
 
   if (state.status !== "joined" || !session) {
     return (
@@ -49,6 +51,49 @@ export default function RoomScreen() {
           <CardDescription>{describePlayback(state.playback)}</CardDescription>
         </CardHeader>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Output</CardTitle>
+          <CardDescription>
+            {route.route.name}
+            {route.route.kind === "bluetooth" && route.reportedLatencyMs !== null
+              ? ` · Bluetooth, about ${Math.round(route.reportedLatencyMs)} ms delay (estimate until you calibrate)`
+              : ""}
+          </CardDescription>
+        </CardHeader>
+      </Card>
+
+      {route.lostBluetooth ? (
+        <Card variant="muted">
+          <CardHeader>
+            <CardTitle>{route.lostBluetooth} disconnected</CardTitle>
+            <CardDescription>Audio stopped following this speaker. Reconnect it, or resume on the phone.</CardDescription>
+          </CardHeader>
+          <CardContent className="gap-2">
+            <Button variant="outline" onPress={route.dismissLost}>
+              Dismiss
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {route.needsRecalibration ? (
+        <Card variant="muted">
+          <CardHeader>
+            <CardTitle>Output changed</CardTitle>
+            <CardDescription>
+              Bluetooth speakers add their own delay. Ask the host to recalibrate so this speaker stays in sync.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-2">
+            <Button onPress={() => route.acceptRecalibration()}>Got it</Button>
+            <Button variant="outline" onPress={route.dismissRecalibration}>
+              Not now
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {calibration.micOn ? (
         <Card variant="muted">
