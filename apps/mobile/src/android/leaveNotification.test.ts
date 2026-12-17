@@ -123,4 +123,31 @@ describe("leave notification (Android)", () => {
     });
     expect(await broken.show("ABCD")).toBe("failed");
   });
+
+  test("leaving while the notification is still being scheduled does not leave a sticky one behind", async () => {
+    const dismissed: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const n = createLeaveNotification({
+      platform: "android",
+      leave: () => {},
+      api: {
+        requestPermissionsAsync: async () => ({ granted: true }),
+        setNotificationChannelAsync: async () => {},
+        setNotificationCategoryAsync: async () => {},
+        scheduleNotificationAsync: async () => {
+          await gate;
+          return "late-id";
+        },
+        dismissNotificationAsync: async (id: string) => void dismissed.push(id),
+        addNotificationResponseReceivedListener: () => ({ remove: () => {} }),
+      },
+    });
+    const shown = n.show("ABCD");
+    await Promise.resolve();
+    await n.hide(); // the user left before scheduling finished
+    release();
+    await shown;
+    expect(dismissed).toEqual(["late-id"]);
+  });
 });
