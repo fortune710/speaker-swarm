@@ -213,3 +213,26 @@ appends it to a ring file in an **App Group**; the app reads that ring in 20 ms 
   main app target, signing, an EAS build, or any device.
 - **Device checks (not run):** broadcast from the picker delivers frames from Music or YouTube; the
   extension stays under its ~50 MB limit over 30 minutes (the ring is 1 MiB); sync with Android capture.
+
+## iOS now-playing (P3-14)
+
+The host footer shows what is playing, like the desktop, and it stays on the phone (never sent to the
+room or server). On iOS two players are read, mirroring the desktop macOS two-player limit:
+
+- **Apple Music:** `NativeNowPlaying.swift` reads the system music player (MediaPlayer's
+  `MPMusicPlayerController.systemMusicPlayer`) and controls play/pause/next/previous. Needs the media
+  library permission (`NSAppleMusicUsageDescription`); the host screen button asks the first time and opens
+  Settings after that. **Not the MusicKit framework:** its artwork comes as `musicKit://` URLs (the footer
+  only accepts https or a small PNG/JPEG), and it needs the MusicKit service on the App ID.
+- **Spotify:** the Web API (`/me/player/currently-playing`, `play`, `pause`, `next`, `previous`) with PKCE sign-in
+  (`expo-auth-session`), tokens in the keychain (`expo-secure-store`). **Not the App Remote SDK:** that is a
+  binary framework with its own distribution, and it only works with the Spotify app open; the Web API
+  needs no binary and also sees playback on other devices. Controls need Spotify Premium (free accounts get a
+  quiet "no"). Rate limits are honoured (`Retry-After`).
+- **Setup for Spotify:** create a free Spotify app, add the redirect URI printed by
+  `AuthSession.makeRedirectUri({ scheme: "swarmspeaker", path: "spotify" })` (`swarmspeaker://spotify`),
+  and set `EXPO_PUBLIC_SPOTIFY_CLIENT_ID` in the EAS build env. Without it the Spotify row is hidden. The
+  Spotify app is in development mode until Spotify approves it: only users added to it can sign in.
+- When both are present, the one that is playing wins; controls go to the one on screen
+  (`combineNowPlaying`). Android is unchanged (media sessions already include Spotify).
+- **Not checked:** native Swift beyond a syntax parse, the sign-in round trip, a real Spotify account, a device.

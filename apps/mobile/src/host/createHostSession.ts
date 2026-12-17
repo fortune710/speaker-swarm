@@ -4,7 +4,8 @@ import { encodePcm16Payload } from "@swarm/core/stream";
 import { nativeHost, type NowPlaying } from "../../modules/swarm-audio";
 import { createCaptureApi } from "../capture/nativeCapture";
 import { SystemCapture, type CaptureApi } from "../capture/SystemCapture";
-import { NowPlayingTracker } from "../nowplaying/NowPlayingTracker";
+import { combineNowPlaying } from "../nowplaying/combineNowPlaying";
+import { NowPlayingTracker, type NowPlayingApi } from "../nowplaying/NowPlayingTracker";
 import { realTimers } from "../playback/timers";
 import type { SignalingClient } from "../signaling/SignalingClient";
 import { HostSession } from "./HostSession";
@@ -31,6 +32,8 @@ export function createHostSession(o: {
   origin: string;
   room: { code: string; nodeId: string; resumeToken: string };
   onNowPlaying: (n: NowPlaying | null) => void;
+  /** More players than the OS reports itself (Spotify on iOS). */
+  extraNowPlaying?: NowPlayingApi[];
 }): HostSession {
   const { client, clock } = o;
   const hostNowMs = () => clock.hostTimeNow();
@@ -42,10 +45,13 @@ export function createHostSession(o: {
     encoder: { encode: encodePcm16Payload },
   });
   const nowPlaying = new NowPlayingTracker({
-    api: {
-      current: async () => (await nativeHost?.nowPlayingCurrent()) ?? null,
-      control: async (c) => (await nativeHost?.nowPlayingControl(c)) ?? false,
-    },
+    api: combineNowPlaying([
+      {
+        current: async () => (await nativeHost?.nowPlayingCurrent()) ?? null,
+        control: async (c) => (await nativeHost?.nowPlayingControl(c)) ?? false,
+      },
+      ...(o.extraNowPlaying ?? []),
+    ]),
     timers: realTimers,
     onChange: o.onNowPlaying,
   });

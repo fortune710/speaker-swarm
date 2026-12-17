@@ -1,12 +1,13 @@
 import * as DocumentPicker from "expo-document-picker";
 import { useState } from "react";
-import { Share, Text, View } from "react-native";
+import { Platform, Share, Text, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Checkbox } from "@/components/ui";
 import { nativeHost } from "../../../modules/swarm-audio";
 import { useHostState } from "@/host/useHostState";
+import { spotifyAvailable, useSpotifyConnection } from "@/nowplaying/spotifyConnect";
 import { useRoomContext } from "@/room/RoomProvider";
 
 const PRESETS = [
@@ -20,6 +21,8 @@ export default function HostScreen() {
   const { state, host, nowPlaying, inviteLink, startCalibration, createRoom, leave } = useRoomContext();
   const hs = useHostState(host);
   const [surround, setSurround] = useState(false);
+  const spotify = useSpotifyConnection();
+  const ios = Platform.OS === "ios";
   const session = state.session;
   const hosting = state.status === "joined" && session?.role === "host" && host;
 
@@ -105,9 +108,15 @@ export default function HostScreen() {
           </Button>
           {hs.live && nativeHost && !nativeHost.nowPlayingAccessGranted() ? (
             <Button variant="outline" onPress={() => nativeHost?.nowPlayingOpenAccessSettings()} className="self-stretch">
-              Show what's playing (needs Notification Access)
+              {ios ? "Show what's playing (Apple Music access)" : "Show what's playing (needs Notification Access)"}
             </Button>
           ) : null}
+          {hs.live && ios && spotifyAvailable ? (
+            <Button variant="outline" onPress={() => void (spotify.connected ? spotify.disconnect() : spotify.connect())} disabled={!spotify.ready} className="self-stretch">
+              {spotify.connected ? "Disconnect Spotify" : "Connect Spotify to show its track"}
+            </Button>
+          ) : null}
+          {spotify.error ? <Text className="text-sm text-destructive">{spotify.error}</Text> : null}
           {hs.warning ? <Text className="text-sm text-muted">{hs.warning}</Text> : null}
           {hs.error ? <Text className="text-sm text-destructive">{hs.error}</Text> : null}
         </CardContent>
