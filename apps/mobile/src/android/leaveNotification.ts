@@ -73,6 +73,9 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
             options: { opensAppToForeground: false },
           },
         ]);
+        // hide() may have run during the awaits above (and a newer show() since): this call is
+        // stale, so it must not touch the listener or the newer notification.
+        if (mine !== epoch) return "failed";
         if (!subscription) {
           subscription = api.addNotificationResponseReceivedListener((response) => {
             if (response.actionIdentifier === LEAVE_ACTION) opts.leave();

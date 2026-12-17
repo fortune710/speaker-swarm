@@ -25,7 +25,7 @@ import {
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
 import { syncLocksNative } from "../../modules/swarm-audio";
-import { PendingOp } from "./pendingOp";
+import { acceptCreated, acceptJoined, PendingOp } from "./pendingOp";
 import { createPlayerPort } from "@/playback/createPlayerPort";
 import { KeepAlive } from "@/playback/KeepAlive";
 import { realTimers } from "@/playback/timers";
@@ -121,6 +121,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
       playbackRef.current?.handleMessage(msg);
       switch (msg.type) {
         case "room.joined": {
+          // A reply that arrives after leave() (or for another room) must not restore the session.
+          if (!acceptJoined(pendingRef.current, sessionRef.current, msg.code)) break;
           pendingRef.current.complete();
           const session: RoomSession = {
             code: msg.code,
@@ -146,6 +148,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           break;
         }
         case "room.created": {
+          if (!acceptCreated(pendingRef.current)) break; // leave() cancelled this create
           pendingRef.current.complete();
           // The server sends the host no room.joined: this is where its session begins.
           const session = sessionFromCreated(msg);
@@ -181,6 +184,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           dispatch({ type: "closed", reason: msg.reason });
           break;
         case "error": {
+          pendingRef.current.complete(); // the server answered: a later disconnect has nothing to fail
           const error = describeJoinError(msg.code, msg.message);
           const fatal = msg.code === "ROOM_NOT_FOUND" || msg.code === "ROOM_EXPIRED";
           if (fatal && sessionRef.current) {
@@ -349,9 +353,10 @@ export function RoomProvider({ children }: PropsWithChildren) {
     const client = clientRef.current;
     dispatch({ type: "connecting" });
     sessionRef.current = undefined;
-    const op = pendingRef.current.begin();
 
+    // setUrl() closes the old socket, whose disconnect handler cancels any pending op, so begin after it.
     if (target.origin) client.setUrl(signalingUrlForOrigin(target.origin));
+    const op = pendingRef.current.begin();
     try {
       await client.connect();
       if (!pendingRef.current.isCurrent(op)) return; // the user left while connecting

@@ -33,3 +33,22 @@ export class PendingOp {
     return was;
   }
 }
+
+/** A `room.created` only answers a create that is still waiting (not one `leave()` cancelled). */
+export function acceptCreated(op: PendingOp): boolean {
+  return op.pending;
+}
+
+/**
+ * A `room.joined` is ours if a join is waiting and it names the room we asked for, or if it
+ * answers a resume (we hold a resume token). After `leave()` neither holds, so it is dropped.
+ */
+export function acceptJoined(
+  op: PendingOp,
+  session: { code: string; resumeToken?: string } | undefined,
+  code: string,
+): boolean {
+  if (session?.resumeToken) return session.code === code;
+  if (!op.pending) return false;
+  return !session || session.code === code;
+}
