@@ -4,8 +4,41 @@ import ExpoModulesCore
 /// Native audio bridge. This is the scaffold P3-03 (background audio), P3-05 (low-latency
 /// playback), P3-06 (raw mic) and P3-07 (Bluetooth routes) build on.
 public class SwarmAudioModule: Module {
+  private var player: NativePlayer?
+
+  private func ensurePlayer() -> NativePlayer {
+    if let p = player { return p }
+    let p = NativePlayer()
+    p.onStatus = { [weak self] status in self?.sendEvent("playerStatus", status) }
+    player = p
+    return p
+  }
+
   public func definition() -> ModuleDefinition {
     Name("SwarmAudio")
+
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus")
+
+    OnDestroy { self.player?.dispose() }
+
+    // Low-latency player (P3-05). Created lazily so apps that never play do not start an engine.
+    AsyncFunction("playerLoad") { (url: String, downloadFirst: Bool, keepSession: Bool) in
+      let p = self.ensurePlayer()
+      try p.load(url: url, keepSession: keepSession)
+    }
+    Function("playerPlay") { self.player?.play() }
+    Function("playerPause") { self.player?.pause() }
+    AsyncFunction("playerSeek") { (ms: Double) in self.player?.seek(ms: ms) }
+    Function("playerSetRate") { (rate: Double) in self.player?.setRate(Float(rate)) }
+    Function("playerPosition") { () -> Double in self.player?.positionMs() ?? 0 }
+    Function("playerDuration") { () -> Double in self.player?.durationMs() ?? 0 }
+    Function("playerLatency") { () -> Double? in self.player?.latencyMs() }
+    Function("playerUnderruns") { () -> Int in self.player?.underruns ?? 0 }
+    Function("playerPushPcm") { (data: Data, hostTimeMs: Double) in self.player?.pushPcm(data) }
+    Function("playerDispose") {
+      self.player?.dispose()
+      self.player = nil
+    }
 
     /// Output latency the system reports for the current route, in milliseconds.
     Function("getOutputLatencyMs") { () -> Double? in

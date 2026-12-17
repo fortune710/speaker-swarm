@@ -38,6 +38,44 @@ export interface EngineError {
   message: string;
 }
 
+/** Status the native player engine reports. Times are milliseconds. */
+export interface NativePlayerStatus {
+  playing: boolean;
+  isLoaded: boolean;
+  isBuffering: boolean;
+  positionMs: number;
+  durationMs: number;
+  didJustFinish: boolean;
+  /** Buffer underruns (xruns) since the player was created. */
+  underruns: number;
+  error?: string;
+}
+
+export interface NativePlayerLoadOptions {
+  downloadFirst?: boolean;
+  keepAudioSessionActive?: boolean;
+}
+
+/**
+ * The low-latency engine (AVAudioEngine on iOS, AudioTrack on Android). Both platforms
+ * and the test fake implement exactly this; `NativeBackend` adapts it to `PlayerBackend`.
+ */
+export interface NativePlayerApi {
+  load(url: string, options?: NativePlayerLoadOptions): Promise<void>;
+  play(): void;
+  pause(): void;
+  seekToMs(ms: number): Promise<void>;
+  setRate(rate: number): void;
+  getPositionMs(): number;
+  getDurationMs(): number;
+  getOutputLatencyMs(): number | null;
+  getUnderrunCount(): number;
+  /** Queue decoded 48 kHz stereo PCM16 for live playout at `hostTimeMs` (host clock). */
+  pushPcm(bytes: Uint8Array, hostTimeMs: number): void;
+  onStatus(listener: (status: NativePlayerStatus) => void): () => void;
+  dispose(): void;
+}
+
 /** Events the native module emits, keyed by name, with their payloads. */
 export interface SwarmAudioEvents {
   routeChanged: AudioRouteInfo;
@@ -45,6 +83,7 @@ export interface SwarmAudioEvents {
   captureFrame: CaptureFrame;
   nowPlayingChanged: NowPlaying | null;
   engineError: EngineError;
+  playerStatus: NativePlayerStatus;
 }
 
 export type SwarmAudioEventName = keyof SwarmAudioEvents;
