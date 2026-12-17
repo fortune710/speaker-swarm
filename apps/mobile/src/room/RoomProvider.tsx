@@ -25,7 +25,7 @@ import {
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
 import { syncLocksNative } from "../../modules/swarm-audio";
-import { acceptCreated, acceptJoined, PendingOp } from "./pendingOp";
+import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
 import { createPlayerPort } from "@/playback/createPlayerPort";
 import { KeepAlive } from "@/playback/KeepAlive";
 import { realTimers } from "@/playback/timers";
@@ -184,7 +184,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           dispatch({ type: "closed", reason: msg.reason });
           break;
         case "error": {
-          pendingRef.current.complete(); // the server answered: a later disconnect has nothing to fail
+          if (errorRetiresPending(msg.code)) pendingRef.current.complete(); // the server answered: a later disconnect has nothing to fail
           const error = describeJoinError(msg.code, msg.message);
           const fatal = msg.code === "ROOM_NOT_FOUND" || msg.code === "ROOM_EXPIRED";
           if (fatal && sessionRef.current) {

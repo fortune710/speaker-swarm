@@ -52,3 +52,8 @@ export function acceptJoined(
   if (!op.pending) return false;
   return !session || session.code === code;
 }
+
+/** Only an error that answers our join/create retires it; FORBIDDEN is the reply to a stray room.leave. */
+export function errorRetiresPending(code: string): boolean {
+  return code !== "FORBIDDEN";
+}

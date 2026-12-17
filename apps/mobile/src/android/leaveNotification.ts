@@ -42,14 +42,20 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
   /** Bumped by hide(): a show() that started earlier must not leave its notification up. */
   let epoch = 0;
 
+  /** Ids of stale shows: native may still post them after we cancelled, so the next show/hide retries. */
+  const stale = new Set<string>();
+
   const dismiss = async () => {
-    if (id === null) return;
-    const old = id;
+    const ids = [...stale];
+    if (id !== null) ids.push(id);
     id = null;
-    try {
-      await api.dismissNotificationAsync(old);
-    } catch {
-      // already gone
+    stale.clear();
+    for (const old of ids) {
+      try {
+        await api.dismissNotificationAsync(old);
+      } catch {
+        // already gone
+      }
     }
   };
 
@@ -100,6 +106,8 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
           } catch {
             // already gone
           }
+          // Native presentation may still land after this cancel: keep the id so a later show()/hide() retries.
+          stale.add(scheduled);
           return "failed";
         }
         id = scheduled;
