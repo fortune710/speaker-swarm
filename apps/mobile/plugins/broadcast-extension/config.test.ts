@@ -10,6 +10,7 @@ import {
   applyBroadcastConfig,
   extensionEntitlements,
   extensionInfoPlist,
+  extensionVersions,
   sampleHandlerSource,
 } from "./config";
 
@@ -76,5 +77,25 @@ describe("app.json", () => {
     // EAS reads these before any plugin runs, so they must be in the file itself.
     expect(app.ios.entitlements["com.apple.security.application-groups"]).toContain(APP_GROUP);
     expect(app.extra.eas.build.experimental.ios.appExtensions[0].bundleIdentifier).toBe(EXTENSION_BUNDLE_ID);
+  });
+  test("the extension's version and build number follow the app's", () => {
+    expect(extensionVersions({ version: "2.3.4", ios: { buildNumber: "57" } })).toEqual({ marketing: "2.3.4", build: "57" });
+    // EAS remote versioning writes ios.buildNumber into the config before prebuild; with none set, fall back.
+    expect(extensionVersions({ version: "0.1.0" })).toEqual({ marketing: "0.1.0", build: "1" });
+    expect(extensionVersions({})).toEqual({ marketing: "1.0.0", build: "1" });
+  });
+
+  test("the handler advances the ring only by the bytes pwrite committed", () => {
+    const src = sampleHandlerSource();
+    expect(src).toMatch(/let n = pwrite\(fd, p \+ written, chunk/);
+    expect(src).toContain("total += UInt64(n)");
+    expect(src).not.toContain("total += UInt64(chunk)");
+    expect(src).toContain("EINTR");
+  });
+
+  test("the handler publishes a header as soon as the broadcast starts, so the app can confirm it", () => {
+    const src = sampleHandlerSource();
+    const started = src.slice(src.indexOf("broadcastStarted"), src.indexOf("broadcastFinished"));
+    expect(started).toContain("publishHeader()");
   });
 });
