@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 
-import { acceptCreated, acceptJoined, PendingOp } from "./pendingOp";
+import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
 
 describe("PendingOp", () => {
   test("the latest operation is current and pending until it completes", () => {
@@ -72,5 +72,17 @@ describe("reply ownership", () => {
     op.begin();
     op.complete();
     expect(op.cancel()).toBe(false); // a later disconnect has nothing to fail
+  });
+});
+
+describe("which errors retire the pending op", () => {
+  test("a rejected join or create does", () => {
+    for (const code of ["ROOM_NOT_FOUND", "ROOM_EXPIRED", "BAD_REQUEST", "ROOM_FULL"]) {
+      expect(errorRetiresPending(code)).toBe(true);
+    }
+  });
+
+  test("FORBIDDEN (a leave on an unbound socket) answers nothing we are waiting for", () => {
+    expect(errorRetiresPending("FORBIDDEN")).toBe(false);
   });
 });

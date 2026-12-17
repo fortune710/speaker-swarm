@@ -187,4 +187,39 @@ describe("leave notification (Android)", () => {
     expect(dismissed).not.toContain("id-1"); // B's notification survives
     expect(scheduled).toEqual(["id-1"]);
   });
+  test("a stale notification that was queued is still removed by the next show()", async () => {
+    const dismissed: string[] = [];
+    let n1 = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const startedP = new Promise<void>((r) => (started = r));
+    const n = createLeaveNotification({
+      platform: "android",
+      leave: () => {},
+      api: {
+        requestPermissionsAsync: async () => ({ granted: true }),
+        setNotificationChannelAsync: async () => {},
+        setNotificationCategoryAsync: async () => {},
+        scheduleNotificationAsync: async () => {
+          const id = `id-${++n1}`;
+          if (id === "id-1") {
+            started();
+            await gate;
+          }
+          return id;
+        },
+        dismissNotificationAsync: async (id: string) => void dismissed.push(id),
+        addNotificationResponseReceivedListener: () => ({ remove: () => {} }),
+      },
+    });
+    const a = n.show("AAAA");
+    await startedP;
+    await n.hide();
+    release();
+    await a; // A was scheduled after hide(): dismissed once, but native may still post it
+    dismissed.length = 0;
+    await n.show("BBBB");
+    expect(dismissed).toContain("id-1"); // B replaces A
+  });
 });
