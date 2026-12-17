@@ -25,9 +25,7 @@ import {
   originForSignalingUrl,
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
-import { syncLocksNative } from "../../modules/swarm-audio";
 import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
-import { nativeLan } from "../../modules/swarm-audio";
 import { nativeLan, syncLocksNative, type NowPlaying } from "../../modules/swarm-audio";
 import { createLanPrepare, lanSignalingUrl, type LanRoom } from "@/lan/lan";
 import { localMode } from "@/lan/localModeStore";
