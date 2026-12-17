@@ -8,6 +8,7 @@ import {
 
 type Handler = (msg: ServerMessage | AnyMessage) => void;
 type ConnectionHandler = (connected: boolean) => void;
+type BinaryHandler = (data: ArrayBuffer) => void;
 
 /** Distributive omit so discriminated unions stay narrowable for send(). */
 type OutboundMessage = ClientMessage extends infer M
@@ -26,7 +27,7 @@ export interface SignalingClientOptions {
 /**
  * Typed WebSocket wrapper with exponential-backoff reconnect.
  * Mirrors apps/web/src/signaling/SignalingClient.ts, minus browser-only bits
- * (location-derived URL, binary live-stream frames, which arrive with P3-05).
+ * (location-derived URL). Binary live-stream frames use `onBinary` / `sendBinary`.
  */
 export class SignalingClient {
   private ws: WebSocket | null = null;
@@ -35,6 +36,7 @@ export class SignalingClient {
   private readonly maxConnectAttempts: number;
   private handlers = new Set<Handler>();
   private connectionHandlers = new Set<ConnectionHandler>();
+  private binaryHandlers = new Set<BinaryHandler>();
   private intentionalClose = false;
   private attempt = 0;
   /** True once a socket has opened since connect(); an established session never gives up. */
@@ -92,6 +94,8 @@ export class SignalingClient {
   private openSocket(): void {
     if (!this.url) return;
     const ws = new WebSocket(this.url);
+    // Frames must arrive as ArrayBuffers; the React Native default would hand back Blobs.
+    ws.binaryType = "arraybuffer";
     this.ws = ws;
 
     ws.onopen = () => {
@@ -103,8 +107,16 @@ export class SignalingClient {
     };
 
     ws.onmessage = (ev) => {
-      // Binary live-stream frames are not handled yet.
-      if (typeof ev.data !== "string") return;
+      if (typeof ev.data !== "string") {
+        for (const h of [...this.binaryHandlers]) {
+          try {
+            h(ev.data as ArrayBuffer);
+          } catch {
+            // one bad frame handler must not starve the others
+          }
+        }
+        return;
+      }
       try {
         const parsed = safeParseMessage(JSON.parse(ev.data));
         if (!parsed.success) return;
@@ -155,6 +167,19 @@ export class SignalingClient {
   onConnection(handler: ConnectionHandler): () => void {
     this.connectionHandlers.add(handler);
     return () => this.connectionHandlers.delete(handler);
+  }
+
+  /** Binary audio frames (live stream). Dropped, not queued, if the socket is not open. */
+  onBinary(handler: BinaryHandler): () => void {
+    this.binaryHandlers.add(handler);
+    return () => this.binaryHandlers.delete(handler);
+  }
+
+  /** Returns false (and sends nothing) when the socket is not open. */
+  sendBinary(data: Uint8Array): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(data);
+    return true;
   }
 
   send(msg: OutboundMessage): void {

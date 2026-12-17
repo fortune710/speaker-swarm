@@ -40,6 +40,17 @@ function parseLink(input: string): URL | null {
   }
 }
 
+/**
+ * The invite link a host shows as a QR code and shares: `<origin>/join?c=CODE&t=TOKEN`.
+ * Only the origin of `origin` is used. Throws if it is not a URL, so a bad server setting fails
+ * loudly instead of producing a QR nobody can scan.
+ */
+export function buildJoinLink(a: { origin: string; code: string; joinToken?: string }): string {
+  const q = new URLSearchParams({ c: a.code });
+  if (a.joinToken) q.set("t", a.joinToken);
+  return `${new URL(a.origin).origin}/join?${q.toString()}`;
+}
+
 /** WebSocket URL for the signaling server behind an http(s) origin. */
 export function signalingUrlForOrigin(origin: string): string {
   const url = new URL(origin);

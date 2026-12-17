@@ -9,3 +9,55 @@ export interface AudioRouteInfo {
   platform: "ios" | "android";
   outputs: AudioOutput[];
 }
+
+/** A block of raw (unprocessed) microphone samples, for chirp calibration only (P3-06). */
+export interface MicChunk {
+  samples: Float32Array;
+  /** Native audio-clock time of the first sample, mapped to host time by the caller. */
+  hostTimeMs: number;
+}
+
+/** One 20 ms, 48 kHz stereo frame of captured system audio as PCM16, same as desktop (P3-11). */
+export interface CaptureFrame {
+  bytes: Uint8Array;
+  hostTimeMs: number;
+}
+
+/** What the OS is playing. Same shape as desktop's `swarm-nowplaying` (P3-11). */
+export interface NowPlaying {
+  title: string;
+  artist: string;
+  album: string;
+  /** A bounded `data:` URL or an `https:` URL; null when the player has none. */
+  artwork: string | null;
+  playing: boolean;
+  sourceApp: string | null;
+}
+
+export interface EngineError {
+  message: string;
+}
+
+/** Events the native module emits, keyed by name, with their payloads. */
+export interface SwarmAudioEvents {
+  routeChanged: AudioRouteInfo;
+  micChunk: MicChunk;
+  captureFrame: CaptureFrame;
+  nowPlayingChanged: NowPlaying | null;
+  engineError: EngineError;
+}
+
+export type SwarmAudioEventName = keyof SwarmAudioEvents;
+
+/** The calls the app makes into the native module (the fake implements the same set). */
+export interface SwarmAudioApi {
+  /** Output latency reported for the current route, or null where the OS has no such API. */
+  getOutputLatencyMs(): number | null;
+  getRouteInfo(): AudioRouteInfo;
+  /** Android only: hold a partial wake lock and a Wi-Fi lock. Idempotent. */
+  acquireSyncLocks(): void;
+  /** Android only: release the locks taken by `acquireSyncLocks`. */
+  releaseSyncLocks(): void;
+  /** Android only: whether the app is exempt from battery optimization. */
+  isIgnoringBatteryOptimizations(): boolean;
+}

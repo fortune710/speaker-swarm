@@ -25,6 +25,7 @@ import {
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
 import { syncLocksNative } from "../../modules/swarm-audio";
+import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
 import { createPlayerPort } from "@/playback/createPlayerPort";
 import { KeepAlive } from "@/playback/KeepAlive";
 import { realTimers } from "@/playback/timers";
@@ -32,6 +33,7 @@ import { SignalingClient } from "@/signaling/SignalingClient";
 
 import { nowMs } from "./clock";
 import { describeJoinError } from "./errors";
+import { sessionFromCreated } from "./hostSession";
 import { createRoomPlayback, type RoomPlayback } from "./roomPlayback";
 import {
   computeNodeHealth,
@@ -44,6 +46,8 @@ import {
 interface RoomApi {
   state: RoomState;
   join: (target: JoinTarget) => Promise<void>;
+  /** Create a room on the current server and become its host. */
+  createRoom: () => Promise<void>;
   leave: () => void;
   /** Re-align playback with the room and restart it (after another app took the audio). */
   resumePlayback: () => void;
@@ -67,6 +71,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const clientRef = useRef(new SignalingClient({ url: defaultSignalingUrl() }));
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
+  /** The join or create still waiting on the network; leave() cancels it. */
+  const pendingRef = useRef(new PendingOp());
   const playbackRef = useRef<RoomPlayback | null>(null);
   const keepAliveRef = useRef<KeepAlive | null>(null);
   const reportHealthRef = useRef<(() => void) | undefined>(undefined);
@@ -115,6 +121,9 @@ export function RoomProvider({ children }: PropsWithChildren) {
       playbackRef.current?.handleMessage(msg);
       switch (msg.type) {
         case "room.joined": {
+          // A reply that arrives after leave() (or for another room) must not restore the session.
+          if (!acceptJoined(pendingRef.current, sessionRef.current, msg.code)) break;
+          pendingRef.current.complete();
           const session: RoomSession = {
             code: msg.code,
             nodeId: msg.nodeId,
@@ -134,6 +143,20 @@ export function RoomProvider({ children }: PropsWithChildren) {
           // After a resume the status stays "joined", so the health effect won't rerun.
           reportHealthRef.current?.();
           startPlayback(msg.code);
+          keepAliveRef.current?.start();
+          void leaveNotificationRef.current.show(msg.code);
+          break;
+        }
+        case "room.created": {
+          if (!acceptCreated(pendingRef.current)) break; // leave() cancelled this create
+          pendingRef.current.complete();
+          // The server sends the host no room.joined: this is where its session begins.
+          const session = sessionFromCreated(msg);
+          sessionRef.current = session;
+          dispatch({ type: "hosted", session });
+          clockRef.current?.start();
+          clockRef.current?.burst();
+          reportHealthRef.current?.();
           keepAliveRef.current?.start();
           void leaveNotificationRef.current.show(msg.code);
           break;
@@ -161,6 +184,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           dispatch({ type: "closed", reason: msg.reason });
           break;
         case "error": {
+          if (errorRetiresPending(msg.code)) pendingRef.current.complete(); // the server answered: a later disconnect has nothing to fail
           const error = describeJoinError(msg.code, msg.message);
           const fatal = msg.code === "ROOM_NOT_FOUND" || msg.code === "ROOM_EXPIRED";
           if (fatal && sessionRef.current) {
@@ -225,7 +249,10 @@ export function RoomProvider({ children }: PropsWithChildren) {
         clockRef.current?.stop();
         // A join still waiting for room.joined has no resume token, so nothing can
         // recover it: fail it so the user can retry instead of waiting forever.
-        if (sessionRef.current && !sessionRef.current.resumeToken) {
+        const hadJoin = sessionRef.current && !sessionRef.current.resumeToken;
+        // A room.create sent but not yet answered has no session either: fail it too.
+        const hadCreate = pendingRef.current.cancel();
+        if (hadJoin || hadCreate) {
           sessionRef.current = undefined;
           dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
         }
@@ -327,9 +354,12 @@ export function RoomProvider({ children }: PropsWithChildren) {
     dispatch({ type: "connecting" });
     sessionRef.current = undefined;
 
+    // setUrl() closes the old socket, whose disconnect handler cancels any pending op, so begin after it.
     if (target.origin) client.setUrl(signalingUrlForOrigin(target.origin));
+    const op = pendingRef.current.begin();
     try {
       await client.connect();
+      if (!pendingRef.current.isCurrent(op)) return; // the user left while connecting
       client.send({
         type: "room.join",
         code: target.code,
@@ -345,11 +375,29 @@ export function RoomProvider({ children }: PropsWithChildren) {
         joinToken: target.joinToken,
       };
     } catch {
-      dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+      if (pendingRef.current.isCurrent(op)) dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+    }
+  }, []);
+
+  const createRoom = useCallback(async () => {
+    const client = clientRef.current;
+    dispatch({ type: "connecting" });
+    sessionRef.current = undefined;
+    const op = pendingRef.current.begin();
+    try {
+      await client.connect();
+      if (!pendingRef.current.isCurrent(op)) return; // the user left while connecting
+      client.send({
+        type: "room.create",
+        displayName: Device.deviceName ?? Device.modelName ?? undefined,
+      });
+    } catch {
+      if (pendingRef.current.isCurrent(op)) dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
     }
   }, []);
 
   const leave = useCallback(() => {
+    pendingRef.current.cancel();
     try {
       clientRef.current.send({ type: "room.leave" });
     } catch {
@@ -370,8 +418,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
 
   const api = useMemo(
-    () => ({ state, join, leave, resumePlayback }),
-    [state, join, leave, resumePlayback],
+    () => ({ state, join, createRoom, leave, resumePlayback }),
+    [state, join, createRoom, leave, resumePlayback],
   );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }

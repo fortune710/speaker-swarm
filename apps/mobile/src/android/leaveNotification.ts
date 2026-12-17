@@ -39,21 +39,30 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
   const { api } = opts;
   let id: string | null = null;
   let subscription: Subscription | null = null;
+  /** Bumped by hide(): a show() that started earlier must not leave its notification up. */
+  let epoch = 0;
+
+  /** Ids of stale shows: native may still post them after we cancelled, so the next show/hide retries. */
+  const stale = new Set<string>();
 
   const dismiss = async () => {
-    if (id === null) return;
-    const old = id;
+    const ids = [...stale];
+    if (id !== null) ids.push(id);
     id = null;
-    try {
-      await api.dismissNotificationAsync(old);
-    } catch {
-      // already gone
+    stale.clear();
+    for (const old of ids) {
+      try {
+        await api.dismissNotificationAsync(old);
+      } catch {
+        // already gone
+      }
     }
   };
 
   return {
     async show(roomCode) {
       if (opts.platform !== "android") return "unsupported";
+      const mine = epoch;
       try {
         const { granted } = await api.requestPermissionsAsync();
         if (!granted) return "denied";
@@ -70,13 +79,17 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
             options: { opensAppToForeground: false },
           },
         ]);
+        // hide() may have run during the awaits above (and a newer show() since): this call is
+        // stale, so it must not touch the listener or the newer notification.
+        if (mine !== epoch) return "failed";
         if (!subscription) {
           subscription = api.addNotificationResponseReceivedListener((response) => {
             if (response.actionIdentifier === LEAVE_ACTION) opts.leave();
           });
         }
         await dismiss(); // replace, never stack
-        id = await api.scheduleNotificationAsync({
+        if (mine !== epoch) return "failed";
+        const scheduled = await api.scheduleNotificationAsync({
           content: {
             title: "Swarm Speaker",
             body: `Connected to room ${roomCode}`,
@@ -86,12 +99,25 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
           },
           trigger: { channelId: CHANNEL_ID },
         });
+        if (mine !== epoch) {
+          // hide() ran while this was being scheduled: take it back down.
+          try {
+            await api.dismissNotificationAsync(scheduled);
+          } catch {
+            // already gone
+          }
+          // Native presentation may still land after this cancel: keep the id so a later show()/hide() retries.
+          stale.add(scheduled);
+          return "failed";
+        }
+        id = scheduled;
         return "shown";
       } catch {
         return "failed";
       }
     },
     async hide() {
+      epoch++;
       subscription?.remove();
       subscription = null;
       await dismiss();

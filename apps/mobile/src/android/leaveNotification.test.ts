@@ -123,4 +123,103 @@ describe("leave notification (Android)", () => {
     });
     expect(await broken.show("ABCD")).toBe("failed");
   });
+
+  test("leaving while the notification is still being scheduled does not leave a sticky one behind", async () => {
+    const dismissed: string[] = [];
+    let release!: () => void;
+    let scheduling!: () => void;
+    const started = new Promise<void>((r) => (scheduling = r));
+    const gate = new Promise<void>((r) => (release = r));
+    const n = createLeaveNotification({
+      platform: "android",
+      leave: () => {},
+      api: {
+        requestPermissionsAsync: async () => ({ granted: true }),
+        setNotificationChannelAsync: async () => {},
+        setNotificationCategoryAsync: async () => {},
+        scheduleNotificationAsync: async () => {
+          scheduling();
+          await gate;
+          return "late-id";
+        },
+        dismissNotificationAsync: async (id: string) => void dismissed.push(id),
+        addNotificationResponseReceivedListener: () => ({ remove: () => {} }),
+      },
+    });
+    const shown = n.show("ABCD");
+    await started;
+    await n.hide(); // the user left before scheduling finished
+    release();
+    await shown;
+    expect(dismissed).toEqual(["late-id"]);
+  });
+  test("a stale show() that resumes after hide() and a newer show() leaves the newer notification alone", async () => {
+    const dismissed: string[] = [];
+    const scheduled: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let channelCalls = 0;
+    const n = createLeaveNotification({
+      platform: "android",
+      leave: () => {},
+      api: {
+        requestPermissionsAsync: async () => ({ granted: true }),
+        setNotificationChannelAsync: async () => {
+          // only the first (stale) call waits
+          if (channelCalls++ === 0) await gate;
+        },
+        setNotificationCategoryAsync: async () => {},
+        scheduleNotificationAsync: async () => {
+          const id = `id-${scheduled.length + 1}`;
+          scheduled.push(id);
+          return id;
+        },
+        dismissNotificationAsync: async (id: string) => void dismissed.push(id),
+        addNotificationResponseReceivedListener: () => ({ remove: () => {} }),
+      },
+    });
+    const stale = n.show("AAAA");
+    await Promise.resolve();
+    await n.hide(); // leave room A
+    expect(await n.show("BBBB")).toBe("shown"); // join room B
+    release();
+    expect(await stale).toBe("failed");
+    expect(dismissed).not.toContain("id-1"); // B's notification survives
+    expect(scheduled).toEqual(["id-1"]);
+  });
+  test("a stale notification that was queued is still removed by the next show()", async () => {
+    const dismissed: string[] = [];
+    let n1 = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const startedP = new Promise<void>((r) => (started = r));
+    const n = createLeaveNotification({
+      platform: "android",
+      leave: () => {},
+      api: {
+        requestPermissionsAsync: async () => ({ granted: true }),
+        setNotificationChannelAsync: async () => {},
+        setNotificationCategoryAsync: async () => {},
+        scheduleNotificationAsync: async () => {
+          const id = `id-${++n1}`;
+          if (id === "id-1") {
+            started();
+            await gate;
+          }
+          return id;
+        },
+        dismissNotificationAsync: async (id: string) => void dismissed.push(id),
+        addNotificationResponseReceivedListener: () => ({ remove: () => {} }),
+      },
+    });
+    const a = n.show("AAAA");
+    await startedP;
+    await n.hide();
+    release();
+    await a; // A was scheduled after hide(): dismissed once, but native may still post it
+    dismissed.length = 0;
+    await n.show("BBBB");
+    expect(dismissed).toContain("id-1"); // B replaces A
+  });
 });

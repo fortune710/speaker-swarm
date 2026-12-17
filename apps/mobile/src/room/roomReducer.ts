@@ -40,6 +40,8 @@ export const initialRoomState: RoomState = {
 export type RoomAction =
   | { type: "connecting" }
   | { type: "joined"; session: RoomSession; nodes: PresenceNode[]; throwAllowed: boolean }
+  /** This device created the room (`room.created`); presence follows in a separate update. */
+  | { type: "hosted"; session: RoomSession }
   | { type: "presence"; nodes: PresenceNode[] }
   | { type: "presenceDelta"; added?: PresenceNode[]; updated?: PresenceNode[]; removed?: string[] }
   | { type: "permissions"; throwAllowed: boolean }
@@ -69,6 +71,17 @@ export function roomReducer(state: RoomState, action: RoomAction): RoomState {
         session: action.session,
         nodes: action.nodes,
         throwAllowed: action.throwAllowed,
+        error: undefined,
+        notice: undefined,
+      };
+
+    case "hosted":
+      return {
+        ...state,
+        status: "joined",
+        session: action.session,
+        nodes: [],
+        throwAllowed: false,
         error: undefined,
         notice: undefined,
       };
