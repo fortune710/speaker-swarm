@@ -39,6 +39,7 @@
     "plugins": [
       "expo-router",
       "expo-dev-client",
+      "./plugins/ble-android",
       [
         "expo-build-properties",
         {

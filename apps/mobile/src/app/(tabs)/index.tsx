@@ -104,6 +104,7 @@ export default function JoinScreen() {
                 disabled={connecting || joined}
                 onPress={() => {
                   setCode(r.code);
+                  setLocalError(null);
                   const target = parseJoinInput(r.code);
                   if (target) void join(target);
                 }}

@@ -110,6 +110,8 @@ describe("NearbyRooms", () => {
   });
 });
 
+const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+
 describe("NearbyRooms review follow-ups", () => {
   test("a denial that settles after the first check flips to the permission fallback", async () => {
     radio.setState("unknown"); // the Bluetooth prompt is still open
@@ -117,6 +119,7 @@ describe("NearbyRooms review follow-ups", () => {
     expect(rooms.getSnapshot().status).toBe("scanning");
     radio.setState("unauthorized"); // the user said no
     timers.advance(2000);
+    await flush();
     expect(rooms.getSnapshot()).toMatchObject({ status: "unavailable", reason: "permission-denied", rooms: [] });
     expect(radio.scanning).toBe(false);
   });
@@ -125,6 +128,7 @@ describe("NearbyRooms review follow-ups", () => {
     await rooms.start();
     radio.setState("poweredOff");
     timers.advance(2000);
+    await flush();
     expect(rooms.getSnapshot()).toMatchObject({ status: "unavailable", reason: "bluetooth-off" });
   });
 
@@ -135,9 +139,7 @@ describe("NearbyRooms review follow-ups", () => {
     radio.setState("poweredOn"); // the user turned Bluetooth on in Settings
     rooms.setForeground(false);
     rooms.setForeground(true);
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await flush();
     expect(rooms.getSnapshot().status).toBe("scanning");
     expect(radio.scanning).toBe(true);
   });
@@ -188,7 +190,11 @@ describe("NearbyRooms review follow-ups", () => {
       radio,
       timers,
       now: () => timers.now,
-      resolver: { cached: () => "AB2C", resolve: () => void walks++ ?? null },
+      resolver: { cached: () => "AB2C", resolve: () => {
+          walks++;
+          return null;
+        },
+      },
     });
     await limited.start();
     for (let i = 0; i < 10; i++) radio.sight(advertUuid("AB2C"), -50);

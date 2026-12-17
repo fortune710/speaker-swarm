@@ -30,6 +30,12 @@ export function parseAdvertUuid(uuid: string): number | null {
 }
 
 const resolved = new Map<number, string | null>();
+const MAX_CACHED = 256;
+
+/** The cached answer for this hash: a code, null (searched, none), or undefined (not searched yet). */
+export function cachedCodeForHash(hash: number): string | null | undefined {
+  return resolved.get(hash);
+}
 
 /**
  * Finds the room code whose hash this is. There are only ~0.9M valid codes, so this is a short
@@ -57,6 +63,7 @@ export function resolveCodeFromHash(hash: number): string | null {
     return false;
   };
   walk(0);
+  if (resolved.size >= MAX_CACHED) resolved.delete(resolved.keys().next().value as number); // bounded: adverts are untrusted
   resolved.set(hash, found);
   return found;
 }
