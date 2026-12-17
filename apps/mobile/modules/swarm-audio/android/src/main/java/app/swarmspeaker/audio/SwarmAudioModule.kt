@@ -22,6 +22,16 @@ class SwarmAudioModule : Module() {
   private var player: NativePlayer? = null
   private var mic: NativeMic? = null
   private var ble: NativeBle? = null
+  private var lan: NativeLan? = null
+
+  private fun ensureLan(): NativeLan? {
+    val context = appContext.reactContext ?: return null
+    return lan ?: NativeLan(
+      context,
+      { r -> sendEvent("lanFound", r) },
+      { n -> sendEvent("lanLost", mapOf("fullname" to n)) },
+    ).also { lan = it }
+  }
 
   private fun ensureBle(): NativeBle? {
     val context = appContext.reactContext ?: return null
@@ -55,7 +65,7 @@ class SwarmAudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost")
 
     // Route changes (P3-07): Bluetooth speaker connecting or disconnecting, headphones, etc.
     OnStartObserving {
@@ -74,6 +84,15 @@ class SwarmAudioModule : Module() {
       deviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
       deviceCallback = null
     }
+
+    // LAN rooms over NSD (P3-10). Needs CHANGE_WIFI_MULTICAST_STATE / NEARBY_WIFI_DEVICES.
+    Function("lanBrowseStart") { ensureLan()?.browseStart() }
+    Function("lanBrowseStop") { lan?.browseStop() }
+    Function("lanAdvertiseStart") { code: String, port: Int, txt: Map<String, String> ->
+      ensureLan()?.advertiseStart(code, port, txt)
+    }
+    Function("lanAdvertiseStop") { lan?.advertiseStop() }
+    AsyncFunction("lanPin") { host: String, port: Int, fingerprint: String -> LanPin.pin(host, port, fingerprint) }
 
     // Nearby-room discovery over BLE (P3-08). Runtime permissions are requested from JS.
     Function("bleState") { ensureBle()?.state() ?: "unsupported" }
@@ -147,6 +166,8 @@ class SwarmAudioModule : Module() {
       mic?.stop()
       ble?.scanStop()
       ble?.advertiseStop()
+      lan?.browseStop()
+      lan?.advertiseStop()
       releaseLocks()
     }
 

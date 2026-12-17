@@ -2,6 +2,7 @@ import { computeNtp } from "@swarm/core/clock";
 import * as Device from "expo-device";
 import { Platform, Text, View } from "react-native";
 
+import { useLocalMode } from "@/lan/useLocalMode";
 import { useTestTone } from "@/audio/useTestTone";
 import { Screen } from "@/components/Screen";
 import { PERMISSION_COPY, type PermissionKind, permissionActionLabel } from "@/permissions/permissionState";
@@ -22,9 +23,28 @@ const ntp = computeNtp({ t0: 0, t1: 10, t2: 12, t3: 4 });
 export default function SettingsScreen() {
   const tone = useTestTone();
   const permissions = usePermissions();
+  const [localOnly, setLocalOnly] = useLocalMode();
 
   return (
     <Screen title="Settings" subtitle="Audio route, permissions and diagnostics.">
+      <Card>
+        <CardHeader>
+          <CardTitle>Local network</CardTitle>
+          <CardDescription>
+            Only talk to devices on your Wi-Fi. Swarm Speaker will refuse any connection to the internet,
+            so a room works with no data at all.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Checkbox
+            checked={localOnly}
+            onCheckedChange={setLocalOnly}
+            label="Use local network only"
+            description="Takes effect the next time you join or host."
+          />
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>Background audio spike</CardTitle>

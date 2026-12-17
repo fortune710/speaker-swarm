@@ -43,6 +43,13 @@ declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   bleScanStop?(): void;
   bleAdvertiseStart?(serviceUuid: string): void;
   bleAdvertiseStop?(): void;
+
+  // LAN discovery and local-only mode (P3-10). Absent on older binaries.
+  lanBrowseStart?(): void;
+  lanBrowseStop?(): void;
+  lanAdvertiseStart?(code: string, port: number, txt: Record<string, string>): void;
+  lanAdvertiseStop?(): void;
+  lanPin?(host: string, port: number, fingerprint: string): Promise<void>;
 }
 
 export default requireNativeModule<SwarmAudioModule>("SwarmAudio");

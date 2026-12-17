@@ -5,13 +5,17 @@ import { Text, TextInput, View } from "react-native";
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 import { isValidRoomCode, normalizeRoomCode } from "@swarm/core/protocol";
+import { useLanRooms } from "@/lan/useLanRooms";
+import { useLocalMode } from "@/lan/useLocalMode";
 import { useNearbyRooms } from "@/discovery/useNearbyRooms";
 import { parseJoinInput } from "@/lib/joinLink";
 import { useRoomContext } from "@/room/RoomProvider";
 
 export default function JoinScreen() {
   const router = useRouter();
-  const { state, join } = useRoomContext();
+  const { state, join, joinLan } = useRoomContext();
+  const [localOnly] = useLocalMode();
+  const lanRooms = useLanRooms(localOnly);
   const [code, setCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const nearby = useNearbyRooms();
@@ -83,6 +87,28 @@ export default function JoinScreen() {
           {state.notice ? <Text className="text-sm text-muted">{state.notice}</Text> : null}
         </CardContent>
       </Card>
+
+      {lanRooms.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>On this Wi-Fi</CardTitle>
+            <CardDescription>Rooms found on your local network. These work with no internet.</CardDescription>
+          </CardHeader>
+          <CardContent className="gap-2">
+            {lanRooms.map((r) => (
+              <Button
+                key={`${r.host}:${r.port}`}
+                variant="secondary"
+                disabled={connecting || joined}
+                onPress={() => void joinLan(r)}
+                className="self-stretch"
+              >
+                {r.name ? `${r.name} · ${r.code}` : `Room ${r.code}`}
+              </Button>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader>

@@ -106,3 +106,25 @@ export const nativeBle: {
         onSighting: (l) => onSwarmAudio("bleSighting", l),
       }
     : null;
+
+/** Native LAN discovery and certificate pinning; null on a binary built without it. */
+export const nativeLan: {
+  browseStart(): void;
+  browseStop(): void;
+  advertiseStart(code: string, port: number, txt: Record<string, string>): void;
+  advertiseStop(): void;
+  pin(host: string, port: number, fingerprint: string): Promise<void>;
+  onFound(l: (a: { fullname: string; host: string; port: number; txt: Record<string, string> }) => void): () => void;
+  onLost(l: (a: { fullname: string }) => void): () => void;
+} | null =
+  SwarmAudioModule.lanBrowseStart && SwarmAudioModule.lanPin
+    ? {
+        browseStart: () => SwarmAudioModule.lanBrowseStart!(),
+        browseStop: () => SwarmAudioModule.lanBrowseStop!(),
+        advertiseStart: (c, p, t) => SwarmAudioModule.lanAdvertiseStart!(c, p, t),
+        advertiseStop: () => SwarmAudioModule.lanAdvertiseStop!(),
+        pin: (h, p, f) => SwarmAudioModule.lanPin!(h, p, f),
+        onFound: (l) => onSwarmAudio("lanFound", l),
+        onLost: (l) => onSwarmAudio("lanLost", l),
+      }
+    : null;

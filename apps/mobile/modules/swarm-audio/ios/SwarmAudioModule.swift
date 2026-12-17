@@ -6,6 +6,12 @@ import ExpoModulesCore
 public class SwarmAudioModule: Module {
   private var player: NativePlayer?
   private var mic: NativeMic?
+  private lazy var lan: NativeLan = {
+    let l = NativeLan()
+    l.onFound = { [weak self] r in self?.sendEvent("lanFound", r) }
+    l.onLost = { [weak self] n in self?.sendEvent("lanLost", ["fullname": n]) }
+    return l
+  }()
   private lazy var ble: NativeBle = {
     let b = NativeBle()
     b.onSighting = { [weak self] s in self?.sendEvent("bleSighting", s) }
@@ -31,7 +37,7 @@ public class SwarmAudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost")
 
     OnDestroy {
       self.player?.dispose()
@@ -50,6 +56,18 @@ public class SwarmAudioModule: Module {
     OnStopObserving {
       if let o = self.routeObserver { NotificationCenter.default.removeObserver(o) }
       self.routeObserver = nil
+    }
+
+    // LAN rooms over Bonjour (P3-10).
+    Function("lanBrowseStart") { self.lan.browseStart() }
+    Function("lanBrowseStop") { self.lan.browseStop() }
+    Function("lanAdvertiseStart") { (code: String, port: Int, txt: [String: String]) in
+      self.lan.advertiseStart(code: code, port: port, txt: txt)
+    }
+    Function("lanAdvertiseStop") { self.lan.advertiseStop() }
+    // Certificate pinning for a self-signed wss relay is not available on iOS yet: fail closed.
+    AsyncFunction("lanPin") { (host: String, port: Int, fingerprint: String) in
+      throw NSError(domain: "SwarmAudio", code: 2, userInfo: [NSLocalizedDescriptionKey: "Pinned certificates are not supported on iOS yet"])
     }
 
     // Nearby-room discovery over BLE (P3-08).

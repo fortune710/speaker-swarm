@@ -153,3 +153,15 @@ The room code is not a secret (it is on the host's screen), so the hash is obfus
 
 Open device checks: Android 12+ needs the `neverForLocation` manifest flag on `BLUETOOTH_SCAN`
 (config plugin, not yet added) or location permission; verify on iOS and Android 10 to 14.
+
+## LAN discovery and local-only mode (P3-10)
+
+Rooms are found over Bonjour (iOS) / NSD (Android) on `_swarmspeaker._tcp`, with the desktop relay's TXT
+(`code`, `name`, `hb`) plus optional `fp` (certificate SHA-256) and `tls=0`. A room not re-announced
+within 10 s disappears. "Use local network only" (Settings) makes the signaling client refuse any
+non-private address (`NetworkGuard`, same ranges as the desktop). A `wss://` LAN relay is joined only
+with a pinned fingerprint (Android native pin; iOS fails closed). The desktop relay does not yet
+advertise `fp`, so joining a desktop relay from the app needs that follow-up. Phone-hosted offline relay:
+see ADR 0004.
+
+Device checks (not run): discovery <= 3 s with internet off; Android 10+/iOS 16.4+.
