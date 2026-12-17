@@ -110,6 +110,93 @@ describe("NearbyRooms", () => {
   });
 });
 
+describe("NearbyRooms review follow-ups", () => {
+  test("a denial that settles after the first check flips to the permission fallback", async () => {
+    radio.setState("unknown"); // the Bluetooth prompt is still open
+    await rooms.start();
+    expect(rooms.getSnapshot().status).toBe("scanning");
+    radio.setState("unauthorized"); // the user said no
+    timers.advance(2000);
+    expect(rooms.getSnapshot()).toMatchObject({ status: "unavailable", reason: "permission-denied", rooms: [] });
+    expect(radio.scanning).toBe(false);
+  });
+
+  test("Bluetooth turned off mid-scan is reported", async () => {
+    await rooms.start();
+    radio.setState("poweredOff");
+    timers.advance(2000);
+    expect(rooms.getSnapshot()).toMatchObject({ status: "unavailable", reason: "bluetooth-off" });
+  });
+
+  test("returning to the foreground rechecks an unavailable radio and resumes scanning", async () => {
+    radio.setState("poweredOff");
+    await rooms.start();
+    expect(rooms.getSnapshot().status).toBe("unavailable");
+    radio.setState("poweredOn"); // the user turned Bluetooth on in Settings
+    rooms.setForeground(false);
+    rooms.setForeground(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(rooms.getSnapshot().status).toBe("scanning");
+    expect(radio.scanning).toBe(true);
+  });
+
+  test("rooms that expired while backgrounded are dropped before scanning resumes", async () => {
+    await rooms.start();
+    radio.sight(advertUuid("AB2C"), -60);
+    rooms.setForeground(false);
+    timers.advance(60_000);
+    rooms.setForeground(true);
+    expect(rooms.getSnapshot().rooms).toEqual([]);
+  });
+
+  test("rooms still fresh after a short background stay listed", async () => {
+    await rooms.start();
+    radio.sight(advertUuid("AB2C"), -60);
+    rooms.setForeground(false);
+    timers.advance(3000);
+    rooms.setForeground(true);
+    expect(rooms.getSnapshot().rooms.map((r) => r.code)).toEqual(["AB2C"]);
+  });
+
+  test("a flood of distinct unknown adverts costs at most one code search per second", async () => {
+    let walks = 0;
+    const limited = new NearbyRooms({
+      radio,
+      timers,
+      now: () => timers.now,
+      resolver: {
+        cached: () => undefined,
+        resolve: () => {
+          walks++;
+          return null;
+        },
+      },
+    });
+    await limited.start();
+    for (let i = 0; i < 50; i++) radio.sight(`5357524d-5350-4b52-8000-0000${(0xabcd0000 + i).toString(16)}`, -50);
+    expect(walks).toBe(1);
+    timers.advance(1000);
+    radio.sight("5357524d-5350-4b52-8000-0000abce0001", -50);
+    expect(walks).toBe(2);
+  });
+
+  test("an already-resolved hash is never rate limited", async () => {
+    let walks = 0;
+    const limited = new NearbyRooms({
+      radio,
+      timers,
+      now: () => timers.now,
+      resolver: { cached: () => "AB2C", resolve: () => void walks++ ?? null },
+    });
+    await limited.start();
+    for (let i = 0; i < 10; i++) radio.sight(advertUuid("AB2C"), -50);
+    expect(walks).toBe(0);
+    expect(limited.getSnapshot().rooms).toHaveLength(1);
+  });
+});
+
 describe("host advertiser", () => {
   test("advertises only the room's UUID, and stops on request", () => {
     const stop = createHostAdvertiser(radio, "AB2C");
