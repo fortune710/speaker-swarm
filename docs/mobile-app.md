@@ -165,3 +165,22 @@ advertise `fp`, so joining a desktop relay from the app needs that follow-up. Ph
 see ADR 0004.
 
 Device checks (not run): discovery <= 3 s with internet off; Android 10+/iOS 16.4+.
+
+## Host mode (P3-11)
+
+A phone can create a room (`createRoom`), show a QR and the 4-character code, and pick one source:
+a local file (uploaded to the room, then `transport.play` a 2 s lead ahead so every node is ready), or
+the phone's system audio. System audio uses the desktop's wire format (48 kHz stereo, 20 ms frames,
+host-clock stamps) through `LiveStreamHost`; `stream.start/stop/config/stats` are unchanged.
+
+- **Android:** `AudioPlaybackCapture` through MediaProjection in a `mediaProjection` foreground service
+  (manifest is merged from the module). Apps that opt out of capture are silent. Now-playing reads
+  other apps' media sessions via Notification Access (the user enables it in Settings).
+- **iOS:** system audio needs the ReplayKit broadcast extension (DEF-267) and now-playing needs
+  MusicKit / Spotify App Remote. Until then iOS reports "not supported" and can host file playback only.
+- Now-playing keeps the desktop's shape and limits (https or <= 300 KB PNG/JPEG artwork) and is shown on
+  the host screen only; it is never sent to the server or nodes.
+- Host screen: surround (`surround.set`), calibration (`calib.prepare` then `calib.start`), delay.
+
+Device checks (not run): 3 nodes in sync from a phone host; 30 min locked-screen hosting; capture of
+Spotify/YouTube on Android; Notification Access flow.

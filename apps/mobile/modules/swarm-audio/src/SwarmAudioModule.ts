@@ -1,6 +1,6 @@
 import { NativeModule, requireNativeModule } from "expo";
 
-import type { AudioRouteInfo, SwarmAudioEvents } from "./SwarmAudio.types";
+import type { AudioRouteInfo, NowPlaying, SwarmAudioEvents } from "./SwarmAudio.types";
 
 /** `addListener` payload typing: each event name maps to a one-argument handler. */
 type SwarmAudioNativeEvents = {
@@ -50,6 +50,16 @@ declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   lanAdvertiseStart?(code: string, port: number, txt: Record<string, string>): void;
   lanAdvertiseStop?(): void;
   lanPin?(host: string, port: number, fingerprint: string): Promise<void>;
+
+  // Host mode (P3-11): system audio capture and now-playing. Absent on older binaries.
+  captureSupported?(): boolean;
+  captureStart?(): Promise<void>;
+  captureStop?(): Promise<void>;
+  captureNowMs?(): number;
+  nowPlayingCurrent?(): Promise<NowPlaying | null>;
+  nowPlayingControl?(control: string): Promise<boolean>;
+  nowPlayingAccessGranted?(): boolean;
+  nowPlayingOpenAccessSettings?(): void;
 }
 
 export default requireNativeModule<SwarmAudioModule>("SwarmAudio");

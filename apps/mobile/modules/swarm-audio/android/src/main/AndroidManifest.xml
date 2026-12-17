@@ -1,2 +1,21 @@
-<manifest>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+  <application>
+    <!-- System audio capture: a foreground service of type mediaProjection (Android 14+). -->
+    <service
+      android:name="app.swarmspeaker.audio.CaptureService"
+      android:exported="false"
+      android:foregroundServiceType="mediaProjection" />
+    <!-- Lets the host read what other apps are playing (MediaSession). The user grants this in Settings. -->
+    <service
+      android:name="app.swarmspeaker.audio.NowPlayingListener"
+      android:exported="true"
+      android:label="Swarm Speaker"
+      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
+  </application>
 </manifest>

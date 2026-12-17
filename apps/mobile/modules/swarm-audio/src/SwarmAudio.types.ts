@@ -87,6 +87,11 @@ export interface SwarmAudioEvents {
   bleSighting: { uuid: string; rssi: number };
   lanFound: { fullname: string; host: string; port: number; txt: Record<string, string> };
   lanLost: { fullname: string };
+  /** A 20 ms PCM16 stereo capture frame, base64 (events cannot carry binary). */
+  captureData: { data: string; hostTimeMs: number };
+  captureState: { state: string };
+  captureWarning: { message: string };
+  captureError: { message: string };
 }
 
 export type SwarmAudioEventName = keyof SwarmAudioEvents;
