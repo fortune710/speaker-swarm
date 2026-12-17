@@ -10,3 +10,5 @@ export function extensionInfoPlist(): any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function applyBroadcastConfig(config: any): any;
 export function sampleHandlerSource(): string;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function extensionVersions(config: any): { marketing: string; build: string };

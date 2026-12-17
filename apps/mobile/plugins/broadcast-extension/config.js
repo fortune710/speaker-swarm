@@ -88,7 +88,9 @@ class SampleHandler: RPBroadcastSampleHandler {
     fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0o600)
     if fd < 0 || ftruncate(fd, off_t(headerBytes + ringBytes)) != 0 {
       finishBroadcastWithError(NSError(domain: "SwarmBroadcast", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not open the capture buffer"]))
+      return
     }
+    publishHeader() // the app waits for this to know the user really started the broadcast
   }
 
   override func broadcastFinished() {
@@ -139,22 +141,42 @@ class SampleHandler: RPBroadcastSampleHandler {
     while written < n {
       let pos = Int(total % UInt64(ringBytes))
       let chunk = min(n - written, ringBytes - pos)
-      pwrite(fd, p + written, chunk, off_t(headerBytes + pos))
-      total += UInt64(chunk)
-      written += chunk
+      let n = pwrite(fd, p + written, chunk, off_t(headerBytes + pos))
+      if n < 0 {
+        if errno == EINTR { continue }
+        break // publish only what was committed
+      }
+      if n == 0 { break }
+      written += n
+      total += UInt64(n)
     }
+    publishHeader()
+  }
+
+  /// Tells the app how much is readable (and that the broadcast is alive). A short header write
+  /// is harmless: the next call republishes the same total.
+  private func publishHeader() {
     var header = [UInt8](repeating: 0, count: headerBytes)
     var t = total
     var ms = Double(DispatchTime.now().uptimeNanoseconds) / 1e6
     memcpy(&header, &t, 8)
     memcpy(&header[8], &ms, 8)
-    pwrite(fd, header, headerBytes, 0)
+    _ = pwrite(fd, header, headerBytes, 0)
   }
 }
 `;
 }
 
+/** The extension must report the app's version and build number (App Store Connect checks both). */
+function extensionVersions(config) {
+  return {
+    marketing: config.version ?? "1.0.0",
+    build: String(config.ios?.buildNumber ?? "1"),
+  };
+}
+
 module.exports = {
+  extensionVersions,
   GROUP_KEY,
   EXTENSION_TARGET,
   EXTENSION_BUNDLE_ID,

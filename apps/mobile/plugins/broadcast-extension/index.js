@@ -10,6 +10,7 @@ const {
   EXTENSION_BUNDLE_ID,
   DEPLOYMENT_TARGET,
   applyBroadcastConfig,
+  extensionVersions,
   extensionEntitlements,
   extensionInfoPlist,
   sampleHandlerSource,
@@ -46,6 +47,7 @@ function withExtensionFiles(config) {
 function withExtensionTarget(config) {
   return withXcodeProject(config, (c) => {
     const proj = c.modResults;
+    const versions = extensionVersions(c);
     if (proj.pbxTargetByName(EXTENSION_TARGET)) return c; // already added (prebuild without --clean)
 
     // The entitlements file is referenced by build setting only; listing it would add it to Resources.
@@ -77,8 +79,8 @@ function withExtensionTarget(config) {
         SWIFT_VERSION: "5.0",
         IPHONEOS_DEPLOYMENT_TARGET: DEPLOYMENT_TARGET,
         TARGETED_DEVICE_FAMILY: '"1"',
-        MARKETING_VERSION: "1.0",
-        CURRENT_PROJECT_VERSION: "1",
+        MARKETING_VERSION: versions.marketing,
+        CURRENT_PROJECT_VERSION: versions.build,
         SKIP_INSTALL: "YES",
         LD_RUNPATH_SEARCH_PATHS: '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"',
         CLANG_ENABLE_MODULES: "YES",

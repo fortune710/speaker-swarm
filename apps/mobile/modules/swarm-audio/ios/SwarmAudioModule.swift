@@ -69,8 +69,10 @@ public class SwarmAudioModule: Module {
     // (DEF-267). Now-playing needs MusicKit / Spotify App Remote and is not built yet.
     Function("captureSupported") { () -> Bool in NativeBroadcastCapture.available }
     Function("captureNowMs") { () -> Double in NativeMic.nowMs() }
-    AsyncFunction("captureStart") {
-      try self.broadcast.start()
+    AsyncFunction("captureStart") { (promise: Promise) in
+      self.broadcast.start { error in
+        if let error { promise.reject("E_CAPTURE_START", error.localizedDescription) } else { promise.resolve() }
+      }
     }
     AsyncFunction("captureStop") { self.broadcast.stop() }
     Function("nowPlayingAccessGranted") { () -> Bool in false }
