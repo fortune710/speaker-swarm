@@ -12,6 +12,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "react";
 import { AppState, Platform } from "react-native";
 
@@ -26,6 +27,8 @@ import {
 } from "@/lib/joinLink";
 import { syncLocksNative } from "../../modules/swarm-audio";
 import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
+import { createCalibration } from "@/calibration/createCalibration";
+import type { CalibUiState, MobileCalibrationSession } from "@/calibration/MobileCalibrationSession";
 import { createPlayerPort } from "@/playback/createPlayerPort";
 import { KeepAlive } from "@/playback/KeepAlive";
 import { realTimers } from "@/playback/timers";
@@ -49,6 +52,8 @@ interface RoomApi {
   /** Create a room on the current server and become its host. */
   createRoom: () => Promise<void>;
   leave: () => void;
+  /** Calibration status: `micOn` is true only while the mic is actually capturing. */
+  calibration: CalibUiState;
   /** Re-align playback with the room and restart it (after another app took the audio). */
   resumePlayback: () => void;
 }
@@ -85,6 +90,26 @@ export function RoomProvider({ children }: PropsWithChildren) {
     }),
   );
   const [state, dispatch] = useReducer(roomReducer, initialRoomState);
+  const calibrationRef = useRef<MobileCalibrationSession | null>(null);
+  const [calibration, setCalibration] = useState<CalibUiState>({
+    active: false,
+    micOn: false,
+    sessionId: null,
+  });
+
+  const getCalibration = useCallback((): MobileCalibrationSession | null => {
+    if (calibrationRef.current) return calibrationRef.current;
+    const clock = clockRef.current;
+    if (!clock) return null;
+    const session = createCalibration({
+      client: clientRef.current,
+      getNodeId: () => sessionRef.current?.nodeId,
+      clock,
+    });
+    session?.subscribe(setCalibration);
+    calibrationRef.current = session;
+    return session;
+  }, []);
 
   const stopPlayback = useCallback(() => {
     playbackRef.current?.dispose();
@@ -175,7 +200,29 @@ export function RoomProvider({ children }: PropsWithChildren) {
         case "room.permissions":
           dispatch({ type: "permissions", throwAllowed: msg.throwAllowed });
           break;
+        case "calib.prepare": {
+          const calib = getCalibration();
+          if (calib) void calib.onPrepare(msg.sessionId);
+          else
+            clientRef.current.send({
+              type: "calib.ready",
+              sessionId: msg.sessionId,
+              mic: "error",
+              constraintsHonored: false,
+            });
+          break;
+        }
+        case "calib.start":
+          void calibrationRef.current?.onStart(msg);
+          break;
+        case "calib.cancel":
+          calibrationRef.current?.onCancel(msg.sessionId);
+          break;
+        case "calib.done":
+          calibrationRef.current?.onDone(msg.sessionId);
+          break;
         case "room.closed":
+          calibrationRef.current?.onBackground();
           sessionRef.current = undefined;
           stopPlayback();
           keepAliveRef.current?.stop();
@@ -202,7 +249,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
         }
       }
     },
-    [startPlayback, stopPlayback],
+    [getCalibration, startPlayback, stopPlayback],
   );
 
   useEffect(() => {
@@ -342,6 +389,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (state.status !== "joined") return;
     const sub = AppState.addEventListener("change", (next) => {
+      // The mic is for calibration only: never keep it running once the app leaves the foreground.
+      if (next !== "active") calibrationRef.current?.onBackground();
       if (next !== "active") return;
       clockRef.current?.burst();
       playbackRef.current?.notifyClock();
@@ -415,11 +464,15 @@ export function RoomProvider({ children }: PropsWithChildren) {
     leaveRef.current = leave;
   }, [leave]);
 
+  useEffect(() => {
+    if (state.status !== "joined") calibrationRef.current?.onBackground();
+  }, [state.status]);
+
   const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
 
   const api = useMemo(
-    () => ({ state, join, createRoom, leave, resumePlayback }),
-    [state, join, createRoom, leave, resumePlayback],
+    () => ({ state, calibration, join, createRoom, leave, resumePlayback }),
+    [state, calibration, join, createRoom, leave, resumePlayback],
   );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }

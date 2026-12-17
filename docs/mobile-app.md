@@ -118,3 +118,16 @@ uses it and falls back to expo-audio when the binary has no native player. Rate 
 
 Device checks (not run yet, recorded here when done): skew <= 10 ms with 3 native + 1 web node;
 reported latency within 5 ms of loopback; 30 min with zero underruns on iOS and Android.
+
+## Calibration on the phone (P3-06)
+
+`MobileCalibrationSession` speaks the same `calib.*` protocol as the web client. The native raw mic
+(iOS `.measurement` mode; Android `UNPROCESSED`, falling back to `VOICE_RECOGNITION`) streams
+samples to `ChirpDetector` (core `MatchedFilter` + first-strong-peak), which returns scalars only.
+The mic runs only between `calib.prepare` and report/cancel/done/background, and a "Microphone on"
+card shows while it does. `calib.ready` reports `constraintsHonored: false` when the OS kept
+processing on. Native chunk times are anchored to the host clock at the first chunk; the constant
+offset cancels in the TDoA between emitters.
+
+Device checks (not run yet): processing flags verified off on test devices; median position error
+<= 0.5 m and no worse than web-only in the same room.

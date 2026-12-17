@@ -5,6 +5,7 @@ import ExpoModulesCore
 /// playback), P3-06 (raw mic) and P3-07 (Bluetooth routes) build on.
 public class SwarmAudioModule: Module {
   private var player: NativePlayer?
+  private var mic: NativeMic?
 
   private func ensurePlayer() -> NativePlayer {
     if let p = player { return p }
@@ -19,7 +20,24 @@ public class SwarmAudioModule: Module {
 
     Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus")
 
-    OnDestroy { self.player?.dispose() }
+    OnDestroy {
+      self.player?.dispose()
+      self.mic?.stop()
+    }
+
+    // Raw mic for calibration (P3-06). Permission is requested from JS before this is called.
+    AsyncFunction("micStart") { () -> [String: Any] in
+      self.mic?.stop()
+      let m = NativeMic()
+      m.onChunk = { [weak self] chunk in self?.sendEvent("micChunk", chunk) }
+      self.mic = m
+      return try m.start()
+    }
+    Function("micStop") {
+      self.mic?.stop()
+      self.mic = nil
+    }
+    Function("micNowMs") { () -> Double in NativeMic.nowMs() }
 
     // Low-latency player (P3-05). Created lazily so apps that never play do not start an engine.
     AsyncFunction("playerLoad") { (url: String, downloadFirst: Bool, keepSession: Bool) in

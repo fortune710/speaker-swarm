@@ -30,6 +30,12 @@ declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   playerUnderruns?(): number;
   playerPushPcm?(bytes: Uint8Array, hostTimeMs: number): void;
   playerDispose?(): void;
+
+  // Raw microphone for chirp calibration (P3-06). Absent on older binaries.
+  micStart?(): Promise<{ sampleRate: number; constraintsHonored: boolean }>;
+  micStop?(): void;
+  /** Milliseconds on the same monotonic clock the `micChunk` times use. */
+  micNowMs?(): number;
 }
 
 export default requireNativeModule<SwarmAudioModule>("SwarmAudio");
