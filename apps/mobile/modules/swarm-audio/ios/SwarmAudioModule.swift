@@ -12,6 +12,13 @@ public class SwarmAudioModule: Module {
     l.onLost = { [weak self] n in self?.sendEvent("lanLost", ["fullname": n]) }
     return l
   }()
+  private lazy var broadcast: NativeBroadcastCapture = {
+    let c = NativeBroadcastCapture()
+    c.onFrame = { [weak self] d, t in self?.sendEvent("captureData", ["data": d.base64EncodedString(), "hostTimeMs": t]) }
+    c.onState = { [weak self] s in self?.sendEvent("captureState", ["state": s]) }
+    c.onError = { [weak self] m in self?.sendEvent("captureError", ["message": m]) }
+    return c
+  }()
   private lazy var ble: NativeBle = {
     let b = NativeBle()
     b.onSighting = { [weak self] s in self?.sendEvent("bleSighting", s) }
@@ -58,14 +65,16 @@ public class SwarmAudioModule: Module {
       self.routeObserver = nil
     }
 
-    // Host mode (P3-11). iOS system audio needs the ReplayKit broadcast extension (DEF-267) and
-    // iOS now-playing needs MusicKit / Spotify App Remote: until those land, report unsupported.
-    Function("captureSupported") { () -> Bool in false }
+    // Host mode: iOS system audio comes from the ReplayKit broadcast extension through the App Group
+    // (DEF-267). Now-playing needs MusicKit / Spotify App Remote and is not built yet.
+    Function("captureSupported") { () -> Bool in NativeBroadcastCapture.available }
     Function("captureNowMs") { () -> Double in NativeMic.nowMs() }
-    AsyncFunction("captureStart") {
-      throw NSError(domain: "SwarmAudio", code: 3, userInfo: [NSLocalizedDescriptionKey: "System audio capture is not available on iOS yet"])
+    AsyncFunction("captureStart") { (promise: Promise) in
+      self.broadcast.start { error in
+        if let error { promise.reject("E_CAPTURE_START", error.localizedDescription) } else { promise.resolve() }
+      }
     }
-    AsyncFunction("captureStop") {}
+    AsyncFunction("captureStop") { self.broadcast.stop() }
     Function("nowPlayingAccessGranted") { () -> Bool in false }
     Function("nowPlayingOpenAccessSettings") {}
     AsyncFunction("nowPlayingCurrent") { () -> [String: Any]? in nil }

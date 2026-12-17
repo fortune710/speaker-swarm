@@ -19,6 +19,11 @@
           "_swarmspeaker._tcp"
         ],
         "NSLocalNetworkUsageDescription": "Swarm Speaker uses your local network to find and join rooms hosted on the same Wi-Fi, even with no internet."
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.app.speaker.swarm"
+        ]
       }
     },
     "android": {
@@ -47,6 +52,7 @@
       "expo-router",
       "expo-dev-client",
       "./plugins/ble-android",
+      "./plugins/broadcast-extension",
       [
         "expo-build-properties",
         {
@@ -91,6 +97,27 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "SwarmBroadcast",
+                  "bundleIdentifier": "app.speaker.swarm.broadcast",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.app.speaker.swarm"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -184,3 +184,32 @@ host-clock stamps) through `LiveStreamHost`; `stream.start/stop/config/stats` ar
 
 Device checks (not run): 3 nodes in sync from a phone host; 30 min locked-screen hosting; capture of
 Spotify/YouTube on Android; Notification Access flow.
+
+## iOS broadcast extension (P3-13, DEF-267)
+
+System audio on iOS comes from a ReplayKit **Broadcast Upload Extension**: the user taps the system
+broadcast picker, the extension receives other apps' audio, converts it to 48 kHz stereo PCM16 and
+appends it to a ring file in an **App Group**; the app reads that ring in 20 ms frames
+(`NativeBroadcastCapture.swift`) and sends it exactly like the Android capture.
+
+- **Config plugin:** `plugins/broadcast-extension` adds the `SwarmBroadcast` target during `expo prebuild`
+  (nothing under `ios/` is hand-edited). Pure parts live in `config.js` and are unit tested; the Xcode
+  wiring is `index.js`. The App Group and the EAS `appExtensions` entry are also written statically in
+  `app.json`, because EAS reads them before plugins run.
+- **Identifiers:** app `app.speaker.swarm`; extension `app.speaker.swarm.broadcast`;
+  App Group `group.app.speaker.swarm`; deployment target 16.4.
+- **Manual Apple steps (someone with the team's Apple Developer account, once):**
+  1. Register the App ID `app.speaker.swarm.broadcast` and the App Group `group.app.speaker.swarm`.
+  2. Enable the App Groups capability on both App IDs and assign the group to each.
+  3. Run `eas credentials` (or the first interactive `eas build --platform ios --profile development-device`)
+     so EAS creates a provisioning profile for each target. Check `eas credentials` lists two.
+- **CI:** the `dev-build` job runs `eas build` for Android (`development`) and a signed iOS device build
+  (`development-device`) on PRs that touch `modules/`, `plugins/`, `app.json` or `eas.json`. Needs `EXPO_TOKEN`
+  and iOS credentials already set up (non-interactive).
+- **Review text:** ReplayKit is used only to share the phone's audio with the room the user is hosting;
+  video and microphone are never read (the handler ignores everything but `.audioApp`).
+- **Checked here:** `expo prebuild --platform ios` generates the target and dependency, and
+  `xcodebuild -target SwarmBroadcast` compiles the extension for the simulator SDK. Not checked: the
+  main app target, signing, an EAS build, or any device.
+- **Device checks (not run):** broadcast from the picker delivers frames from Music or YouTube; the
+  extension stays under its ~50 MB limit over 30 minutes (the ring is 1 MiB); sync with Android capture.
