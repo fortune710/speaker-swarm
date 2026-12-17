@@ -25,6 +25,7 @@ import {
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
 import { syncLocksNative } from "../../modules/swarm-audio";
+import { PendingOp } from "./pendingOp";
 import { createPlayerPort } from "@/playback/createPlayerPort";
 import { KeepAlive } from "@/playback/KeepAlive";
 import { realTimers } from "@/playback/timers";
@@ -70,6 +71,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const clientRef = useRef(new SignalingClient({ url: defaultSignalingUrl() }));
   const clockRef = useRef<ClockService | null>(null);
   const sessionRef = useRef<RoomSession | undefined>(undefined);
+  /** The join or create still waiting on the network; leave() cancels it. */
+  const pendingRef = useRef(new PendingOp());
   const playbackRef = useRef<RoomPlayback | null>(null);
   const keepAliveRef = useRef<KeepAlive | null>(null);
   const reportHealthRef = useRef<(() => void) | undefined>(undefined);
@@ -118,6 +121,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
       playbackRef.current?.handleMessage(msg);
       switch (msg.type) {
         case "room.joined": {
+          pendingRef.current.complete();
           const session: RoomSession = {
             code: msg.code,
             nodeId: msg.nodeId,
@@ -142,6 +146,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
           break;
         }
         case "room.created": {
+          pendingRef.current.complete();
           // The server sends the host no room.joined: this is where its session begins.
           const session = sessionFromCreated(msg);
           sessionRef.current = session;
@@ -240,7 +245,10 @@ export function RoomProvider({ children }: PropsWithChildren) {
         clockRef.current?.stop();
         // A join still waiting for room.joined has no resume token, so nothing can
         // recover it: fail it so the user can retry instead of waiting forever.
-        if (sessionRef.current && !sessionRef.current.resumeToken) {
+        const hadJoin = sessionRef.current && !sessionRef.current.resumeToken;
+        // A room.create sent but not yet answered has no session either: fail it too.
+        const hadCreate = pendingRef.current.cancel();
+        if (hadJoin || hadCreate) {
           sessionRef.current = undefined;
           dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
         }
@@ -341,10 +349,12 @@ export function RoomProvider({ children }: PropsWithChildren) {
     const client = clientRef.current;
     dispatch({ type: "connecting" });
     sessionRef.current = undefined;
+    const op = pendingRef.current.begin();
 
     if (target.origin) client.setUrl(signalingUrlForOrigin(target.origin));
     try {
       await client.connect();
+      if (!pendingRef.current.isCurrent(op)) return; // the user left while connecting
       client.send({
         type: "room.join",
         code: target.code,
@@ -360,7 +370,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
         joinToken: target.joinToken,
       };
     } catch {
-      dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+      if (pendingRef.current.isCurrent(op)) dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
     }
   }, []);
 
@@ -368,18 +378,21 @@ export function RoomProvider({ children }: PropsWithChildren) {
     const client = clientRef.current;
     dispatch({ type: "connecting" });
     sessionRef.current = undefined;
+    const op = pendingRef.current.begin();
     try {
       await client.connect();
+      if (!pendingRef.current.isCurrent(op)) return; // the user left while connecting
       client.send({
         type: "room.create",
         displayName: Device.deviceName ?? Device.modelName ?? undefined,
       });
     } catch {
-      dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
+      if (pendingRef.current.isCurrent(op)) dispatch({ type: "failed", error: describeJoinError("UNREACHABLE") });
     }
   }, []);
 
   const leave = useCallback(() => {
+    pendingRef.current.cancel();
     try {
       clientRef.current.send({ type: "room.leave" });
     } catch {

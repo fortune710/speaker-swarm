@@ -39,6 +39,8 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
   const { api } = opts;
   let id: string | null = null;
   let subscription: Subscription | null = null;
+  /** Bumped by hide(): a show() that started earlier must not leave its notification up. */
+  let epoch = 0;
 
   const dismiss = async () => {
     if (id === null) return;
@@ -54,6 +56,7 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
   return {
     async show(roomCode) {
       if (opts.platform !== "android") return "unsupported";
+      const mine = epoch;
       try {
         const { granted } = await api.requestPermissionsAsync();
         if (!granted) return "denied";
@@ -76,7 +79,8 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
           });
         }
         await dismiss(); // replace, never stack
-        id = await api.scheduleNotificationAsync({
+        if (mine !== epoch) return "failed";
+        const scheduled = await api.scheduleNotificationAsync({
           content: {
             title: "Swarm Speaker",
             body: `Connected to room ${roomCode}`,
@@ -86,12 +90,23 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
           },
           trigger: { channelId: CHANNEL_ID },
         });
+        if (mine !== epoch) {
+          // hide() ran while this was being scheduled: take it back down.
+          try {
+            await api.dismissNotificationAsync(scheduled);
+          } catch {
+            // already gone
+          }
+          return "failed";
+        }
+        id = scheduled;
         return "shown";
       } catch {
         return "failed";
       }
     },
     async hide() {
+      epoch++;
       subscription?.remove();
       subscription = null;
       await dismiss();

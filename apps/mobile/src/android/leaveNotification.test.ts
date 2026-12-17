@@ -127,6 +127,8 @@ describe("leave notification (Android)", () => {
   test("leaving while the notification is still being scheduled does not leave a sticky one behind", async () => {
     const dismissed: string[] = [];
     let release!: () => void;
+    let scheduling!: () => void;
+    const started = new Promise<void>((r) => (scheduling = r));
     const gate = new Promise<void>((r) => (release = r));
     const n = createLeaveNotification({
       platform: "android",
@@ -136,6 +138,7 @@ describe("leave notification (Android)", () => {
         setNotificationChannelAsync: async () => {},
         setNotificationCategoryAsync: async () => {},
         scheduleNotificationAsync: async () => {
+          scheduling();
           await gate;
           return "late-id";
         },
@@ -144,7 +147,7 @@ describe("leave notification (Android)", () => {
       },
     });
     const shown = n.show("ABCD");
-    await Promise.resolve();
+    await started;
     await n.hide(); // the user left before scheduling finished
     release();
     await shown;
