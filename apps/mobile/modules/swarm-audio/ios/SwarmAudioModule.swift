@@ -66,7 +66,7 @@ public class SwarmAudioModule: Module {
     }
 
     // Host mode: iOS system audio comes from the ReplayKit broadcast extension through the App Group
-    // (DEF-267). Now-playing needs MusicKit / Spotify App Remote and is not built yet.
+    // (DEF-267). Now-playing is Apple Music through the system player; Spotify is read in JS.
     Function("captureSupported") { () -> Bool in NativeBroadcastCapture.available }
     Function("captureNowMs") { () -> Double in NativeMic.nowMs() }
     AsyncFunction("captureStart") { (promise: Promise) in
@@ -75,10 +75,10 @@ public class SwarmAudioModule: Module {
       }
     }
     AsyncFunction("captureStop") { self.broadcast.stop() }
-    Function("nowPlayingAccessGranted") { () -> Bool in false }
-    Function("nowPlayingOpenAccessSettings") {}
-    AsyncFunction("nowPlayingCurrent") { () -> [String: Any]? in nil }
-    AsyncFunction("nowPlayingControl") { (control: String) -> Bool in false }
+    Function("nowPlayingAccessGranted") { () -> Bool in NativeNowPlaying.granted }
+    Function("nowPlayingOpenAccessSettings") { NativeNowPlaying.requestOrOpenSettings() }
+    AsyncFunction("nowPlayingCurrent") { () -> [String: Any]? in NativeNowPlaying.current() }
+    AsyncFunction("nowPlayingControl") { (control: String) -> Bool in NativeNowPlaying.control(control) }
 
     // LAN rooms over Bonjour (P3-10).
     Function("lanBrowseStart") { self.lan.browseStart() }

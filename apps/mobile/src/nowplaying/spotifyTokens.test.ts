@@ -10,7 +10,7 @@ function setup(resp: Array<{ status: number; body: unknown }>, initial?: string)
   let i = 0;
   const store = new SpotifyTokenStore({
     clientId: "cid",
-    storage: { get: async () => saved, set: async (v) => (saved = v), remove: async () => (saved = null) },
+    storage: { get: async () => saved, set: async (v) => { saved = v; }, remove: async () => { saved = null; } },
     fetch: (async (url: string, init: { body: string }) => {
       expect(url).toBe("https://accounts.spotify.com/api/token");
       bodies.push(init.body);

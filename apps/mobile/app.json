@@ -18,7 +18,8 @@
         "NSBonjourServices": [
           "_swarmspeaker._tcp"
         ],
-        "NSLocalNetworkUsageDescription": "Swarm Speaker uses your local network to find and join rooms hosted on the same Wi-Fi, even with no internet."
+        "NSLocalNetworkUsageDescription": "Swarm Speaker uses your local network to find and join rooms hosted on the same Wi-Fi, even with no internet.",
+        "NSAppleMusicUsageDescription": "Swarm Speaker reads which Apple Music track is playing so it can show it on the host screen. It stays on your phone and is never sent to the room."
       },
       "entitlements": {
         "com.apple.security.application-groups": [
@@ -92,7 +93,9 @@
         {
           "color": "#1ed760"
         }
-      ]
+      ],
+      "expo-web-browser",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,

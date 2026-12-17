@@ -37,6 +37,14 @@ describe("store readiness", () => {
     expect(r.find((c) => c.id === "ios-local-network")?.pass).toBe(false);
   });
 
+  test("the Apple Music text says the track stays on the phone", () => {
+    const a = good();
+    a.expo.ios.infoPlist.NSAppleMusicUsageDescription = "We need music.";
+    expect(checkStoreReadiness(a).find((c) => c.id === "ios-apple-music")?.pass).toBe(false);
+    delete a.expo.ios.infoPlist.NSAppleMusicUsageDescription;
+    expect(checkStoreReadiness(a).find((c) => c.id === "ios-apple-music")?.pass).toBe(false);
+  });
+
   test("an Android permission with no written justification fails (no silent additions)", () => {
     const a = good();
     a.expo.android.permissions.push("android.permission.ACCESS_FINE_LOCATION");
