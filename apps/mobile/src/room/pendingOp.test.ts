@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 
-import { PendingOp } from "./pendingOp";
+import { acceptCreated, acceptJoined, PendingOp } from "./pendingOp";
 
 describe("PendingOp", () => {
   test("the latest operation is current and pending until it completes", () => {
@@ -35,5 +35,42 @@ describe("PendingOp", () => {
     op.begin();
     expect(op.cancel()).toBe(true);
     expect(op.cancel()).toBe(false);
+  });
+});
+
+describe("reply ownership", () => {
+  test("room.created is accepted only while a create is waiting", () => {
+    const op = new PendingOp();
+    expect(acceptCreated(op)).toBe(false); // nothing asked for it
+    op.begin();
+    expect(acceptCreated(op)).toBe(true);
+    op.cancel(); // leave()
+    expect(acceptCreated(op)).toBe(false);
+  });
+
+  test("room.joined is accepted for the join in flight, matching its code", () => {
+    const op = new PendingOp();
+    op.begin();
+    expect(acceptJoined(op, { code: "ABCD", resumeToken: "" }, "ABCD")).toBe(true);
+    expect(acceptJoined(op, { code: "ABCD", resumeToken: "" }, "ZZZZ")).toBe(false); // someone else's room
+  });
+
+  test("a resume reply is accepted with no join pending", () => {
+    const op = new PendingOp();
+    expect(acceptJoined(op, { code: "ABCD", resumeToken: "tok" }, "ABCD")).toBe(true);
+  });
+
+  test("a late reply after leave (no pending op, no session) is rejected", () => {
+    const op = new PendingOp();
+    op.begin();
+    op.cancel();
+    expect(acceptJoined(op, undefined, "ABCD")).toBe(false);
+  });
+
+  test("an error from the server retires the operation", () => {
+    const op = new PendingOp();
+    op.begin();
+    op.complete();
+    expect(op.cancel()).toBe(false); // a later disconnect has nothing to fail
   });
 });

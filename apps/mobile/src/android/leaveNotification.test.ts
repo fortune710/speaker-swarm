@@ -153,4 +153,38 @@ describe("leave notification (Android)", () => {
     await shown;
     expect(dismissed).toEqual(["late-id"]);
   });
+  test("a stale show() that resumes after hide() and a newer show() leaves the newer notification alone", async () => {
+    const dismissed: string[] = [];
+    const scheduled: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let channelCalls = 0;
+    const n = createLeaveNotification({
+      platform: "android",
+      leave: () => {},
+      api: {
+        requestPermissionsAsync: async () => ({ granted: true }),
+        setNotificationChannelAsync: async () => {
+          // only the first (stale) call waits
+          if (channelCalls++ === 0) await gate;
+        },
+        setNotificationCategoryAsync: async () => {},
+        scheduleNotificationAsync: async () => {
+          const id = `id-${scheduled.length + 1}`;
+          scheduled.push(id);
+          return id;
+        },
+        dismissNotificationAsync: async (id: string) => void dismissed.push(id),
+        addNotificationResponseReceivedListener: () => ({ remove: () => {} }),
+      },
+    });
+    const stale = n.show("AAAA");
+    await Promise.resolve();
+    await n.hide(); // leave room A
+    expect(await n.show("BBBB")).toBe("shown"); // join room B
+    release();
+    expect(await stale).toBe("failed");
+    expect(dismissed).not.toContain("id-1"); // B's notification survives
+    expect(scheduled).toEqual(["id-1"]);
+  });
 });
