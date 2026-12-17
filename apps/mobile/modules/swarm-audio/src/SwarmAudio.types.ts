@@ -84,6 +84,7 @@ export interface SwarmAudioEvents {
   nowPlayingChanged: NowPlaying | null;
   engineError: EngineError;
   playerStatus: NativePlayerStatus;
+  bleSighting: { uuid: string; rssi: number };
 }
 
 export type SwarmAudioEventName = keyof SwarmAudioEvents;

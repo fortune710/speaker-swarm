@@ -12,7 +12,10 @@
     "ios": {
       "bundleIdentifier": "app.speaker.swarm",
       "supportsTablet": false,
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Swarm Speaker uses Bluetooth only to find rooms hosted nearby. It never reads your devices or shares your name."
+      }
     },
     "android": {
       "package": "app.speaker.swarm",
@@ -28,12 +31,15 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.WAKE_LOCK"
+        "android.permission.WAKE_LOCK",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_ADVERTISE"
       ]
     },
     "plugins": [
       "expo-router",
       "expo-dev-client",
+      "./plugins/ble-android",
       [
         "expo-build-properties",
         {

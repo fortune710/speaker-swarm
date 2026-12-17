@@ -52,6 +52,12 @@ export default tseslint.config(
     },
   },
   {
+    // Expo config plugins are CommonJS: Expo loads them with require().
+    files: ["apps/mobile/plugins/**/*.js"],
+    languageOptions: { sourceType: "commonjs", globals: { ...globals.node } },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
+  {
     files: ["apps/web/**/*.{ts,tsx}"],
     languageOptions: {
       globals: { ...globals.browser },

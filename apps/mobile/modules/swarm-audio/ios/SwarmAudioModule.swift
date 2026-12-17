@@ -6,6 +6,11 @@ import ExpoModulesCore
 public class SwarmAudioModule: Module {
   private var player: NativePlayer?
   private var mic: NativeMic?
+  private lazy var ble: NativeBle = {
+    let b = NativeBle()
+    b.onSighting = { [weak self] s in self?.sendEvent("bleSighting", s) }
+    return b
+  }()
   private var routeObserver: NSObjectProtocol?
 
   private func routeDict() -> [String: Any] {
@@ -26,7 +31,7 @@ public class SwarmAudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting")
 
     OnDestroy {
       self.player?.dispose()
@@ -46,6 +51,13 @@ public class SwarmAudioModule: Module {
       if let o = self.routeObserver { NotificationCenter.default.removeObserver(o) }
       self.routeObserver = nil
     }
+
+    // Nearby-room discovery over BLE (P3-08).
+    Function("bleState") { () -> String in self.ble.state() }
+    Function("bleScanStart") { self.ble.scanStart() }
+    Function("bleScanStop") { self.ble.scanStop() }
+    Function("bleAdvertiseStart") { (uuid: String) in self.ble.advertiseStart(uuid) }
+    Function("bleAdvertiseStop") { self.ble.advertiseStop() }
 
     // Raw mic for calibration (P3-06). Permission is requested from JS before this is called.
     AsyncFunction("micStart") { () -> [String: Any] in
