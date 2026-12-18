@@ -62,6 +62,12 @@ export function checkStoreReadiness(app: AppJson): ReadinessCheck[] {
     { id: "ios-bluetooth", title: "iOS Bluetooth usage text present", pass: has("NSBluetoothAlwaysUsageDescription"), detail: "NSBluetoothAlwaysUsageDescription" },
     { id: "ios-local-network", title: "iOS local network usage text present", pass: has("NSLocalNetworkUsageDescription"), detail: "NSLocalNetworkUsageDescription" },
     {
+      id: "ios-apple-music",
+      title: "iOS Apple Music text says the track stays on the phone",
+      pass: /never sent|stays on your phone/i.test(String(plist.NSAppleMusicUsageDescription ?? "")),
+      detail: "NSAppleMusicUsageDescription",
+    },
+    {
       id: "ios-bonjour",
       title: "iOS Bonjour service declared",
       pass: Array.isArray(plist.NSBonjourServices) && (plist.NSBonjourServices as string[]).includes("_swarmspeaker._tcp"),

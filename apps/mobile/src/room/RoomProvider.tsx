@@ -30,6 +30,7 @@ import { nativeLan, syncLocksNative, type NowPlaying } from "../../modules/swarm
 import { createLanPrepare, lanSignalingUrl, type LanRoom } from "@/lan/lan";
 import { localMode } from "@/lan/localModeStore";
 import { startHostCalibration } from "@/calibration/startHostCalibration";
+import { extraNowPlayingSources } from "@/nowplaying/extraSources";
 import { createHostSession } from "@/host/createHostSession";
 import type { HostSession } from "@/host/HostSession";
 import { buildJoinLink } from "@/lib/joinLink";
@@ -213,6 +214,7 @@ export function RoomProvider({ children }: PropsWithChildren) {
               origin,
               room: { code: session.code, nodeId: session.nodeId, resumeToken: session.resumeToken },
               onNowPlaying: setNowPlaying,
+              extraNowPlaying: extraNowPlayingSources(),
             });
             setHost(hostRef.current);
           }
