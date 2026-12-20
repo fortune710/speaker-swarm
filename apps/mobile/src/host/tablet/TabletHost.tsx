@@ -4,9 +4,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { PresenceNode } from "@swarm/core/protocol";
 import type { CalibUiState } from "@/calibration/MobileCalibrationSession";
-import { TAB_BAR_CLEARANCE } from "@/components/Screen";
 import { Button } from "@/components/ui";
 import { inspectorWidth } from "@/layout/breakpoints";
+import { tabBarClearance } from "@/layout/chrome";
+import { HAS_SIDEBAR } from "@/layout/device";
 import type { SurroundSettings } from "../HostSession";
 import { calibrationPill, speakersPill, syncPill, type TransportSummary } from "../hostSummary";
 import { INITIAL_SURROUND, InvitePanel, SpeakersPanel, SurroundPanel, type SurroundUi } from "./panels";
@@ -47,17 +48,17 @@ function hostOf(link: string | null): string {
 /**
  * The iPad host workspace: the web layout without its left sidebar. A main stage on the left,
  * the surround / invite / speakers column on the right, and the transport bar along the bottom
- * above the floating tab bar.
+ * above the floating tab bar (or beside the sidebar on iPad).
  */
 export function TabletHost(p: TabletHostProps) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const bottom = TAB_BAR_CLEARANCE + insets.bottom;
+  const bottom = Math.max(16, tabBarClearance(!HAS_SIDEBAR, insets.bottom));
   const calib = calibrationPill(p.calibration);
 
   return (
     <View className="flex-1 bg-black">
-      <View className="min-h-0 flex-1 flex-row gap-2 px-2" style={{ paddingTop: insets.top + 8 }}>
+      <View className={`min-h-0 flex-1 flex-row gap-2 ${HAS_SIDEBAR ? "pr-2" : "px-2"}`} style={{ paddingTop: insets.top + 8 }}>
         <View className="flex-1 overflow-hidden rounded-lg bg-background">
           <StageGradient />
           <ScrollView contentContainerStyle={{ padding: 24, gap: 16 }}>
@@ -98,7 +99,7 @@ export function TabletHost(p: TabletHostProps) {
       </View>
 
       {/* In flow, so the columns end above it; the floating tab bar sits in the space below. */}
-      <View className="px-2 pt-2" style={{ marginBottom: bottom - 8 }}>
+      <View className={`pt-2 ${HAS_SIDEBAR ? "pr-2" : "px-2"}`} style={{ marginBottom: bottom - 8 }}>
         <TransportBar summary={p.summary} live={p.live} delayMs={p.delayMs} onPlayPause={p.onPlayPause} onDelay={p.onDelay} />
       </View>
     </View>

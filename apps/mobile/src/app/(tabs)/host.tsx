@@ -11,6 +11,8 @@ import { transportSummary } from "@/host/hostSummary";
 import { INITIAL_SURROUND, TabletHost } from "@/host/tablet/TabletHost";
 import type { SurroundUi } from "@/host/tablet/panels";
 import { isTablet } from "@/layout/breakpoints";
+import { contentWidth } from "@/layout/chrome";
+import { HAS_SIDEBAR } from "@/layout/device";
 import { spotifyAvailable, useSpotifyConnection } from "@/nowplaying/spotifyConnect";
 import { useRoomContext } from "@/room/RoomProvider";
 
@@ -95,7 +97,7 @@ export default function HostScreen() {
     </>
   );
 
-  if (isTablet(width)) {
+  if (isTablet(HAS_SIDEBAR ? contentWidth(width) : width)) {
     return (
       <TabletHost
         code={session!.code}

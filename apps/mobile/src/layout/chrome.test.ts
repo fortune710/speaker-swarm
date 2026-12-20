@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { contentWidth, NAV_ITEMS, roomCardSummary, sidebarWidth, tabBarClearance, usesSidebar } from "./chrome";
+import { activeNavName, contentWidth, NAV_ITEMS, roomCardSummary, sidebarWidth, tabBarClearance, usesSidebar } from "./chrome";
 
 describe("usesSidebar", () => {
   test("only an iPad swaps the tab bar for the sidebar", () => {
@@ -49,5 +49,17 @@ describe("tabBarClearance", () => {
   test("reserves room for the floating tab bar only when there is one", () => {
     expect(tabBarClearance(true, 20)).toBe(112 + 20);
     expect(tabBarClearance(false, 20)).toBe(0);
+  });
+});
+
+describe("activeNavName", () => {
+  test("reads the focused tab from the route segments", () => {
+    expect(activeNavName(["(tabs)", "host"])).toBe("host");
+    expect(activeNavName(["(tabs)", "settings"])).toBe("settings");
+  });
+
+  test("the tab group's root is the Join screen", () => {
+    expect(activeNavName(["(tabs)"])).toBe("index");
+    expect(activeNavName([])).toBe("index");
   });
 });
