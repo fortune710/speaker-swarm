@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Platform, Text, TextInput, View } from "react-native";
 
 import { nativeBleLink } from "../../../modules/swarm-audio";
 import { Screen } from "@/components/Screen";
@@ -16,6 +16,8 @@ import { useRoomContext } from "@/room/RoomProvider";
 
 /** Bluetooth-mode rooms can be joined only on a build that includes the native Bluetooth link. */
 const BLUETOOTH_LINK_AVAILABLE = nativeBleLink !== null;
+// Android pins a LAN relay's self-signed certificate; the iOS module cannot yet (it fails closed).
+const LAN_PINNING_AVAILABLE = Platform.OS === "android";
 
 export default function JoinScreen() {
   const router = useRouter();
@@ -123,7 +125,7 @@ export default function JoinScreen() {
         {rooms.length > 0 ? (
           <CardContent className="gap-2">
             {rooms.map((r) => {
-              const route = canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE });
+              const route = canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE, lanPinning: LAN_PINNING_AVAILABLE });
               return (
                 <Button
                   key={r.code}
@@ -136,7 +138,7 @@ export default function JoinScreen() {
                 </Button>
               );
             })}
-            {rooms.some((r) => canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE }) === null) ? (
+            {rooms.some((r) => canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE, lanPinning: LAN_PINNING_AVAILABLE }) === null) ? (
               <Text className="text-xs text-muted">Greyed-out rooms need the Bluetooth link, which this build does not include.</Text>
             ) : null}
           </CardContent>

@@ -2,7 +2,9 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { resolveSignalingUrl } from "../lib/localMode";
 import {
   getLocalModeState,
+  loadLocalMode,
   resetLocalModeState,
+  saveLocalMode,
   setLocalModeState,
   subscribeLocalMode,
 } from "../lib/localModeStore";
@@ -14,6 +16,7 @@ import { getSignalingClient } from "../signaling/SignalingClient";
 async function startAndPoint(mode: "lan" | "bluetooth" = "lan"): Promise<void> {
   const { origin, hostOrigin } = await startLanRelay();
   setLocalModeState({ enabled: true, relayOrigin: origin, mode });
+  saveLocalMode(mode);
   getSignalingClient().setUrl(resolveSignalingUrl({ localMode: true, relayOrigin: hostOrigin, location }));
 }
 
@@ -43,7 +46,7 @@ export function localModeReady(): Promise<void> {
     try {
       const info = await getLanRelayStatus();
       if (info) {
-        setLocalModeState({ enabled: true, relayOrigin: info.origin });
+        setLocalModeState({ enabled: true, relayOrigin: info.origin, mode: loadLocalMode() });
         getSignalingClient().setUrl(
           resolveSignalingUrl({ localMode: true, relayOrigin: info.hostOrigin, location }),
         );
@@ -72,6 +75,7 @@ export function useLocalMode() {
         } else {
           await stopLanRelay();
           resetLocalModeState();
+          saveLocalMode(null);
           getSignalingClient().setUrl(resolveSignalingUrl({ localMode: false, location }));
         }
       });

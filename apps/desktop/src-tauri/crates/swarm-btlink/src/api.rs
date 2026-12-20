@@ -73,6 +73,8 @@ struct MockState {
     advertising: Option<(String, u16)>,
     scanning: bool,
     start_error: Option<BtError>,
+    /// Make `start_advertising` take this long, like a real radio waiting for its state.
+    start_delay: Option<std::time::Duration>,
 }
 
 /// In-memory Bluetooth: tests play the centrals and the radio environment.
@@ -111,6 +113,11 @@ impl MockBtLinkApi {
 
     pub fn is_scanning(&self) -> bool {
         self.state.lock().unwrap().scanning
+    }
+
+    /// Make every `start_advertising` block for `d` (to exercise overlapping starts).
+    pub fn set_start_delay(&self, d: std::time::Duration) {
+        self.state.lock().unwrap().start_delay = Some(d);
     }
 
     /// Make the next `start_advertising` / `start_scan` fail.
@@ -156,6 +163,10 @@ fn rand_id() -> u64 {
 
 impl BtLinkApi for MockBtLinkApi {
     fn start_advertising(&self, service_uuid: &str, psm: u16) -> Result<(), BtError> {
+        let delay = self.state.lock().unwrap().start_delay;
+        if let Some(d) = delay {
+            std::thread::sleep(d);
+        }
         let mut s = self.state.lock().unwrap();
         if let Some(e) = s.start_error.take() {
             return Err(e);

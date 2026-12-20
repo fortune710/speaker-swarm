@@ -13,7 +13,7 @@ mock.module("../lib/tauriBridge", () => ({
   stopLanRelay: async () => undefined,
 }));
 
-import { resetLocalModeState } from "../lib/localModeStore";
+import { getLocalModeState, resetLocalModeState } from "../lib/localModeStore";
 
 const g = globalThis as Record<string, unknown>;
 
@@ -40,11 +40,17 @@ describe("localModeReady (reload restore)", () => {
       urls.push(u);
       orig(u);
     };
+    // The room was a Bluetooth room before the reload: the restore must keep that, or the
+    // host page never starts the Bluetooth link again.
+    const mem = new Map<string, string>([["swarm.localMode", "bluetooth"]]);
+    g.sessionStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: () => undefined, removeItem: () => undefined };
     const p = localModeReady();
     expect(urls).toEqual([]); // not yet: still waiting for the status
     await p;
     expect(calls).toEqual(["status:start", "status:done"]);
     expect(urls).toEqual(["ws://127.0.0.1:51234/ws"]);
+    expect(getLocalModeState().mode).toBe("bluetooth");
+    delete g.sessionStorage;
     await localModeReady(); // memoised: no second lookup
     expect(calls.length).toBe(2);
   });

@@ -37,11 +37,18 @@ export function buildNearby(a: { ble: readonly BleRoom[]; lan: readonly LanRoom[
   return mergeNearby(usable, { nowMs: a.nowMs });
 }
 
-/** The route this build can join a room with, or null (for example a Bluetooth-only room before the link ships). */
+/**
+ * The route this build can join a room with, or null (for example a Bluetooth-only room before the link ships).
+ * A LAN route to a TLS relay needs its certificate fingerprint and a build that can pin it
+ * (`lanPinning`); without both the join would always fail, so another route is used instead.
+ */
 export function canJoinNearby(
-  room: Pick<NearbyRoom, "transports">,
-  o: { internet: boolean; bluetoothLink: boolean; preferred?: NearbyTransport },
+  room: Pick<NearbyRoom, "transports" | "lan">,
+  o: { internet: boolean; bluetoothLink: boolean; lanPinning?: boolean; preferred?: NearbyTransport },
 ): NearbyTransport | null {
-  const transports = o.bluetoothLink ? room.transports : room.transports.filter((t) => t !== "bluetooth");
+  const lanUsable = !room.lan || !room.lan.tls || (!!room.lan.fingerprint && !!o.lanPinning);
+  const transports = room.transports.filter(
+    (t) => (t !== "bluetooth" || o.bluetoothLink) && (t !== "lan" || lanUsable),
+  );
   return bestTransport({ transports }, { internet: o.internet, preferred: o.preferred });
 }

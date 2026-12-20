@@ -13,6 +13,7 @@ use crate::ids::{
     GATT_RX_CHARACTERISTIC_UUID, GATT_SERVICE_UUID, GATT_TX_CHARACTERISTIC_UUID,
     PSM_CHARACTERISTIC_UUID,
 };
+use crate::trace;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
@@ -92,6 +93,7 @@ define_class!(
         unsafe fn did_update_state(&self, p: &CBPeripheralManager) {
             let shared = &self.ivars().shared;
             let state = unsafe { p.state() };
+            trace(&format!("state changed: {state:?}"));
             if state == CBManagerState::PoweredOn {
                 shared.set_phase(Phase::Ready);
                 let go = shared.gate.lock().unwrap().radio(true);
@@ -122,6 +124,10 @@ define_class!(
             e: Option<&NSError>,
         ) {
             let shared = &self.ivars().shared;
+            trace(&format!(
+                "service added, error: {:?}",
+                e.map(|e| e.to_string())
+            ));
             if e.is_some() {
                 shared.set_phase(Phase::Blocked("could not add the GATT service"));
                 return;
@@ -131,6 +137,15 @@ define_class!(
             if let Some(uuid) = go {
                 begin_advert(p, &uuid);
             }
+        }
+
+        #[unsafe(method(peripheralManagerDidStartAdvertising:error:))]
+        unsafe fn did_start_advertising(&self, p: &CBPeripheralManager, e: Option<&NSError>) {
+            trace(&format!(
+                "didStartAdvertising error={:?} isAdvertising={}",
+                e.map(|e| e.to_string()),
+                unsafe { p.isAdvertising() }
+            ));
         }
 
         #[unsafe(method(peripheralManager:central:didSubscribeToCharacteristic:))]
@@ -147,6 +162,7 @@ define_class!(
                 return;
             }
             let id = central_id(c);
+            trace(&format!("central subscribed: {id}"));
             let mtu = unsafe { c.maximumUpdateValueLength() };
             shared
                 .centrals
@@ -248,6 +264,7 @@ fn add_service(shared: &Shared, p: &CBPeripheralManager) {
 }
 
 fn begin_advert(p: &CBPeripheralManager, uuid: &str) {
+    trace(&format!("startAdvertising {uuid}"));
     unsafe {
         let uuids = NSArray::from_retained_slice(&[cbuuid(uuid)]);
         let key: &NSString = CBAdvertisementDataServiceUUIDsKey;
@@ -387,6 +404,10 @@ impl BtLinkApi for MacosApi {
     fn start_advertising(&self, service_uuid: &str, _psm: u16) -> Result<(), BtError> {
         // This backend never publishes L2CAP: the PSM characteristic reads 0 (GATT only).
         let go = self.shared.gate.lock().unwrap().want(service_uuid);
+        trace(&format!(
+            "start_advertising {service_uuid}, start now: {}",
+            go.is_some()
+        ));
         self.ensure_manager();
         if let Some(uuid) = go {
             // The radio and service are already up (a restart): nothing will call us
@@ -406,6 +427,7 @@ impl BtLinkApi for MacosApi {
             .phase_cv
             .wait_timeout_while(guard, Duration::from_secs(3), |p| *p == Phase::Unknown)
             .unwrap();
+        trace(&format!("start_advertising phase after wait: {:?}", *guard));
         match *guard {
             Phase::Blocked(why) => {
                 self.shared.gate.lock().unwrap().stop();
@@ -416,6 +438,7 @@ impl BtLinkApi for MacosApi {
     }
 
     fn stop_advertising(&self) {
+        trace("stop_advertising");
         self.shared.gate.lock().unwrap().stop();
         let shared = self.shared.clone();
         self.queue.0.exec_sync(move || {
