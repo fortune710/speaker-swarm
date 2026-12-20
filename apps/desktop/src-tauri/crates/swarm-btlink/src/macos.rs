@@ -6,6 +6,7 @@
 //! with PSM `0` (L2CAP is not published), and turns each subscribed central into a
 //! link. Scanning is not implemented.
 
+use crate::advert::AdvertGate;
 use crate::api::{BtError, BtLinkApi, BtLinkConn, Sighting};
 use crate::gatt::{GattRadio, GattServer};
 use crate::ids::{
@@ -49,13 +50,14 @@ struct Shared {
     server: Mutex<Option<Arc<GattServer>>>,
     phase: Mutex<Phase>,
     phase_cv: Condvar,
-    /// advert uuid to publish once the service is added.
-    pending_advert: Mutex<Option<String>>,
+    /// What to advertise and when the radio and service allow it.
+    gate: Mutex<AdvertGate>,
     /// subscribed centrals, with the MTU they reported.
     centrals: Mutex<HashMap<String, SubscribedCentral>>,
     manager: Mutex<Option<OnQueue<Retained<CBPeripheralManager>>>>,
     tx_char: Mutex<Option<OnQueue<Retained<CBMutableCharacteristic>>>>,
-    service_added: Mutex<bool>,
+    /// The GATT service is registered with the current radio power cycle.
+    service_registered: Mutex<bool>,
 }
 
 impl Shared {
@@ -92,8 +94,15 @@ define_class!(
             let state = unsafe { p.state() };
             if state == CBManagerState::PoweredOn {
                 shared.set_phase(Phase::Ready);
+                let go = shared.gate.lock().unwrap().radio(true);
                 add_service(shared, p);
+                if let Some(uuid) = go {
+                    begin_advert(p, &uuid);
+                }
             } else {
+                shared.gate.lock().unwrap().radio(false);
+                *shared.service_registered.lock().unwrap() = false;
+                *shared.tx_char.lock().unwrap() = None;
                 shared.set_phase(Phase::Blocked(match state {
                     CBManagerState::PoweredOff => "Bluetooth is turned off",
                     CBManagerState::Unauthorized => {
@@ -117,8 +126,11 @@ define_class!(
                 shared.set_phase(Phase::Blocked("could not add the GATT service"));
                 return;
             }
-            *shared.service_added.lock().unwrap() = true;
-            start_advert_if_pending(shared, p);
+            *shared.service_registered.lock().unwrap() = true;
+            let go = shared.gate.lock().unwrap().service_added();
+            if let Some(uuid) = go {
+                begin_advert(p, &uuid);
+            }
         }
 
         #[unsafe(method(peripheralManager:central:didSubscribeToCharacteristic:))]
@@ -193,9 +205,7 @@ define_class!(
 );
 
 fn add_service(shared: &Shared, p: &CBPeripheralManager) {
-    let added = *shared.service_added.lock().unwrap();
-    if added || shared.tx_char.lock().unwrap().is_some() {
-        start_advert_if_pending(shared, p);
+    if *shared.service_registered.lock().unwrap() || shared.tx_char.lock().unwrap().is_some() {
         return;
     }
     unsafe {
@@ -237,15 +247,9 @@ fn add_service(shared: &Shared, p: &CBPeripheralManager) {
     }
 }
 
-fn start_advert_if_pending(shared: &Shared, p: &CBPeripheralManager) {
-    if !*shared.service_added.lock().unwrap() {
-        return;
-    }
-    let Some(uuid) = shared.pending_advert.lock().unwrap().take() else {
-        return;
-    };
+fn begin_advert(p: &CBPeripheralManager, uuid: &str) {
     unsafe {
-        let uuids = NSArray::from_retained_slice(&[cbuuid(&uuid)]);
+        let uuids = NSArray::from_retained_slice(&[cbuuid(uuid)]);
         let key: &NSString = CBAdvertisementDataServiceUUIDsKey;
         let dict = NSDictionary::from_retained_objects(
             &[key],
@@ -325,11 +329,11 @@ impl MacosApi {
             server: Mutex::new(None),
             phase: Mutex::new(Phase::Unknown),
             phase_cv: Condvar::new(),
-            pending_advert: Mutex::new(None),
+            gate: Mutex::new(AdvertGate::default()),
             centrals: Mutex::default(),
             manager: Mutex::new(None),
             tx_char: Mutex::new(None),
-            service_added: Mutex::new(false),
+            service_registered: Mutex::new(false),
         });
         let queue = DispatchQueue::new("app.swarm.btlink", None);
         let radio = Arc::new(Radio {
@@ -382,8 +386,18 @@ impl Default for MacosApi {
 impl BtLinkApi for MacosApi {
     fn start_advertising(&self, service_uuid: &str, _psm: u16) -> Result<(), BtError> {
         // This backend never publishes L2CAP: the PSM characteristic reads 0 (GATT only).
-        *self.shared.pending_advert.lock().unwrap() = Some(service_uuid.to_owned());
+        let go = self.shared.gate.lock().unwrap().want(service_uuid);
         self.ensure_manager();
+        if let Some(uuid) = go {
+            // The radio and service are already up (a restart): nothing will call us
+            // back, so start the advert ourselves on the radio's queue.
+            let shared = self.shared.clone();
+            self.queue.0.exec_sync(move || {
+                if let Some(m) = shared.manager.lock().unwrap().as_ref() {
+                    begin_advert(&m.0, &uuid);
+                }
+            });
+        }
         // Wait briefly for a definite answer. While the permission prompt is up the
         // state stays unknown; advertising then starts on its own once allowed.
         let guard = self.shared.phase.lock().unwrap();
@@ -394,7 +408,7 @@ impl BtLinkApi for MacosApi {
             .unwrap();
         match *guard {
             Phase::Blocked(why) => {
-                *self.shared.pending_advert.lock().unwrap() = None;
+                self.shared.gate.lock().unwrap().stop();
                 Err(BtError::Failed(why.into()))
             }
             _ => Ok(()),
@@ -402,7 +416,7 @@ impl BtLinkApi for MacosApi {
     }
 
     fn stop_advertising(&self) {
-        *self.shared.pending_advert.lock().unwrap() = None;
+        self.shared.gate.lock().unwrap().stop();
         let shared = self.shared.clone();
         self.queue.0.exec_sync(move || {
             if let Some(m) = shared.manager.lock().unwrap().as_ref() {
