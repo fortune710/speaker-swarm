@@ -17,6 +17,7 @@ export function RoomHeader({
   onMode,
   onCalibrate,
   onSkipCalib,
+  onSettings,
   isHost,
 }: {
   roomTitle: string;
@@ -31,6 +32,8 @@ export function RoomHeader({
   onMode: (mode: StageMode) => void;
   onCalibrate: () => void;
   onSkipCalib: () => void;
+  /** Opens Room settings (host only). */
+  onSettings?: () => void;
   isHost: boolean;
 }) {
   return (
@@ -56,6 +59,11 @@ export function RoomHeader({
             >
               Calibrate
             </Button>
+            {onSettings && (
+              <Button variant="ghost" size="sm" onClick={onSettings}>
+                Room settings
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={onSkipCalib}>
               Skip / manual
             </Button>

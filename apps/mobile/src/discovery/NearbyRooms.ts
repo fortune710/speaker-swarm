@@ -1,11 +1,13 @@
 import type { Timers } from "../playback/timers";
-import { cachedCodeForHash, parseAdvertUuid, resolveCodeFromHash } from "./ble";
+import { cachedCodeForHash, parseAdvert, resolveCodeFromHash, type AdvertMode } from "./ble";
 import type { BleRadio, BleSighting } from "./types";
 
 export interface NearbyRoom {
   code: string;
   rssi: number;
   lastSeenMs: number;
+  /** "bluetooth": join over the Bluetooth data link. "cloud": heard nearby, join over the internet. */
+  mode: AdvertMode;
 }
 
 export type UnavailableReason = "permission-denied" | "bluetooth-off" | "unsupported";
@@ -130,8 +132,9 @@ export class NearbyRooms {
   }
 
   private onSighting(s: BleSighting): void {
-    const hash = parseAdvertUuid(s.uuid);
-    if (hash === null) return;
+    const advert = parseAdvert(s.uuid);
+    if (advert === null) return;
+    const { hash, mode } = advert;
     const resolver = this.o.resolver ?? defaultResolver;
     let code = resolver.cached(hash);
     if (code === undefined) {
@@ -141,7 +144,7 @@ export class NearbyRooms {
       code = resolver.resolve(hash);
     }
     if (!code) return;
-    this.byCode.set(code, { code, rssi: s.rssi, lastSeenMs: this.o.now() });
+    this.byCode.set(code, { code, rssi: s.rssi, lastSeenMs: this.o.now(), mode });
     this.publishRooms();
   }
 

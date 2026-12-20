@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
 import { Screen } from "@/components/Screen";
@@ -8,17 +8,26 @@ import { isValidRoomCode, normalizeRoomCode } from "@swarm/core/protocol";
 import { useLanRooms } from "@/lan/useLanRooms";
 import { useLocalMode } from "@/lan/useLocalMode";
 import { useNearbyRooms } from "@/discovery/useNearbyRooms";
+import { buildNearby, canJoinNearby } from "@/discovery/unified";
+import type { NearbyRoom, NearbyTransport } from "@swarm/core/connection";
 import { parseJoinInput } from "@/lib/joinLink";
 import { useRoomContext } from "@/room/RoomProvider";
+
+/** Joining over the Bluetooth data link arrives with the phone transport; until then those rooms are listed but not joinable. */
+const BLUETOOTH_LINK_AVAILABLE = false;
 
 export default function JoinScreen() {
   const router = useRouter();
   const { state, join, joinLan } = useRoomContext();
   const [localOnly] = useLocalMode();
   const lanRooms = useLanRooms(localOnly);
+  const nearby = useNearbyRooms();
+  const rooms = useMemo(
+    () => buildNearby({ ble: nearby.rooms, lan: lanRooms, nowMs: Date.now(), internet: !localOnly }),
+    [nearby.rooms, lanRooms, localOnly],
+  );
   const [code, setCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
-  const nearby = useNearbyRooms();
 
   const connecting = state.status === "connecting";
   const joined = state.status === "joined";
@@ -42,6 +51,19 @@ export default function JoinScreen() {
     }
     setLocalError(null);
     await join(target);
+  }
+
+  async function joinNearby(room: NearbyRoom, route: NearbyTransport | null) {
+    if (connecting || joined || route === null) return;
+    setLocalError(null);
+    if (route === "lan") {
+      const lan = lanRooms.find((l) => l.code === room.code);
+      if (lan) await joinLan(lan);
+      return;
+    }
+    setCode(room.code);
+    const target = parseJoinInput(room.code);
+    if (target) await join(target);
   }
 
   const error = localError ?? (state.status === "error" ? state.error : undefined);
@@ -88,57 +110,30 @@ export default function JoinScreen() {
         </CardContent>
       </Card>
 
-      {lanRooms.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>On this Wi-Fi</CardTitle>
-            <CardDescription>Rooms found on your local network. These work with no internet.</CardDescription>
-          </CardHeader>
-          <CardContent className="gap-2">
-            {lanRooms.map((r) => (
-              <Button
-                key={`${r.host}:${r.port}`}
-                variant="secondary"
-                disabled={connecting || joined}
-                onPress={() => void joinLan(r)}
-                className="self-stretch"
-              >
-                {r.name ? `${r.name} · ${r.code}` : `Room ${r.code}`}
-              </Button>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
-
       <Card>
         <CardHeader>
           <CardTitle>Nearby rooms</CardTitle>
-          <CardDescription>
-            {nearby.status === "unavailable"
-              ? NEARBY_UNAVAILABLE[nearby.reason ?? "unsupported"]
-              : nearby.rooms.length === 0
-                ? "Looking for rooms hosted close to you…"
-                : "Closest first. Tap one to join."}
-          </CardDescription>
+          <CardDescription>{nearbyHint(nearby.status, nearby.reason, rooms.length)}</CardDescription>
         </CardHeader>
-        {nearby.rooms.length > 0 ? (
+        {rooms.length > 0 ? (
           <CardContent className="gap-2">
-            {nearby.rooms.map((r) => (
-              <Button
-                key={r.code}
-                variant="secondary"
-                disabled={connecting || joined}
-                onPress={() => {
-                  setCode(r.code);
-                  setLocalError(null);
-                  const target = parseJoinInput(r.code);
-                  if (target) void join(target);
-                }}
-                className="self-stretch"
-              >
-                {`Room ${r.code}`}
-              </Button>
-            ))}
+            {rooms.map((r) => {
+              const route = canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE });
+              return (
+                <Button
+                  key={r.code}
+                  variant="secondary"
+                  disabled={connecting || joined || route === null}
+                  onPress={() => void joinNearby(r, route)}
+                  className="self-stretch"
+                >
+                  {`${r.name ? `${r.name} · ${r.code}` : `Room ${r.code}`}  ${routeBadges(r.transports)}`}
+                </Button>
+              );
+            })}
+            {rooms.some((r) => canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE }) === null) ? (
+              <Text className="text-xs text-muted">Greyed-out rooms need the Bluetooth link, which this version cannot use yet.</Text>
+            ) : null}
           </CardContent>
         ) : null}
       </Card>
@@ -147,7 +142,18 @@ export default function JoinScreen() {
 }
 
 const NEARBY_UNAVAILABLE = {
-  "permission-denied": "Bluetooth access is off for Swarm. Enter the code or scan the QR instead.",
-  "bluetooth-off": "Turn Bluetooth on to see nearby rooms, or enter the code or scan the QR.",
-  unsupported: "This device can't look for nearby rooms. Enter the code or scan the QR.",
+  "permission-denied": "Bluetooth access is off for Swarm, so only rooms on your Wi-Fi are listed.",
+  "bluetooth-off": "Bluetooth is off, so only rooms on your Wi-Fi are listed.",
+  unsupported: "This device can't scan over Bluetooth, so only rooms on your Wi-Fi are listed.",
 } as const;
+
+function nearbyHint(status: string, reason: keyof typeof NEARBY_UNAVAILABLE | undefined, count: number): string {
+  if (count > 0) return "Closest first. Tap one to join.";
+  if (status === "unavailable") return `${NEARBY_UNAVAILABLE[reason ?? "unsupported"]} Or enter the code or scan the QR.`;
+  return "Looking for rooms on your Wi-Fi and over Bluetooth…";
+}
+
+const BADGE: Record<string, string> = { lan: "Wi-Fi", bluetooth: "Bluetooth", cloud: "Internet" };
+function routeBadges(transports: readonly string[]): string {
+  return transports.map((t) => `[${BADGE[t] ?? t}]`).join(" ");
+}

@@ -29,17 +29,17 @@ export default function SettingsScreen() {
     <Screen title="Settings" subtitle="Audio route, permissions and diagnostics.">
       <Card>
         <CardHeader>
-          <CardTitle>Local network</CardTitle>
+          <CardTitle>Nearby only</CardTitle>
           <CardDescription>
-            Only talk to devices on your Wi-Fi. Swarm will refuse any connection to the internet,
-            so a room works with no data at all.
+            Only join rooms close to you (your Wi-Fi or Bluetooth). Swarm will refuse any connection to
+            the internet, so a room works with no data at all.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Checkbox
             checked={localOnly}
             onCheckedChange={setLocalOnly}
-            label="Use local network only"
+            label="Only nearby rooms, no internet"
             description="Takes effect the next time you join or host."
           />
         </CardContent>
