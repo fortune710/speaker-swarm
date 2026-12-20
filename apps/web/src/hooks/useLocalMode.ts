@@ -11,9 +11,9 @@ import { getLanRelayStatus, startLanRelay, stopLanRelay } from "../lib/tauriBrid
 import { getSignalingClient } from "../signaling/SignalingClient";
 
 /** Start (or reuse) the relay; QR links use its LAN origin, signaling its loopback one. */
-async function startAndPoint(): Promise<void> {
+async function startAndPoint(mode: "lan" | "bluetooth" = "lan"): Promise<void> {
   const { origin, hostOrigin } = await startLanRelay();
-  setLocalModeState({ enabled: true, relayOrigin: origin });
+  setLocalModeState({ enabled: true, relayOrigin: origin, mode });
   getSignalingClient().setUrl(resolveSignalingUrl({ localMode: true, relayOrigin: hostOrigin, location }));
 }
 
@@ -61,14 +61,14 @@ export function useLocalMode() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
-  const setEnabled = useCallback(async (enable: boolean) => {
+  const setEnabled = useCallback(async (enable: boolean, mode: "lan" | "bluetooth" = "lan") => {
     setBusy(true);
     setError(undefined);
     try {
       await enqueue(async () => {
         await localModeReady();
         if (enable) {
-          await startAndPoint();
+          await startAndPoint(mode);
         } else {
           await stopLanRelay();
           resetLocalModeState();
@@ -90,8 +90,9 @@ export function useLocalMode() {
     try {
       return await enqueue(async () => {
         await localModeReady();
-        if (!getLocalModeState().enabled) return true;
-        await startAndPoint();
+        const cur = getLocalModeState();
+        if (!cur.enabled) return true;
+        await startAndPoint(cur.mode ?? "lan");
         setError(undefined);
         return true;
       });

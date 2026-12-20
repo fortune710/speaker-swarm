@@ -2,6 +2,8 @@
 export interface LocalModeState {
   enabled: boolean;
   relayOrigin?: string;
+  /** Which offline mode the relay serves. Absent means "lan" (the original behaviour). */
+  mode?: "lan" | "bluetooth";
 }
 
 const OFF: LocalModeState = { enabled: false };
