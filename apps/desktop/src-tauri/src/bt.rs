@@ -30,6 +30,10 @@ pub struct BtState {
     scanner: Mutex<Option<NearbyScanner>>,
     /// Read by capture each frame: produce the 64 kbps stream while a link is hosted.
     low_rate: Arc<AtomicBool>,
+    /// One start at a time: overlapping starts used to drop each other's advert.
+    starting: Mutex<()>,
+    /// Bumped by every stop, so a start that was in flight when a stop came in undoes itself.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 /// How long a Bluetooth sighting stays listed after the last advertisement.
@@ -42,6 +46,8 @@ impl BtState {
             host: Mutex::new(None),
             scanner: Mutex::new(None),
             low_rate: Arc::default(),
+            starting: Mutex::new(()),
+            generation: Default::default(),
         }
     }
 
@@ -68,7 +74,13 @@ impl BtState {
         code: &str,
         max_links: Option<usize>,
     ) -> Result<BtLinkInfo, String> {
-        self.stop_link();
+        let _one_at_a_time = self.starting.lock().unwrap();
+        // Replace the running host (if any) before advertising again: the OS backend has a
+        // single advert, and stopping an old host after the new one started cleared it.
+        if let Some(h) = self.host.lock().unwrap().take() {
+            h.stop();
+        }
+        let gen = self.generation.load(Ordering::SeqCst);
         let cfg = BtHostConfig {
             code: code.to_uppercase(),
             mode: AdvertMode::Bluetooth,
@@ -94,6 +106,11 @@ impl BtState {
             },
         )
         .map_err(|e| e.to_string())?;
+        if self.generation.load(Ordering::SeqCst) != gen {
+            // A stop arrived while we were starting: honour it.
+            host.stop();
+            return Ok(info);
+        }
         *self.host.lock().unwrap() = Some(host);
         self.low_rate.store(true, Ordering::SeqCst);
         Ok(info)
@@ -101,6 +118,7 @@ impl BtState {
 
     /// Idempotent. Stops advertising and the low-rate stream.
     pub fn stop_link(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(h) = self.host.lock().unwrap().take() {
             h.stop();
         }
@@ -285,6 +303,58 @@ mod tests {
         assert_eq!(api.advertising(), None);
         assert!(!st.link_running());
         assert!(!st.low_rate_enabled());
+        r.stop().await;
+    }
+
+    /// Seen on hardware: React's dev double-mount sends two starts a few ms apart. Each waited on
+    /// the radio, then the second replaced the first, and dropping the first stopped the advert
+    /// the second had just asked for. The room ran but was never advertised.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn overlapping_starts_leave_the_room_advertised() {
+        let api = MockBtLinkApi::new();
+        api.set_start_delay(Duration::from_millis(150));
+        let st = Arc::new(BtState::new(Arc::new(api.clone())));
+        let r = relay().await;
+        let rt = tokio::runtime::Handle::current();
+        let calls: Vec<_> = (0..2)
+            .map(|_| {
+                let (st, r, rt) = (st.clone(), r.clone(), rt.clone());
+                std::thread::spawn(move || {
+                    let _g = rt.enter();
+                    st.start_link(&r, "GU7C", None)
+                })
+            })
+            .collect();
+        for c in calls {
+            c.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            api.advertising().map(|(u, _)| u),
+            Some(advert_uuid("GU7C", AdvertMode::Bluetooth)),
+            "the room must still be advertised"
+        );
+        assert!(st.link_running());
+        st.stop_link();
+        r.stop().await;
+    }
+
+    /// Leaving the room while the radio is still coming up must not leave a link behind.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stop_during_a_start_wins() {
+        let api = MockBtLinkApi::new();
+        api.set_start_delay(Duration::from_millis(150));
+        let st = Arc::new(BtState::new(Arc::new(api.clone())));
+        let r = relay().await;
+        let (st2, r2, rt) = (st.clone(), r.clone(), tokio::runtime::Handle::current());
+        let t = std::thread::spawn(move || {
+            let _g = rt.enter();
+            st2.start_link(&r2, "GU7C", None)
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        st.stop_link();
+        t.join().unwrap().unwrap();
+        assert!(!st.link_running());
+        assert_eq!(api.advertising(), None);
         r.stop().await;
     }
 
