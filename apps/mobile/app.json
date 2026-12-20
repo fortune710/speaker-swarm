@@ -3,7 +3,7 @@
     "name": "Swarm",
     "slug": "swarm-speaker",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "swarmspeaker",
     "userInterfaceStyle": "dark",
@@ -11,9 +11,18 @@
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "app.speaker.swarm",
-      "supportsTablet": false,
+      "supportsTablet": true,
       "icon": "./assets/expo.icon",
       "infoPlist": {
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
         "NSBluetoothAlwaysUsageDescription": "Swarm uses Bluetooth only to find rooms hosted nearby. It never reads your devices or shares your name.",
         "NSBonjourServices": [
           "_swarmspeaker._tcp"
