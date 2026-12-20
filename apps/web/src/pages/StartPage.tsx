@@ -3,14 +3,18 @@ import { Link, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../brand/BrandLogo";
 import { Button } from "../components/ui/Button";
 import { useRoomContext } from "../hooks/RoomProvider";
-import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
-import { LocalModeToggle } from "../layout/LocalModeToggle";
+import { useConnectionMode } from "../hooks/useConnectionMode";
+import { localModeReady } from "../hooks/useLocalMode";
+import { RoomSettingsDialog } from "../layout/RoomSettings";
 import { getSignalingClient } from "../signaling/SignalingClient";
+
+const MODE_LABEL = { cloud: "Cloud", lan: "Local network", bluetooth: "Bluetooth" } as const;
 
 export function StartPage() {
   const { state, createRoom } = useRoomContext();
   const navigate = useNavigate();
-  const local = useLocalMode();
+  const local = useConnectionMode();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Held from the click until createRoom() takes over, so a second click
   // cannot send a second room.create while the relay is still starting.
   const [starting, setStarting] = useState(false);
@@ -75,7 +79,20 @@ export function StartPage() {
             Join room
           </Link>
         </div>
-        <LocalModeToggle enabled={local.enabled} onChange={(on) => void local.setEnabled(on)} disabled={local.busy || starting || state.status === "connecting"} />
+        <div className="mt-6 flex justify-center">
+          <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>
+            Room settings · {MODE_LABEL[local.mode]}
+          </Button>
+        </div>
+        <RoomSettingsDialog
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onSelect={(m) => void local.setMode(m)}
+          mode={local.mode}
+          platform={local.platform}
+          bluetoothAvailable={local.bluetoothAvailable}
+          busy={local.busy || starting || state.status === "connecting"}
+        />
         {local.error && <p className="mt-3 text-sm text-danger">{local.error}</p>}
         {state.error && (
           <p className="mt-6 text-sm text-danger">

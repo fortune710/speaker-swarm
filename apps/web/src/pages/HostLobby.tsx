@@ -9,7 +9,9 @@ import { Button } from "../components/ui/Button";
 import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
+import { useConnectionMode } from "../hooks/useConnectionMode";
 import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
+import { RoomSettingsDialog } from "../layout/RoomSettings";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import { usePlatform } from "../hooks/usePlatform";
 import { useTauriRuntime } from "../hooks/useTauriRuntime";
@@ -150,6 +152,8 @@ export function HostLobby() {
   const joinToken = session?.joinToken ?? "";
 
   const local = useLocalMode();
+  const connection = useConnectionMode();
+  const [roomSettingsOpen, setRoomSettingsOpen] = useState(false);
   const systemAudioLive = liveState.live && liveState.source === "system-audio";
   const osNow = useNowPlaying(canUseNowPlaying({ isTauri, os: hostOs }) && systemAudioLive);
   const footer = footerTrack({
@@ -829,6 +833,15 @@ export function HostLobby() {
             />
           ) : (
             <>
+              <RoomSettingsDialog
+                open={roomSettingsOpen}
+                onClose={() => setRoomSettingsOpen(false)}
+                onSelect={() => undefined}
+                mode={connection.mode}
+                platform={connection.platform}
+                bluetoothAvailable={connection.bluetoothAvailable}
+                live
+              />
               <div id="panel-room">
                 <RoomHeader
                   joinLink={joinDisplay}
@@ -842,6 +855,7 @@ export function HostLobby() {
                   onMode={applyMode}
                   onCalibrate={startCalibration}
                   onSkipCalib={placeManualGrid}
+                  onSettings={() => setRoomSettingsOpen(true)}
                   isHost={isHost}
                 />
               </div>
