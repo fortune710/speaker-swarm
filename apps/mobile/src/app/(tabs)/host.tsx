@@ -72,7 +72,7 @@ export default function HostScreen() {
             variant="secondary"
             className="self-stretch"
             disabled={!inviteLink}
-            onPress={() => inviteLink && void Share.share({ message: `Join my Swarm Speaker room ${session!.code}: ${inviteLink}` })}
+            onPress={() => inviteLink && void Share.share({ message: `Join my Swarm room ${session!.code}: ${inviteLink}` })}
           >
             Share invite
           </Button>

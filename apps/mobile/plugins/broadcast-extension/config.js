@@ -17,7 +17,7 @@ function extensionEntitlements() {
 function extensionInfoPlist() {
   return {
     CFBundleDevelopmentRegion: "$(DEVELOPMENT_LANGUAGE)",
-    CFBundleDisplayName: "Swarm Speaker audio",
+    CFBundleDisplayName: "Swarm audio",
     CFBundleExecutable: "$(EXECUTABLE_NAME)",
     CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
     CFBundleInfoDictionaryVersion: "6.0",

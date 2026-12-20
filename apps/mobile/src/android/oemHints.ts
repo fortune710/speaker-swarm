@@ -9,7 +9,7 @@ export interface OemHint {
 const GENERIC: OemHint = {
   vendor: "Android",
   url: "https://dontkillmyapp.com/",
-  steps: ["Open Settings → Apps → Swarm Speaker → Battery and choose Unrestricted."],
+  steps: ["Open Settings → Apps → Swarm → Battery and choose Unrestricted."],
 };
 
 const HINTS: Record<string, OemHint> = {
@@ -18,22 +18,22 @@ const HINTS: Record<string, OemHint> = {
     url: "https://dontkillmyapp.com/samsung",
     steps: [
       "Open Settings → Battery → Background usage limits.",
-      "Remove Swarm Speaker from Sleeping apps and Deep sleeping apps, and add it to Never sleeping apps.",
+      "Remove Swarm from Sleeping apps and Deep sleeping apps, and add it to Never sleeping apps.",
     ],
   },
   xiaomi: {
     vendor: "Xiaomi",
     url: "https://dontkillmyapp.com/xiaomi",
     steps: [
-      "Open Settings → Apps → Manage apps → Swarm Speaker → Battery saver and choose No restrictions.",
-      "Turn on Autostart for Swarm Speaker.",
+      "Open Settings → Apps → Manage apps → Swarm → Battery saver and choose No restrictions.",
+      "Turn on Autostart for Swarm.",
     ],
   },
   oppo: {
     vendor: "Oppo",
     url: "https://dontkillmyapp.com/oppo",
     steps: [
-      "Open Settings → Battery → More battery settings (or App battery management) → Swarm Speaker.",
+      "Open Settings → Battery → More battery settings (or App battery management) → Swarm.",
       "Allow background activity and auto-launch.",
     ],
   },
@@ -41,7 +41,7 @@ const HINTS: Record<string, OemHint> = {
     vendor: "OnePlus",
     url: "https://dontkillmyapp.com/oneplus",
     steps: [
-      "Open Settings → Battery → Battery optimization → Swarm Speaker and choose Don't optimize.",
+      "Open Settings → Battery → Battery optimization → Swarm and choose Don't optimize.",
       "Allow background activity under Advanced optimization.",
     ],
   },
@@ -49,7 +49,7 @@ const HINTS: Record<string, OemHint> = {
     vendor: "Huawei",
     url: "https://dontkillmyapp.com/huawei",
     steps: [
-      "Open Settings → Battery → App launch → Swarm Speaker and switch to Manage manually.",
+      "Open Settings → Battery → App launch → Swarm and switch to Manage manually.",
       "Turn on Auto-launch, Secondary launch and Run in background.",
     ],
   },
@@ -57,7 +57,7 @@ const HINTS: Record<string, OemHint> = {
     vendor: "Vivo",
     url: "https://dontkillmyapp.com/vivo",
     steps: [
-      "Open Settings → Battery → Background power consumption management → Swarm Speaker.",
+      "Open Settings → Battery → Background power consumption management → Swarm.",
       "Choose Allow high background power consumption.",
     ],
   },

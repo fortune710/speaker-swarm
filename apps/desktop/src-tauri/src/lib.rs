@@ -195,7 +195,7 @@ pub fn run() {
             lan_rooms
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Swarm Speaker desktop")
+        .expect("error while building Swarm desktop")
         .run(|app, event| {
             // Quitting the app closes the output streams, stops the relay and frees its ports.
             if let RunEvent::Exit = event {

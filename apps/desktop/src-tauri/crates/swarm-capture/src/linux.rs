@@ -118,7 +118,7 @@ impl<A: LinuxApi> CaptureBackend for LinuxBackend<A> {
             Some(id) => {
                 if !self.exclusion.allows(&Origin::Endpoint(id.clone())) {
                     return Err(CaptureError::Backend(format!(
-                        "{id} carries Swarm Speaker's own output; capturing it would create a feedback loop"
+                        "{id} carries Swarm's own output; capturing it would create a feedback loop"
                     )));
                 }
                 // Only output monitors are system audio: an input device id would record a

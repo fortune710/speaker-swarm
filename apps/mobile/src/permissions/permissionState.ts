@@ -43,6 +43,6 @@ export const PERMISSION_COPY: Record<PermissionKind, { title: string; reason: st
   notifications: {
     title: "Notifications",
     reason:
-      "Lets Swarm Speaker keep playing with the screen locked, and shows a notification so you can leave the room.",
+      "Lets Swarm keep playing with the screen locked, and shows a notification so you can leave the room.",
   },
 };

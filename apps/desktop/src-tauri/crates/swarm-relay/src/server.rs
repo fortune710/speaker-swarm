@@ -637,7 +637,7 @@ fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v
     let mut room = Room::new(
         display
             .clone()
-            .unwrap_or_else(|| "Swarm Speaker room".into()),
+            .unwrap_or_else(|| "Swarm room".into()),
     );
     let host = Client {
         node_id: rand_hex(8),

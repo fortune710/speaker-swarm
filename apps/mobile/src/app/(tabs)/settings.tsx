@@ -31,7 +31,7 @@ export default function SettingsScreen() {
         <CardHeader>
           <CardTitle>Local network</CardTitle>
           <CardDescription>
-            Only talk to devices on your Wi-Fi. Swarm Speaker will refuse any connection to the internet,
+            Only talk to devices on your Wi-Fi. Swarm will refuse any connection to the internet,
             so a room works with no data at all.
           </CardDescription>
         </CardHeader>
@@ -69,7 +69,7 @@ export default function SettingsScreen() {
       <Card>
         <CardHeader>
           <CardTitle>Permissions</CardTitle>
-          <CardDescription>What Swarm Speaker can use, and why.</CardDescription>
+          <CardDescription>What Swarm can use, and why.</CardDescription>
         </CardHeader>
         <CardContent className="gap-5">
           {(["microphone", "camera", "notifications"] as PermissionKind[]).map((kind) => (

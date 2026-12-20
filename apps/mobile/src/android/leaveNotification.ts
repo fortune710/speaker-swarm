@@ -91,7 +91,7 @@ export function createLeaveNotification(opts: LeaveNotificationOptions): LeaveNo
         if (mine !== epoch) return "failed";
         const scheduled = await api.scheduleNotificationAsync({
           content: {
-            title: "Swarm Speaker",
+            title: "Swarm",
             body: `Connected to room ${roomCode}`,
             sticky: true,
             autoDismiss: false,

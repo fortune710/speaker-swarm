@@ -1,4 +1,4 @@
-//! Embedded LAN relay for the Swarm Speaker desktop app (DEF-223) and mDNS
+//! Embedded LAN relay for the Swarm desktop app (DEF-223) and mDNS
 //! room discovery / local-only mode (DEF-224).
 //!
 //! Pure Rust, no Tauri dependency, so it is tested in CI without a webview.

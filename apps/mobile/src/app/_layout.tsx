@@ -10,7 +10,7 @@ import { Uniwind } from "uniwind";
 import { configureAudioSession } from "@/audio/session";
 import { RoomProvider } from "@/room/RoomProvider";
 
-// Swarm Speaker is dark-only (see DESIGN.md).
+// Swarm is dark-only (see DESIGN.md).
 const theme = {
   ...DarkTheme,
   colors: {

@@ -142,10 +142,10 @@ describe("ExpoAudioBackend mapping", () => {
   test("lock screen: set and clear", async () => {
     const b = new ExpoAudioBackend();
     await b.load("u");
-    b.setLockScreen({ title: "Room ABCD", artist: "Swarm Speaker", isLiveStream: true });
+    b.setLockScreen({ title: "Room ABCD", artist: "Swarm", isLiveStream: true });
     const set = players[0]?.calls.find((c) => c.method === "setActiveForLockScreen");
     expect(set?.args[0]).toBe(true);
-    expect(set?.args[1]).toEqual({ title: "Room ABCD", artist: "Swarm Speaker" });
+    expect(set?.args[1]).toEqual({ title: "Room ABCD", artist: "Swarm" });
     expect(set?.args[2]).toMatchObject({ isLiveStream: true });
     b.setLockScreen(null);
     expect(players[0]?.calls.some((c) => c.method === "clearLockScreenControls")).toBe(true);

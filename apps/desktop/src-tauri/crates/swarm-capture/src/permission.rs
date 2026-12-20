@@ -51,22 +51,22 @@ impl PermissionFlow {
     fn prompt(&self, kind: PermissionState) -> Prompt {
         let (title, lead) = match kind {
             PermissionState::NotDetermined => (
-                "Swarm Speaker needs access to system audio",
-                "To share what your computer is playing, Swarm Speaker needs permission to record system audio.",
+                "Swarm needs access to system audio",
+                "To share what your computer is playing, Swarm needs permission to record system audio.",
             ),
             PermissionState::Revoked => (
                 "System audio access was turned off",
                 "Capture stopped because the permission was removed.",
             ),
             _ => (
-                "Allow Swarm Speaker to capture system audio",
-                "Swarm Speaker can't record your computer's audio without permission.",
+                "Allow Swarm to capture system audio",
+                "Swarm can't record your computer's audio without permission.",
             ),
         };
         Prompt {
             title: title.to_string(),
             body: format!(
-                "{lead} Open {} and turn on Swarm Speaker. Capture begins automatically as soon as you do.",
+                "{lead} Open {} and turn on Swarm. Capture begins automatically as soon as you do.",
                 self.settings_name
             ),
             action_label: if self.deep_link.is_some() { "Open Settings" } else { "OK" }.to_string(),

@@ -147,7 +147,7 @@ export default function JoinScreen() {
 }
 
 const NEARBY_UNAVAILABLE = {
-  "permission-denied": "Bluetooth access is off for Swarm Speaker. Enter the code or scan the QR instead.",
+  "permission-denied": "Bluetooth access is off for Swarm. Enter the code or scan the QR instead.",
   "bluetooth-off": "Turn Bluetooth on to see nearby rooms, or enter the code or scan the QR.",
   unsupported: "This device can't look for nearby rooms. Enter the code or scan the QR.",
 } as const;

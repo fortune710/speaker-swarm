@@ -19,7 +19,7 @@
 
   :root {
     @variant dark {
-      /* Swarm Speaker palette (DESIGN.md), mapped onto the beUI token names. */
+      /* Swarm palette (DESIGN.md), mapped onto the beUI token names. */
       --color-background: #121212;
       --color-surface: #1f1f1f;
       --color-foreground: #ffffff;
