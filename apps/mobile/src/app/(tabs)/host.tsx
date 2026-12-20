@@ -1,12 +1,16 @@
 import * as DocumentPicker from "expo-document-picker";
 import { useState } from "react";
-import { Platform, Share, Text, View } from "react-native";
+import { Platform, Share, Text, View, useWindowDimensions } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Checkbox } from "@/components/ui";
 import { nativeHost } from "../../../modules/swarm-audio";
 import { useHostState } from "@/host/useHostState";
+import { transportSummary } from "@/host/hostSummary";
+import { INITIAL_SURROUND, TabletHost } from "@/host/tablet/TabletHost";
+import type { SurroundUi } from "@/host/tablet/panels";
+import { isTablet } from "@/layout/breakpoints";
 import { spotifyAvailable, useSpotifyConnection } from "@/nowplaying/spotifyConnect";
 import { useRoomContext } from "@/room/RoomProvider";
 
@@ -18,9 +22,11 @@ const PRESETS = [
 ] as const;
 
 export default function HostScreen() {
-  const { state, host, nowPlaying, inviteLink, startCalibration, createRoom, leave } = useRoomContext();
+  const { state, host, nowPlaying, inviteLink, startCalibration, calibration, createRoom, leave } = useRoomContext();
+  const { width } = useWindowDimensions();
   const hs = useHostState(host);
   const [surround, setSurround] = useState(false);
+  const [tabletSurround, setTabletSurround] = useState<SurroundUi>(INITIAL_SURROUND);
   const spotify = useSpotifyConnection();
   const ios = Platform.OS === "ios";
   const session = state.session;
@@ -55,6 +61,82 @@ export default function HostScreen() {
   }
 
   const nodeCount = state.nodes.length;
+
+  const sourceControls = (
+    <>
+          <Button onPress={() => void pickFile()} className="self-stretch">
+            Play a local file
+          </Button>
+          {hs.source === "file" ? (
+            <Button variant="outline" onPress={hs.playing ? () => host!.pause() : () => host!.resume()} className="self-stretch">
+              {hs.playing ? "Pause" : "Resume"}
+            </Button>
+          ) : null}
+          <Button
+            variant={hs.live ? "outline" : "secondary"}
+            onPress={() => void (hs.live ? host!.stop() : host!.startSystemAudio())}
+            className="self-stretch"
+          >
+            {hs.live ? "Stop sharing phone audio" : "Share phone audio"}
+          </Button>
+          {hs.live && nativeHost && !nativeHost.nowPlayingAccessGranted() ? (
+            <Button variant="outline" onPress={() => nativeHost?.nowPlayingOpenAccessSettings()} className="self-stretch">
+              {ios ? "Show what's playing (Apple Music access)" : "Show what's playing (needs Notification Access)"}
+            </Button>
+          ) : null}
+          {hs.live && ios && spotifyAvailable ? (
+            <Button variant="outline" onPress={() => void (spotify.connected ? spotify.disconnect() : spotify.connect())} disabled={!spotify.ready} className="self-stretch">
+              {spotify.connected ? "Disconnect Spotify" : "Connect Spotify to show its track"}
+            </Button>
+          ) : null}
+          {spotify.error ? <Text className="text-sm text-destructive">{spotify.error}</Text> : null}
+          {hs.warning ? <Text className="text-sm text-muted">{hs.warning}</Text> : null}
+          {hs.error ? <Text className="text-sm text-destructive">{hs.error}</Text> : null}
+    </>
+  );
+
+  if (isTablet(width)) {
+    return (
+      <TabletHost
+        code={session!.code}
+        inviteLink={inviteLink}
+        nodes={state.nodes}
+        selfId={session!.nodeId}
+        skewMs={state.playback.skewMs}
+        calibration={calibration}
+        summary={transportSummary(hs, nowPlaying)}
+        live={hs.live}
+        delayMs={hs.playoutDelayMs}
+        surround={tabletSurround}
+        onSurround={(patch) => {
+          setTabletSurround((cur) => ({ ...cur, ...patch }));
+          host!.setSurround(patch);
+        }}
+        onCalibrate={startCalibration}
+        onPlayPause={() => (hs.playing ? host!.pause() : host!.resume())}
+        onDelay={(d) => host!.setDelay(hs.playoutDelayMs + d)}
+        onLeave={leave}
+        sources={<View className="gap-2">{sourceControls}</View>}
+        nowPlaying={
+          nowPlaying ? (
+        <Card variant="muted">
+          <CardHeader>
+            <CardTitle>{nowPlaying.title || "Unknown track"}</CardTitle>
+            <CardDescription>
+              {[nowPlaying.artist, nowPlaying.album, nowPlaying.sourceApp].filter(Boolean).join(" · ")}
+              {nowPlaying.playing ? "" : " · paused"}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="text-xs text-muted">
+            <Text className="text-xs text-muted">Only shown here. It is never sent to the room.</Text>
+          </CardContent>
+        </Card>
+          ) : null
+        }
+      />
+    );
+  }
+
   return (
     <Screen title={`Room ${session!.code}`} subtitle={`${nodeCount} ${nodeCount === 1 ? "speaker" : "speakers"} connected.`}>
       <Card>
@@ -91,34 +173,7 @@ export default function HostScreen() {
           </CardDescription>
         </CardHeader>
         <CardContent className="gap-2">
-          <Button onPress={() => void pickFile()} className="self-stretch">
-            Play a local file
-          </Button>
-          {hs.source === "file" ? (
-            <Button variant="outline" onPress={hs.playing ? () => host!.pause() : () => host!.resume()} className="self-stretch">
-              {hs.playing ? "Pause" : "Resume"}
-            </Button>
-          ) : null}
-          <Button
-            variant={hs.live ? "outline" : "secondary"}
-            onPress={() => void (hs.live ? host!.stop() : host!.startSystemAudio())}
-            className="self-stretch"
-          >
-            {hs.live ? "Stop sharing phone audio" : "Share phone audio"}
-          </Button>
-          {hs.live && nativeHost && !nativeHost.nowPlayingAccessGranted() ? (
-            <Button variant="outline" onPress={() => nativeHost?.nowPlayingOpenAccessSettings()} className="self-stretch">
-              {ios ? "Show what's playing (Apple Music access)" : "Show what's playing (needs Notification Access)"}
-            </Button>
-          ) : null}
-          {hs.live && ios && spotifyAvailable ? (
-            <Button variant="outline" onPress={() => void (spotify.connected ? spotify.disconnect() : spotify.connect())} disabled={!spotify.ready} className="self-stretch">
-              {spotify.connected ? "Disconnect Spotify" : "Connect Spotify to show its track"}
-            </Button>
-          ) : null}
-          {spotify.error ? <Text className="text-sm text-destructive">{spotify.error}</Text> : null}
-          {hs.warning ? <Text className="text-sm text-muted">{hs.warning}</Text> : null}
-          {hs.error ? <Text className="text-sm text-destructive">{hs.error}</Text> : null}
+          {sourceControls}
         </CardContent>
       </Card>
 
