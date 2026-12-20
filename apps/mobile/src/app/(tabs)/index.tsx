@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
+import { nativeBleLink } from "../../../modules/swarm-audio";
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 import { isValidRoomCode, normalizeRoomCode } from "@swarm/core/protocol";
@@ -13,12 +14,12 @@ import type { NearbyRoom, NearbyTransport } from "@swarm/core/connection";
 import { parseJoinInput } from "@/lib/joinLink";
 import { useRoomContext } from "@/room/RoomProvider";
 
-/** Joining over the Bluetooth data link arrives with the phone transport; until then those rooms are listed but not joinable. */
-const BLUETOOTH_LINK_AVAILABLE = false;
+/** Bluetooth-mode rooms can be joined only on a build that includes the native Bluetooth link. */
+const BLUETOOTH_LINK_AVAILABLE = nativeBleLink !== null;
 
 export default function JoinScreen() {
   const router = useRouter();
-  const { state, join, joinLan } = useRoomContext();
+  const { state, join, joinLan, joinBluetooth } = useRoomContext();
   const [localOnly] = useLocalMode();
   const lanRooms = useLanRooms(localOnly);
   const nearby = useNearbyRooms();
@@ -59,6 +60,10 @@ export default function JoinScreen() {
     if (route === "lan") {
       const lan = lanRooms.find((l) => l.code === room.code);
       if (lan) await joinLan(lan);
+      return;
+    }
+    if (route === "bluetooth") {
+      await joinBluetooth(room.code);
       return;
     }
     setCode(room.code);
@@ -132,7 +137,7 @@ export default function JoinScreen() {
               );
             })}
             {rooms.some((r) => canJoinNearby(r, { internet: !localOnly, bluetoothLink: BLUETOOTH_LINK_AVAILABLE }) === null) ? (
-              <Text className="text-xs text-muted">Greyed-out rooms need the Bluetooth link, which this version cannot use yet.</Text>
+              <Text className="text-xs text-muted">Greyed-out rooms need the Bluetooth link, which this build does not include.</Text>
             ) : null}
           </CardContent>
         ) : null}

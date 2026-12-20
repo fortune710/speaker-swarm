@@ -85,6 +85,10 @@ export interface SwarmAudioEvents {
   engineError: EngineError;
   playerStatus: NativePlayerStatus;
   bleSighting: { uuid: string; rssi: number };
+  bleLinkOpen: Record<string, never>;
+  /** A chunk of the Bluetooth link's byte stream, base64. */
+  bleLinkData: { data: string };
+  bleLinkClose: { reason?: string };
   lanFound: { fullname: string; host: string; port: number; txt: Record<string, string> };
   lanLost: { fullname: string };
   /** A 20 ms PCM16 stereo capture frame, base64 (events cannot carry binary). */

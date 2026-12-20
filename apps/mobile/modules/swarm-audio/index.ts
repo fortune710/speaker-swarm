@@ -107,6 +107,25 @@ export const nativeBle: {
       }
     : null;
 
+/** Native Bluetooth LE data link (ADR 0005); null on a binary built without it. */
+export const nativeBleLink: {
+  open(code: string): void;
+  write(base64: string): void;
+  close(): void;
+  onOpen(l: () => void): () => void;
+  onData(l: (base64: string) => void): () => void;
+  onClose(l: (reason?: string) => void): () => void;
+} | null = SwarmAudioModule.bleLinkOpen
+  ? {
+      open: (c) => SwarmAudioModule.bleLinkOpen!(c),
+      write: (b) => SwarmAudioModule.bleLinkWrite!(b),
+      close: () => SwarmAudioModule.bleLinkClose!(),
+      onOpen: (l) => onSwarmAudio("bleLinkOpen", () => l()),
+      onData: (l) => onSwarmAudio("bleLinkData", (p) => l(p.data)),
+      onClose: (l) => onSwarmAudio("bleLinkClose", (p) => l(p.reason)),
+    }
+  : null;
+
 /** Native LAN discovery and certificate pinning; null on a binary built without it. */
 export const nativeLan: {
   browseStart(): void;
