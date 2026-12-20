@@ -1,7 +1,9 @@
 //! Room state for the single room a LAN relay hosts. Pure bookkeeping: no
 //! I/O beyond pushing messages onto per-connection channels.
 
-use axum::extract::ws::Message;
+use crate::audio::{audio_class, AudioClass};
+use crate::link::LinkKind;
+use crate::link::LinkMessage as Message;
 use rand::Rng;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -108,6 +110,7 @@ pub struct Client {
     pub resume_token: String,
     pub conn_id: u64,
     pub tx: Tx,
+    pub kind: LinkKind,
 }
 
 struct Pending {
@@ -210,9 +213,19 @@ impl Room {
         }
     }
 
+    /// Audio goes to the links that want that stream: the normal one to
+    /// WebSocket links, the 64 kbps one to Bluetooth links. Other binary frames
+    /// reach everyone.
     pub fn broadcast_binary(&self, data: &[u8], except: Option<&str>) {
+        let class = audio_class(data);
         for c in self.clients.values() {
-            if Some(c.node_id.as_str()) != except {
+            let wanted = matches!(
+                (class, c.kind),
+                (AudioClass::Other, _)
+                    | (AudioClass::Normal, LinkKind::WebSocket)
+                    | (AudioClass::LowRate, LinkKind::Bluetooth)
+            );
+            if wanted && Some(c.node_id.as_str()) != except {
                 let _ = c.tx.send(Message::Binary(data.to_vec()));
             }
         }
@@ -267,7 +280,7 @@ impl Room {
             .map(|c| c.node_id.clone())
         {
             let old = self.clients.remove(&id)?;
-            let _ = old.tx.send(Message::Close(None));
+            let _ = old.tx.send(Message::Close);
             return Some(Resumed {
                 node_id: old.node_id,
                 role: old.role,
@@ -296,6 +309,7 @@ mod tests {
             resume_token: format!("tok-{n}"),
             conn_id: 1,
             tx,
+            kind: LinkKind::WebSocket,
         }
     }
 

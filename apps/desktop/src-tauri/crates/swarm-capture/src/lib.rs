@@ -24,6 +24,7 @@ pub mod packetizer;
 pub mod permission;
 pub mod platform;
 pub mod session;
+pub mod streams;
 pub mod win;
 pub mod win_format;
 #[cfg(windows)]
