@@ -18,6 +18,7 @@ export function RoomHeader({
   onCalibrate,
   onSkipCalib,
   onSettings,
+  onCloseRoom,
   isHost,
 }: {
   roomTitle: string;
@@ -34,6 +35,8 @@ export function RoomHeader({
   onSkipCalib: () => void;
   /** Opens Room settings (host only). */
   onSettings?: () => void;
+  /** Asks to end the room (host only). */
+  onCloseRoom?: () => void;
   isHost: boolean;
 }) {
   return (
@@ -67,6 +70,11 @@ export function RoomHeader({
             <Button variant="ghost" size="sm" onClick={onSkipCalib}>
               Skip / manual
             </Button>
+            {onCloseRoom && (
+              <Button variant="ghost" size="sm" onClick={onCloseRoom}>
+                Close room
+              </Button>
+            )}
           </>
         )}
       </div>

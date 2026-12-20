@@ -13,6 +13,7 @@ import { useConnectionMode } from "../hooks/useConnectionMode";
 import { btLinkStart, btLinkStop } from "../lib/tauriBridge";
 import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
 import { RoomSettingsDialog } from "../layout/RoomSettings";
+import { CloseRoomDialog } from "../layout/CloseRoomDialog";
 import { useNowPlaying } from "../hooks/useNowPlaying";
 import { usePlatform } from "../hooks/usePlatform";
 import { useTauriRuntime } from "../hooks/useTauriRuntime";
@@ -91,6 +92,7 @@ export function HostLobby() {
     createRoom,
     markThrowGesture,
     setLocalizationError,
+    leave,
   } = useRoomContext();
   const [copied, setCopied] = useState(false);
   const liveRef = useRef<LiveHostSession | null>(null);
@@ -155,6 +157,7 @@ export function HostLobby() {
   const local = useLocalMode();
   const connection = useConnectionMode();
   const [roomSettingsOpen, setRoomSettingsOpen] = useState(false);
+  const [closeRoomOpen, setCloseRoomOpen] = useState(false);
   // A Bluetooth-mode room is also served over the Bluetooth link while it runs.
   useEffect(() => {
     if (connection.mode !== "bluetooth" || !code) return;
@@ -698,6 +701,13 @@ export function HostLobby() {
   ];
 
   const liveCount = state.nodes.filter((n) => n.connected !== false).length;
+
+  /** Ends the room for everyone and returns to the start page. */
+  const closeRoom = () => {
+    liveRef.current?.stop();
+    leave();
+    navigate("/", { replace: true });
+  };
   const btBridges = countBluetoothBridges(state.nodes, state.latencyByNode);
   const skewValues = Object.values(state.latencyByNode);
   const skewReadout =
@@ -848,6 +858,19 @@ export function HostLobby() {
                 platform={connection.platform}
                 bluetoothAvailable={connection.bluetoothAvailable}
                 live
+                onCloseRoom={() => {
+                  setRoomSettingsOpen(false);
+                  setCloseRoomOpen(true);
+                }}
+              />
+              <CloseRoomDialog
+                open={closeRoomOpen}
+                others={Math.max(0, liveCount - 1)}
+                onCancel={() => setCloseRoomOpen(false)}
+                onConfirm={() => {
+                  setCloseRoomOpen(false);
+                  closeRoom();
+                }}
               />
               <div id="panel-room">
                 <RoomHeader
@@ -863,6 +886,7 @@ export function HostLobby() {
                   onCalibrate={startCalibration}
                   onSkipCalib={placeManualGrid}
                   onSettings={() => setRoomSettingsOpen(true)}
+                  onCloseRoom={() => setCloseRoomOpen(true)}
                   isHost={isHost}
                 />
               </div>
