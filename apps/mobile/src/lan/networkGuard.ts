@@ -36,6 +36,8 @@ export class NetworkGuard {
 
   checkUrl(url: string): void {
     if (!this.restricted) return;
+    // A Bluetooth link never touches the internet.
+    if (/^ble:\/\//i.test(url)) return;
     let host: string;
     try {
       host = new URL(url).hostname;

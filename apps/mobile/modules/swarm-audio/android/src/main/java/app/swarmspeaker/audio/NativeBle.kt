@@ -14,7 +14,8 @@ import java.util.UUID
 
 /**
  * Nearby-room discovery. A host advertises one 128-bit service UUID (fixed Swarm prefix plus a
- * hash of the room code); a joiner scans for UUIDs with that prefix, using a masked UUID filter.
+ * hash of the room code); a joiner scans for UUIDs with that prefix, using a masked UUID filter. The mask accepts both
+ * modes: `...8000-0000` (cloud/LAN room) and `...8000-0001` (Bluetooth-link room).
  * No name, id or user data is sent. TODO(device check): BLUETOOTH_SCAN needs the neverForLocation
  * manifest flag (config plugin) or Android 12+ may require location permission to deliver results.
  */
@@ -34,7 +35,7 @@ class NativeBle(context: Context, private val onSighting: (Map<String, Any>) -> 
     scanStop()
     val filter = ScanFilter.Builder()
       .setServiceUuid(ParcelUuid(UUID.fromString("5357524d-5350-4b52-8000-000000000000")),
-        ParcelUuid(UUID.fromString("ffffffff-ffff-ffff-ffff-ffff00000000")))
+        ParcelUuid(UUID.fromString("ffffffff-ffff-ffff-ffff-fff000000000")))
       .build()
     val cb = object : ScanCallback() {
       override fun onScanResult(callbackType: Int, result: ScanResult) {

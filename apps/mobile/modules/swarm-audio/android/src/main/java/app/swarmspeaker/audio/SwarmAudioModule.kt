@@ -34,6 +34,18 @@ class SwarmAudioModule : Module() {
     ).also { lan = it }
   }
 
+  private var bleLink: NativeBleLink? = null
+
+  private fun ensureBleLink(): NativeBleLink? {
+    val context = appContext.reactContext ?: return null
+    return bleLink ?: NativeBleLink(
+      context,
+      { sendEvent("bleLinkOpen", emptyMap<String, Any>()) },
+      { d -> sendEvent("bleLinkData", mapOf("data" to android.util.Base64.encodeToString(d, android.util.Base64.NO_WRAP))) },
+      { r -> sendEvent("bleLinkClose", if (r == null) emptyMap<String, Any>() else mapOf("reason" to r)) },
+    ).also { bleLink = it }
+  }
+
   private fun ensureBle(): NativeBle? {
     val context = appContext.reactContext ?: return null
     return ble ?: NativeBle(context) { s -> sendEvent("bleSighting", s) }.also { ble = it }
@@ -66,7 +78,7 @@ class SwarmAudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost", "captureData", "captureState", "captureWarning", "captureError")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "bleLinkOpen", "bleLinkData", "bleLinkClose", "lanFound", "lanLost", "captureData", "captureState", "captureWarning", "captureError")
 
     // Route changes (P3-07): Bluetooth speaker connecting or disconnecting, headphones, etc.
     OnStartObserving {
@@ -146,6 +158,9 @@ class SwarmAudioModule : Module() {
     Function("bleScanStop") { ble?.scanStop() }
     Function("bleAdvertiseStart") { uuid: String -> ensureBle()?.advertiseStart(uuid) }
     Function("bleAdvertiseStop") { ble?.advertiseStop() }
+    Function("bleLinkOpen") { code: String -> ensureBleLink()?.open(code) }
+    Function("bleLinkWrite") { b64: String -> bleLink?.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT)) }
+    Function("bleLinkClose") { bleLink?.close() }
 
     // Raw mic for calibration (P3-06). RECORD_AUDIO is requested from JS before this is called.
     AsyncFunction("micStart") {

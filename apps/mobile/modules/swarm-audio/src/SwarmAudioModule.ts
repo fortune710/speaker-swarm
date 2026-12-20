@@ -44,6 +44,13 @@ declare class SwarmAudioModule extends NativeModule<SwarmAudioNativeEvents> {
   bleAdvertiseStart?(serviceUuid: string): void;
   bleAdvertiseStop?(): void;
 
+  // Bluetooth LE data link (ADR 0005). Absent on older binaries.
+  /** Find the Bluetooth-mode room with this code, connect and open its channel (L2CAP, else GATT). */
+  bleLinkOpen?(code: string): void;
+  /** One encoded frame, base64; the native side splits it across the MTU. */
+  bleLinkWrite?(base64: string): void;
+  bleLinkClose?(): void;
+
   // LAN discovery and local-only mode (P3-10). Absent on older binaries.
   lanBrowseStart?(): void;
   lanBrowseStop?(): void;

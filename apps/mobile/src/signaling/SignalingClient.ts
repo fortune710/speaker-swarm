@@ -19,7 +19,21 @@ type OutboundMessage = ClientMessage extends infer M
     : never
   : never;
 
+/** The slice of WebSocket that SignalingClient uses, so another transport (Bluetooth) can stand in. */
+export interface SocketLike {
+  readyState: number;
+  binaryType: string;
+  onopen: (() => void) | null;
+  onclose: (() => void) | null;
+  onerror: (() => void) | null;
+  onmessage: ((ev: { data: string | ArrayBuffer }) => void) | null;
+  send(data: string | ArrayBuffer | ArrayBufferView): void;
+  close(): void;
+}
+
 export interface SignalingClientOptions {
+  /** Opens the socket for a URL. Defaults to a WebSocket; a `ble://` URL needs the Bluetooth one. */
+  socketFactory?: (url: string) => SocketLike;
   url?: string;
   maxBackoffMs?: number;
   /** After this many failed attempts the pending initial connect() rejects. Recovery of an established session retries indefinitely. */
@@ -36,7 +50,8 @@ export interface SignalingClientOptions {
  * (location-derived URL). Binary live-stream frames use `onBinary` / `sendBinary`.
  */
 export class SignalingClient {
-  private ws: WebSocket | null = null;
+  private ws: SocketLike | null = null;
+  private socketFactory: (url: string) => SocketLike;
   private url: string | undefined;
   private readonly maxBackoffMs: number;
   private readonly maxConnectAttempts: number;
@@ -60,6 +75,12 @@ export class SignalingClient {
     this.maxConnectAttempts = opts.maxConnectAttempts ?? 4;
     this.guard = opts.guard;
     this.prepare = opts.prepare;
+    this.socketFactory = opts.socketFactory ?? ((u) => new WebSocket(u) as unknown as SocketLike);
+  }
+
+  /** Use another transport (for example Bluetooth) for the next socket. Null restores the WebSocket. */
+  setSocketFactory(f: ((url: string) => SocketLike) | null): void {
+    this.socketFactory = f ?? ((u) => new WebSocket(u) as unknown as SocketLike);
   }
 
   /** Switch local-only mode on or off for the next connection. */
@@ -139,7 +160,7 @@ export class SignalingClient {
   }
 
   private openChecked(url: string): void {
-    const ws = new WebSocket(url);
+    const ws = this.socketFactory(url);
     // Frames must arrive as ArrayBuffers; the React Native default would hand back Blobs.
     ws.binaryType = "arraybuffer";
     this.ws = ws;

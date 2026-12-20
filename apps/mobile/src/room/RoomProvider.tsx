@@ -26,7 +26,9 @@ import {
   signalingUrlForOrigin,
 } from "@/lib/joinLink";
 import { acceptCreated, acceptJoined, errorRetiresPending, PendingOp } from "./pendingOp";
-import { nativeLan, syncLocksNative, type NowPlaying } from "../../modules/swarm-audio";
+import { nativeBleLink, nativeLan, syncLocksNative, type NowPlaying } from "../../modules/swarm-audio";
+import { BleSocket } from "@/ble/BleSocket";
+import { createBleLink } from "@/ble/createBleLink";
 import { createLanPrepare, lanSignalingUrl, type LanRoom } from "@/lan/lan";
 import { localMode } from "@/lan/localModeStore";
 import { startHostCalibration } from "@/calibration/startHostCalibration";
@@ -61,6 +63,8 @@ interface RoomApi {
   leave: () => void;
   /** Join a room found on the local network (no internet needed). */
   joinLan: (room: LanRoom) => Promise<void>;
+  /** Join a Bluetooth-mode room by its code over the Bluetooth data link. */
+  joinBluetooth: (code: string) => Promise<void>;
   /** The host's source controller; null until this device has created a room. */
   host: HostSession | null;
   /** What the OS is playing, while the host is on system audio. Local only, never sent. */
@@ -435,10 +439,16 @@ export function RoomProvider({ children }: PropsWithChildren) {
     return () => sub.remove();
   }, [state.status]);
 
-  const join = useCallback(async (target: JoinTarget) => {
+  const join = useCallback(async (target: JoinTarget, opts?: { keepTransport?: boolean }) => {
     const client = clientRef.current;
     dispatch({ type: "connecting" });
     sessionRef.current = undefined;
+    if (!opts?.keepTransport) {
+      // Back to WebSockets, and off a Bluetooth address left over from an earlier join.
+      client.setSocketFactory(null);
+      const fallback = defaultSignalingUrl();
+      if (client.getUrl()?.startsWith("ble://") && !target.origin && fallback) client.setUrl(fallback);
+    }
 
     // setUrl() closes the old socket, whose disconnect handler cancels any pending op, so begin after it.
     if (target.origin) client.setUrl(signalingUrlForOrigin(target.origin));
@@ -481,6 +491,22 @@ export function RoomProvider({ children }: PropsWithChildren) {
       );
       client.setUrl(lanSignalingUrl(room));
       await join({ code: room.code });
+    },
+    [join],
+  );
+
+  const joinBluetooth = useCallback(
+    async (code: string) => {
+      const client = clientRef.current;
+      const port = createBleLink(nativeBleLink);
+      if (!port) {
+        dispatch({ type: "failed", error: "This build cannot use the Bluetooth link." });
+        return;
+      }
+      client.setPrepare(undefined);
+      client.setSocketFactory((url) => new BleSocket(url, port));
+      client.setUrl(`ble://${code}`);
+      await join({ code }, { keepTransport: true });
     },
     [join],
   );
@@ -555,8 +581,8 @@ export function RoomProvider({ children }: PropsWithChildren) {
   const resumePlayback = useCallback(() => playbackRef.current?.resync(), []);
 
   const api = useMemo(
-    () => ({ state, calibration, host, nowPlaying, inviteLink, startCalibration, join, joinLan, createRoom, leave, resumePlayback }),
-    [state, calibration, host, nowPlaying, inviteLink, startCalibration, join, joinLan, createRoom, leave, resumePlayback],
+    () => ({ state, calibration, host, nowPlaying, inviteLink, startCalibration, join, joinLan, joinBluetooth, createRoom, leave, resumePlayback }),
+    [state, calibration, host, nowPlaying, inviteLink, startCalibration, join, joinLan, joinBluetooth, createRoom, leave, resumePlayback],
   );
   return <RoomContext.Provider value={api}>{children}</RoomContext.Provider>;
 }

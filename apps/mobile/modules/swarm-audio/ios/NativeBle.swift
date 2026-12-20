@@ -3,7 +3,8 @@ import CoreBluetooth
 /// Nearby-room discovery. A host advertises one 128-bit service UUID (fixed Swarm prefix plus a
 /// hash of the room code); a joiner scans for UUIDs with that prefix. No name, id or user data.
 final class NativeBle: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelegate {
-  private static let prefix = "5357524D-5350-4B52-8000-0000"
+  // Matches both modes: …8000-0000 (cloud/LAN room) and …8000-0001 (Bluetooth-link room).
+  private static let prefix = "5357524D-5350-4B52-8000-000"
   private lazy var central = CBCentralManager(delegate: self, queue: nil)
   private lazy var peripheral = CBPeripheralManager(delegate: self, queue: nil)
   private var scanning = false
