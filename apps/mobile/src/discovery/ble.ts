@@ -3,6 +3,11 @@ import { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from "@swarm/core/protocol";
 /** "SWRM" "SPKR": everything before the 32-bit hash in the advertised service UUID. */
 export const BLE_UUID_PREFIX = "5357524d-5350-4b52-8000-0000";
 
+/** Same, for rooms joined over the Bluetooth data link (the last group says which kind of room it is). */
+export const BLE_UUID_PREFIX_BT = "5357524d-5350-4b52-8000-0001";
+
+export type AdvertMode = "cloud" | "bluetooth";
+
 /** 32-bit FNV-1a over a salted, upper-cased code. */
 export function hashRoomCode(code: string): number {
   let h = 0x811c9dc5;
@@ -18,15 +23,22 @@ export function hashRoomCode(code: string): number {
  * The whole advertisement: one service UUID, fixed prefix plus the hash. iOS cannot advertise
  * service data, so the hash rides in the UUID itself. No device name, id or user data is sent.
  */
-export function advertUuid(code: string): string {
-  return BLE_UUID_PREFIX + hashRoomCode(code).toString(16).padStart(8, "0");
+export function advertUuid(code: string, mode: AdvertMode = "cloud"): string {
+  const prefix = mode === "bluetooth" ? BLE_UUID_PREFIX_BT : BLE_UUID_PREFIX;
+  return prefix + hashRoomCode(code).toString(16).padStart(8, "0");
+}
+
+export function parseAdvert(uuid: string): { hash: number; mode: AdvertMode } | null {
+  const u = uuid.toLowerCase();
+  if (u.length !== 36) return null;
+  const mode: AdvertMode | null = u.startsWith(BLE_UUID_PREFIX_BT) ? "bluetooth" : u.startsWith(BLE_UUID_PREFIX) ? "cloud" : null;
+  if (!mode) return null;
+  const hex = u.slice(BLE_UUID_PREFIX.length);
+  return /^[0-9a-f]{8}$/.test(hex) ? { hash: parseInt(hex, 16), mode } : null;
 }
 
 export function parseAdvertUuid(uuid: string): number | null {
-  const u = uuid.toLowerCase();
-  if (u.length !== 36 || !u.startsWith(BLE_UUID_PREFIX)) return null;
-  const hex = u.slice(BLE_UUID_PREFIX.length);
-  return /^[0-9a-f]{8}$/.test(hex) ? parseInt(hex, 16) : null;
+  return parseAdvert(uuid)?.hash ?? null;
 }
 
 const resolved = new Map<number, string | null>();
