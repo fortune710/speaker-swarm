@@ -158,12 +158,6 @@ export function HostLobby() {
   const connection = useConnectionMode();
   const [roomSettingsOpen, setRoomSettingsOpen] = useState(false);
   const [closeRoomOpen, setCloseRoomOpen] = useState(false);
-  // A Bluetooth-mode room is also served over the Bluetooth link while it runs.
-  useEffect(() => {
-    if (connection.mode !== "bluetooth" || !code) return;
-    void btLinkStart(code).catch((e: unknown) => console.warn("Bluetooth link did not start:", e));
-    return () => void btLinkStop().catch(() => undefined);
-  }, [connection.mode, code]);
   const systemAudioLive = liveState.live && liveState.source === "system-audio";
   const osNow = useNowPlaying(canUseNowPlaying({ isTauri, os: hostOs }) && systemAudioLive);
   const footer = footerTrack({
@@ -291,6 +285,22 @@ export function HostLobby() {
   });
 
   const { showToast } = useToast();
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+  // A Bluetooth-mode room is also served over the Bluetooth link while it runs.
+  useEffect(() => {
+    if (connection.mode !== "bluetooth" || !code) return;
+    btLinkStart(code).catch((e: unknown) => {
+      console.warn("Bluetooth link did not start:", e);
+      showToastRef.current({
+        status: "error",
+        title: "Bluetooth is not advertising",
+        description: `Phones will not find this room over Bluetooth. ${String(e)}`,
+        duration: 12_000,
+      });
+    });
+    return () => void btLinkStop().catch(() => undefined);
+  }, [connection.mode, code]);
   // A device that joins an already-calibrated room can be placed on its own, in about a second.
   const seenNodes = useRef(state.nodes);
   useEffect(() => {

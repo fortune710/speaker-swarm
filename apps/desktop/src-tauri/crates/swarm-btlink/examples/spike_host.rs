@@ -7,6 +7,7 @@
 //!   1. paced 16 KB/s  (320 B every 20 ms)  for 10 s
 //!   2. paced  8 KB/s  (160 B every 20 ms)  for 10 s
 //!   3. as fast as the radio takes it       for 20 s
+//!
 //! Each frame is `[seq u32 BE][host send time ms u64 BE][padding]`.
 //!
 //! This measures the host side only: bytes the OS accepted and how often it

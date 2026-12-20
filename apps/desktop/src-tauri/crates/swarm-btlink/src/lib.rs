@@ -5,6 +5,7 @@
 //! adaptation, lifecycle) and nearby scanning. The per-OS backends are thin and
 //! currently return `Unsupported`; none has run on hardware.
 
+pub mod advert;
 pub mod api;
 pub mod frame;
 pub mod gatt;
