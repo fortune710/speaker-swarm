@@ -29,6 +29,8 @@ export interface RoomSettingsDialogProps {
   /** A room is running: the mode is fixed until it is closed. */
   live?: boolean;
   busy?: boolean;
+  /** Live rooms only: ends the room so a different mode can be chosen. */
+  onCloseRoom?: () => void;
 }
 
 /** Host-only "Room settings": pick how the room is reached. Disabled choices say why. */
@@ -78,7 +80,12 @@ export function RoomSettingsDialog(p: RoomSettingsDialogProps) {
             );
           })}
         </div>
-        <div className="mt-5 flex justify-end">
+        <div className="mt-5 flex justify-end gap-2">
+          {p.live && p.onCloseRoom && (
+            <Button variant="primary" size="sm" onClick={p.onCloseRoom}>
+              Close room
+            </Button>
+          )}
           <Button variant="secondary" size="sm" onClick={p.onClose}>
             Done
           </Button>

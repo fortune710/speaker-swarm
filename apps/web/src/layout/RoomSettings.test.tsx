@@ -57,3 +57,18 @@ describe("roomSettingsPlatform", () => {
     expect(roomSettingsPlatform({ isTauri: true, os: "ios" })).toBe("browser");
   });
 });
+
+describe("RoomSettingsDialog while the room is running", () => {
+  test("offers a Close room button so the mode can be changed", () => {
+    const out = html({ platform: "desktop", live: true, onCloseRoom: noop });
+    expect(out).toContain("Close room");
+  });
+
+  test("has no Close room button before a room exists", () => {
+    expect(html({ platform: "desktop", onCloseRoom: noop })).not.toContain("Close room");
+  });
+
+  test("has no Close room button when no handler is given", () => {
+    expect(html({ platform: "desktop", live: true })).not.toContain("Close room");
+  });
+});
