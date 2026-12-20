@@ -8,10 +8,10 @@ import Foundation
 /// NOT verified on a device: this has only been type-checked.
 final class NativeBleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, StreamDelegate {
   static let advertPrefix = "5357524D-5350-4B52-8000-0001"
-  static let service = CBUUID(string: "5357524D-5350-4B52-8000-0000FFFF")
-  static let psmChar = CBUUID(string: "5357524D-5350-4B52-8000-0000FFF0")
-  static let rxChar = CBUUID(string: "5357524D-5350-4B52-8000-0000FFF1")  // central writes
-  static let txChar = CBUUID(string: "5357524D-5350-4B52-8000-0000FFF2")  // host notifies
+  static let service = CBUUID(string: "5357524D-5350-4B52-8000-00000000FFFF")
+  static let psmChar = CBUUID(string: "5357524D-5350-4B52-8000-00000000FFF0")
+  static let rxChar = CBUUID(string: "5357524D-5350-4B52-8000-00000000FFF1")  // central writes
+  static let txChar = CBUUID(string: "5357524D-5350-4B52-8000-00000000FFF2")  // host notifies
 
   var onOpen: (() -> Void)?
   var onData: ((Data) -> Void)?

@@ -52,10 +52,10 @@ class NativeBleLink(
 
   companion object {
     private const val ADVERT_PREFIX = "5357524d-5350-4b52-8000-0001"
-    private val SERVICE = UUID.fromString("5357524d-5350-4b52-8000-0000ffff")
-    private val PSM_CHAR = UUID.fromString("5357524d-5350-4b52-8000-0000fff0")
-    private val RX_CHAR = UUID.fromString("5357524d-5350-4b52-8000-0000fff1")
-    private val TX_CHAR = UUID.fromString("5357524d-5350-4b52-8000-0000fff2")
+    private val SERVICE = UUID.fromString("5357524d-5350-4b52-8000-00000000ffff")
+    private val PSM_CHAR = UUID.fromString("5357524d-5350-4b52-8000-00000000fff0")
+    private val RX_CHAR = UUID.fromString("5357524d-5350-4b52-8000-00000000fff1")
+    private val TX_CHAR = UUID.fromString("5357524d-5350-4b52-8000-00000000fff2")
     private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     /** FNV-1a over `swarm.ble.v1:` + the upper-cased code (same as `hashRoomCode` in TypeScript). */

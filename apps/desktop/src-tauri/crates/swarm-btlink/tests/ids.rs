@@ -74,6 +74,25 @@ fn resolves_a_hash_back_to_its_code() {
 
 #[test]
 fn gatt_uuids_are_the_ones_in_the_adr() {
-    assert_eq!(GATT_SERVICE_UUID, "5357524d-5350-4b52-8000-0000ffff");
-    assert_eq!(PSM_CHARACTERISTIC_UUID, "5357524d-5350-4b52-8000-0000fff0");
+    assert_eq!(GATT_SERVICE_UUID, "5357524d-5350-4b52-8000-00000000ffff");
+    assert_eq!(
+        PSM_CHARACTERISTIC_UUID,
+        "5357524d-5350-4b52-8000-00000000fff0"
+    );
+}
+
+/// CoreBluetooth throws (and aborts the app) on a malformed UUID: 8-4-4-4-12 hex digits.
+#[test]
+fn every_gatt_uuid_is_a_well_formed_128_bit_uuid() {
+    use swarm_btlink::ids::{GATT_RX_CHARACTERISTIC_UUID, GATT_TX_CHARACTERISTIC_UUID};
+    for u in [
+        GATT_SERVICE_UUID,
+        PSM_CHARACTERISTIC_UUID,
+        GATT_RX_CHARACTERISTIC_UUID,
+        GATT_TX_CHARACTERISTIC_UUID,
+    ] {
+        let groups: Vec<usize> = u.split('-').map(str::len).collect();
+        assert_eq!(groups, vec![8, 4, 4, 4, 12], "{u}");
+        assert!(u.chars().all(|c| c == '-' || c.is_ascii_hexdigit()), "{u}");
+    }
 }

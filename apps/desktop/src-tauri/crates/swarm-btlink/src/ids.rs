@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-pub const GATT_SERVICE_UUID: &str = "5357524d-5350-4b52-8000-0000ffff";
-pub const PSM_CHARACTERISTIC_UUID: &str = "5357524d-5350-4b52-8000-0000fff0";
-pub const GATT_RX_CHARACTERISTIC_UUID: &str = "5357524d-5350-4b52-8000-0000fff1";
-pub const GATT_TX_CHARACTERISTIC_UUID: &str = "5357524d-5350-4b52-8000-0000fff2";
+pub const GATT_SERVICE_UUID: &str = "5357524d-5350-4b52-8000-00000000ffff";
+pub const PSM_CHARACTERISTIC_UUID: &str = "5357524d-5350-4b52-8000-00000000fff0";
+pub const GATT_RX_CHARACTERISTIC_UUID: &str = "5357524d-5350-4b52-8000-00000000fff1";
+pub const GATT_TX_CHARACTERISTIC_UUID: &str = "5357524d-5350-4b52-8000-00000000fff2";
 
 /// Cloud/LAN rooms ("heard nearby") vs rooms joined over the Bluetooth link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
