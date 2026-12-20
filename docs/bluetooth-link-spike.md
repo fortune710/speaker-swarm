@@ -4,8 +4,11 @@ Goal: let a phone, tablet or laptop running the Swarm Speaker app join a room an
 Bluetooth LE data link, with no Wi-Fi or internet. The device is an ordinary room node: it
 calibrates by sound and appears on the map. Only the transport changes.
 
-**Status: not started. Nothing below has been measured.** This is the procedure and the bar
-the spike must clear before any link code is written (plan: "go/no-go before building").
+**Status: the link's host side is built against an in-memory mock; the spike itself has not been
+run and nothing below has been measured.** The protocol is in `docs/adr/0005-ble-data-link.md`. The
+per-OS Bluetooth backends (CoreBluetooth, BlueZ, Windows GATT) are *not* implemented: they return
+`Unsupported`, because advertising a GATT peripheral and serving L2CAP cannot be written or checked
+without a radio and a second device. The spike below is what decides whether they get built.
 
 ## Why the app has to be installed
 
@@ -54,17 +57,26 @@ Go for a platform pair only if all of the following hold in the measurements abo
 If a pair fails, it is limited to signalling only (join, map, controls) or dropped, and the
 findings say so. A platform that cannot carry audio does not block the others.
 
-## If go: build order (not started)
+## Build order
 
-1. Refactor the relay's connection loop in `crates/swarm-relay/src/server.rs` to a small `Link`
-   trait (send and receive text and binary frames) implemented by WebSocket today and Bluetooth
-   later. The existing relay tests must stay green.
-2. `crates/swarm-bluetooth-link` behind a per-OS `*Api` trait with an in-memory mock, advertising a
-   hash of the room code so nearby devices can find the room.
-3. A lower-bitrate audio stream (about 64 kbps) for Bluetooth-linked nodes in `src-tauri/src/capture.rs`.
-4. On the device, expose the link to the web client as a loopback WebSocket on 127.0.0.1 so
-   `SignalingClient` is unchanged. Laptops with the desktop app first; phones wait for the mobile
-   app (DEF-234).
-5. A Rust test client that stands in for a phone in CI.
+Done (host side, mock only, tests on every OS; no hardware involved):
 
-Each step is tests first.
+1. The relay's connection loop runs over a `Link` trait (`crates/swarm-relay/src/link.rs`):
+   WebSocket implements it, `MockLink` runs the same protocol suite in memory.
+2. `crates/swarm-btlink`: frame codec (`[type][len u32 BE][payload]`, 64 KiB cap, streaming
+   decoder), `BtLinkApi` with `MockBtLinkApi`, the link host (max links, advertise/stop tied to the
+   room), nearby scan with hash-to-code resolution, and per-OS stubs that report `Unsupported`.
+3. A 64 kbps Opus stream (`swarm-capture/src/streams.rs`) sent alongside the normal one; the relay
+   delivers it only to Bluetooth links and the normal one only to WebSocket links.
+4. Tauri commands `bt_link_start`, `bt_link_stop`, `nearby_scan_start`, `nearby_scan_stop`,
+   `nearby_lan_rooms` and the `nearby://changed` event.
+
+Not done:
+
+- Real Bluetooth backends on macOS, Linux and Windows (each needs the spike's hardware).
+- The phone/laptop side of the link and its loopback WebSocket for `SignalingClient` (DEF-234).
+- A Rust test client standing in for a phone in CI.
+- Every measurement in the table above, and the go/no-go decision.
+- Wiring the web UI to call the new commands.
+
+Each step stays tests first.

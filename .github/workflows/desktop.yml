@@ -44,16 +44,19 @@ jobs:
       - name: Parity fixtures are up to date with the TS core
         run: bun run scripts/gen-parity-fixtures.ts --check
       - name: Format
-        run: cargo fmt --check -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying -p swarm-output
+        run: cargo fmt --check -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying -p swarm-output -p swarm-btlink
         working-directory: apps/desktop/src-tauri
       - name: Clippy
-        run: cargo clippy -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying -p swarm-output --all-targets -- -D warnings
+        run: cargo clippy -p swarm-core -p swarm-capture -p swarm-relay -p swarm-nowplaying -p swarm-output -p swarm-btlink --all-targets -- -D warnings
         working-directory: apps/desktop/src-tauri
       - name: Unit + parity tests
         run: cargo test -p swarm-core
         working-directory: apps/desktop/src-tauri
       - name: LAN relay tests
         run: cargo test -p swarm-relay
+        working-directory: apps/desktop/src-tauri
+      - name: Bluetooth link tests (frame codec, host, scan; mock radio)
+        run: cargo test -p swarm-btlink
         working-directory: apps/desktop/src-tauri
       - name: Now Playing tests
         run: cargo test -p swarm-nowplaying
@@ -81,6 +84,9 @@ jobs:
           key: relay-${{ matrix.os }}
       - name: Relay lifecycle, TLS and discovery tests
         run: cargo test -p swarm-relay
+        working-directory: apps/desktop/src-tauri
+      - name: Bluetooth link logic on every OS (mock radio; no real Bluetooth)
+        run: cargo test -p swarm-btlink
         working-directory: apps/desktop/src-tauri
       - name: Real mDNS between two instances (needs multicast)
         run: cargo test -p swarm-relay --test mdns_real -- --ignored
