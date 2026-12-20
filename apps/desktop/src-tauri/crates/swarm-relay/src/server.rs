@@ -634,11 +634,7 @@ fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v
         let _ = tx.send(err("FORBIDDEN", "This relay already hosts a room", id));
         return;
     }
-    let mut room = Room::new(
-        display
-            .clone()
-            .unwrap_or_else(|| "Swarm room".into()),
-    );
+    let mut room = Room::new(display.clone().unwrap_or_else(|| "Swarm room".into()));
     let host = Client {
         node_id: rand_hex(8),
         role: "host".into(),

@@ -69,7 +69,12 @@ impl PermissionFlow {
                 "{lead} Open {} and turn on Swarm. Capture begins automatically as soon as you do.",
                 self.settings_name
             ),
-            action_label: if self.deep_link.is_some() { "Open Settings" } else { "OK" }.to_string(),
+            action_label: if self.deep_link.is_some() {
+                "Open Settings"
+            } else {
+                "OK"
+            }
+            .to_string(),
             deep_link: self.deep_link.clone(),
         }
     }
