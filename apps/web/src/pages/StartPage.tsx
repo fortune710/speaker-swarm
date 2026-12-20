@@ -5,6 +5,9 @@ import { Button } from "../components/ui/Button";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useConnectionMode } from "../hooks/useConnectionMode";
 import { localModeReady } from "../hooks/useLocalMode";
+import { useDesktopNearby } from "../hooks/useDesktopNearby";
+import { NearbyRoomsList } from "../layout/NearbyRoomsList";
+import { joinPlan } from "../lib/nearbyRooms";
 import { RoomSettingsDialog } from "../layout/RoomSettings";
 import { getSignalingClient } from "../signaling/SignalingClient";
 
@@ -15,6 +18,10 @@ export function StartPage() {
   const navigate = useNavigate();
   const local = useConnectionMode();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Rooms near this computer: only the desktop app can scan Wi-Fi and Bluetooth.
+  const nearby = useDesktopNearby(local.platform === "desktop", true);
+  // Joining over LAN needs a certificate-pinning bridge and Bluetooth needs a client role; neither is built.
+  const planFor = (r: (typeof nearby)[number]) => joinPlan(r, { internet: true, lanJoin: false, bluetoothJoin: false });
   // Held from the click until createRoom() takes over, so a second click
   // cannot send a second room.create while the relay is still starting.
   const [starting, setStarting] = useState(false);
@@ -93,6 +100,14 @@ export function StartPage() {
           bluetoothAvailable={local.bluetoothAvailable}
           busy={local.busy || starting || state.status === "connecting"}
         />
+        {local.platform === "desktop" && (
+          <NearbyRoomsList
+            rooms={nearby}
+            canJoin={(r) => planFor(r) !== null}
+            onJoin={(r) => navigate(`/join?c=${r.code}`)}
+            busy={state.status === "connecting" || starting}
+          />
+        )}
         {local.error && <p className="mt-3 text-sm text-danger">{local.error}</p>}
         {state.error && (
           <p className="mt-6 text-sm text-danger">

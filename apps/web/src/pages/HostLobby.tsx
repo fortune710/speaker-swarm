@@ -10,6 +10,7 @@ import { PanelCard } from "../components/ui/PanelCard";
 import { useRoomContext } from "../hooks/RoomProvider";
 import { useShareRoom } from "../hooks/useShareRoom";
 import { useConnectionMode } from "../hooks/useConnectionMode";
+import { btLinkStart, btLinkStop } from "../lib/tauriBridge";
 import { localModeReady, useLocalMode } from "../hooks/useLocalMode";
 import { RoomSettingsDialog } from "../layout/RoomSettings";
 import { useNowPlaying } from "../hooks/useNowPlaying";
@@ -154,6 +155,12 @@ export function HostLobby() {
   const local = useLocalMode();
   const connection = useConnectionMode();
   const [roomSettingsOpen, setRoomSettingsOpen] = useState(false);
+  // A Bluetooth-mode room is also served over the Bluetooth link while it runs.
+  useEffect(() => {
+    if (connection.mode !== "bluetooth" || !code) return;
+    void btLinkStart(code).catch((e: unknown) => console.warn("Bluetooth link did not start:", e));
+    return () => void btLinkStop().catch(() => undefined);
+  }, [connection.mode, code]);
   const systemAudioLive = liveState.live && liveState.source === "system-audio";
   const osNow = useNowPlaying(canUseNowPlaying({ isTauri, os: hostOs }) && systemAudioLive);
   const footer = footerTrack({

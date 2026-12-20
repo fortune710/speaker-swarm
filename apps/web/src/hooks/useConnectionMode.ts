@@ -1,18 +1,22 @@
 import type { ConnectionMode } from "@swarm/core/connection";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { btBackendSupported } from "../lib/tauriBridge";
 import { roomSettingsPlatform } from "../layout/RoomSettings";
 import { usePlatform } from "./usePlatform";
 import { useLocalMode } from "./useLocalMode";
 import { useTauriRuntime } from "./useTauriRuntime";
-
-/** Bluetooth rooms need the Bluetooth link on both ends; flipped on when it ships. */
-export const BLUETOOTH_ROOMS_AVAILABLE = false;
 
 /** The host's Cloud / Local network / Bluetooth choice, backed by the embedded relay state. */
 export function useConnectionMode() {
   const local = useLocalMode();
   const isTauri = useTauriRuntime();
   const { os } = usePlatform();
+  // Bluetooth rooms need a real Bluetooth backend on this OS; until one exists the card stays off.
+  const [bluetoothAvailable, setBluetoothAvailable] = useState(false);
+  useEffect(() => {
+    if (!isTauri) return;
+    void btBackendSupported().then(setBluetoothAvailable, () => setBluetoothAvailable(false));
+  }, [isTauri]);
   const mode: ConnectionMode = local.enabled ? (local.mode ?? "lan") : "cloud";
   const setMode = useCallback(
     async (next: ConnectionMode) => {
@@ -25,7 +29,7 @@ export function useConnectionMode() {
     mode,
     setMode,
     platform: roomSettingsPlatform({ isTauri, os }),
-    bluetoothAvailable: BLUETOOTH_ROOMS_AVAILABLE,
+    bluetoothAvailable,
     busy: local.busy,
     error: local.error,
     ensureRelay: local.ensureRelay,

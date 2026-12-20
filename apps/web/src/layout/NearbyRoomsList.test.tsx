@@ -1,15 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import type { NearbyRoom } from "@swarm/core/connection";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NearbyRoomsList } from "./NearbyRoomsList";
 
 const noop = () => undefined;
-const room = (code: string, transports: ("lan" | "bluetooth" | "cloud")[], name?: string) => ({
+const room = (code: string, transports: ("lan" | "bluetooth" | "cloud")[], name?: string): NearbyRoom => ({
   code,
   name,
   transports,
   lastSeenMs: 0,
 });
-const html = (rooms: ReturnType<typeof room>[], canJoin: (r: ReturnType<typeof room>) => boolean = () => true) =>
+const html = (rooms: NearbyRoom[], canJoin: (r: NearbyRoom) => boolean = () => true) =>
   renderToStaticMarkup(<NearbyRoomsList rooms={rooms} canJoin={canJoin} onJoin={noop} />);
 
 describe("NearbyRoomsList", () => {

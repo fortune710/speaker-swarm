@@ -105,3 +105,20 @@ export interface ChirpSpecLike {
  */
 export const playEndpointChirp = (id: string, delayMs: number, spec: ChirpSpecLike): Promise<void> =>
   invoke<void>("output_play_chirp", { id, delayMs, spec });
+
+/** True when this build can host and scan over Bluetooth (false until an OS backend exists). */
+export const btBackendSupported = (): Promise<boolean> => invoke<boolean>("bt_backend_supported");
+
+/** Also serve the running LAN room over Bluetooth. Needs the relay to be running. */
+export const btLinkStart = (code: string, maxLinks?: number): Promise<void> =>
+  invoke<void>("bt_link_start", { code, maxLinks });
+export const btLinkStop = (): Promise<void> => invoke<void>("bt_link_stop");
+
+export const nearbyScanStart = (): Promise<void> => invoke<void>("nearby_scan_start");
+export const nearbyScanStop = (): Promise<void> => invoke<void>("nearby_scan_stop");
+export const nearbyLanRooms = (): Promise<LanRoomInfo[]> => invoke<LanRoomInfo[]>("nearby_lan_rooms");
+
+export async function onNearbyChanged(cb: (payload: unknown) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<unknown>("nearby://changed", (e) => cb(e.payload));
+}

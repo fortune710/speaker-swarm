@@ -61,3 +61,27 @@ export function joinPlan(
   if (route === "cloud" || route === "bluetooth") return { route, code: room.code };
   return null;
 }
+
+const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** The body of the backend's `nearby://changed` event, with anything malformed dropped. */
+export function parseNearbyPayload(p: unknown): { ble: BleSightingInfo[]; lan: LanRoomHeard[] } {
+  const out = { ble: [] as BleSightingInfo[], lan: [] as LanRoomHeard[] };
+  if (!p || typeof p !== "object") return out;
+  const o = p as { lan?: unknown; bluetooth?: unknown };
+  if (Array.isArray(o.lan)) {
+    for (const r of o.lan as Array<Record<string, unknown> | null>) {
+      if (r && isStr(r.code) && isStr(r.host) && typeof r.port === "number") {
+        out.lan.push({ name: isStr(r.name) ? r.name : "", code: r.code, host: r.host, port: r.port, tls: r.tls === false ? false : true });
+      }
+    }
+  }
+  if (Array.isArray(o.bluetooth)) {
+    for (const r of o.bluetooth as Array<Record<string, unknown> | null>) {
+      if (r && isStr(r.code) && (r.mode === "cloud" || r.mode === "bluetooth") && typeof r.rssi === "number") {
+        out.ble.push({ code: r.code, mode: r.mode, rssi: r.rssi });
+      }
+    }
+  }
+  return out;
+}
