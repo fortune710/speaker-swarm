@@ -165,6 +165,7 @@ pub async fn bt_link_start(
     code: String,
     max_links: Option<usize>,
 ) -> Result<BtLinkInfo, String> {
+    swarm_btlink::trace(&format!("bt_link_start command: code={code}"));
     let relay = lan
         .relay
         .lock()
@@ -172,8 +173,16 @@ pub async fn bt_link_start(
         .as_ref()
         .filter(|h| h.is_running())
         .cloned()
-        .ok_or("Start the room first: the Bluetooth link serves the running relay.")?;
-    bt.start_link(&relay, &code, max_links)
+        .ok_or_else(|| {
+            swarm_btlink::trace("bt_link_start: no running relay");
+            "Start the room first: the Bluetooth link serves the running relay."
+        })?;
+    let r = bt.start_link(&relay, &code, max_links);
+    swarm_btlink::trace(&format!(
+        "bt_link_start result: {:?}",
+        r.as_ref().map(|i| &i.service_uuid)
+    ));
+    r
 }
 
 /// True when this build can host and scan over Bluetooth; the UI keeps the Bluetooth mode off otherwise.

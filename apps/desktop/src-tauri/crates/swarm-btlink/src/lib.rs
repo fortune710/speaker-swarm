@@ -23,3 +23,26 @@ pub use frame::{encode, Frame, FrameDecoder, FrameError, FrameKind, MAX_PAYLOAD}
 pub use host::{BtHost, BtHostConfig};
 pub use ids::{advert_uuid, hash_room_code, parse_advert_uuid, resolve_code_from_hash, AdvertMode};
 pub use scan::{NearbyRoom, NearbyScanner};
+
+/// Debug builds only: append a line to `/tmp/swarm-btlink.log`, so a Bluetooth problem on a
+/// real machine can be read without a debugger (the dev app's stderr is not captured).
+/// A no-op in release builds.
+pub fn trace(msg: &str) {
+    #[cfg(debug_assertions)]
+    {
+        use std::io::Write;
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/tmp/swarm-btlink.log")
+        {
+            let _ = writeln!(f, "{ms} {msg}");
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = msg;
+}
