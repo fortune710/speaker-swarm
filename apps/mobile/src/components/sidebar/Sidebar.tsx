@@ -22,7 +22,7 @@ export function Sidebar() {
     <View
       accessibilityRole="menu"
       className="rounded-lg bg-[#181818] px-1 py-3"
-      style={{ width: sidebarWidth(width), marginTop: insets.top + 8, marginLeft: 8, marginBottom: 8 }}
+      style={{ width: sidebarWidth(width), marginTop: insets.top + 8, marginLeft: 8, marginRight: 8, marginBottom: 8 }}
     >
       <View className="flex-row items-center gap-2.5 px-3 pb-3">
         <Image source={appIcon} accessibilityIgnoresInvertColors style={{ width: 28, height: 28, borderRadius: 7 }} />
