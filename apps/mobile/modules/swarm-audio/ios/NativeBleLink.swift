@@ -5,7 +5,7 @@ import Foundation
 /// advert is `…8000-0001` + the code hash, connects, reads the PSM characteristic and opens an L2CAP
 /// channel (or, when the PSM is 0 or L2CAP fails, uses the GATT write/notify characteristics).
 /// Bytes in and out are the framed stream; framing itself lives in TypeScript (`ble/frame.ts`).
-/// NOT verified on a device: this has only been type-checked.
+/// Only partly verified: type-checked, not yet run end to end on a device.
 final class NativeBleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate, StreamDelegate {
   static let advertPrefix = "5357524D-5350-4B52-8000-0001"
   static let service = CBUUID(string: "5357524D-5350-4B52-8000-00000000FFFF")
@@ -24,6 +24,7 @@ final class NativeBleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
   private var tx: CBCharacteristic?
   private var channel: CBL2CAPChannel?
   private var pending = Data()  // bytes waiting for space on the L2CAP output stream
+  private var gattQueue: [Data] = []  // GATT chunks waiting for iOS to accept a write without response
   private var opened = false
   private var closed = true
   private var timeout: DispatchWorkItem?
@@ -55,15 +56,29 @@ final class NativeBleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     if let ch = channel {
       pending.append(data)
       pump(ch.outputStream)
-    } else if let p = peripheral, let rx = rx {
+    } else if let p = peripheral, rx != nil {
       let mtu = max(20, p.maximumWriteValueLength(for: .withoutResponse))
       var i = 0
       while i < data.count {
         let end = min(i + mtu, data.count)
-        p.writeValue(data.subdata(in: i..<end), for: rx, type: .withoutResponse)
+        gattQueue.append(data.subdata(in: i..<end))
         i = end
       }
+      drainGatt()
     }
+  }
+
+  /// iOS silently drops a write without response when its queue is full, which would corrupt the
+  /// frame stream. Only write while `canSendWriteWithoutResponse`, and resume on the ready callback.
+  private func drainGatt() {
+    guard let p = peripheral, let rx = rx else { return }
+    while !gattQueue.isEmpty && p.canSendWriteWithoutResponse {
+      p.writeValue(gattQueue.removeFirst(), for: rx, type: .withoutResponse)
+    }
+  }
+
+  func peripheralIsReady(toSendWriteWithoutResponse p: CBPeripheral) {
+    drainGatt()
   }
 
   func close() { close(reason: nil, notify: true) }
@@ -79,6 +94,7 @@ final class NativeBleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     channel?.outputStream.close()
     channel = nil
     pending = Data()
+    gattQueue = []
     if let p = peripheral { central.cancelPeripheralConnection(p) }
     peripheral = nil
     rx = nil

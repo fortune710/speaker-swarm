@@ -47,7 +47,13 @@ describe("buildNearby", () => {
 });
 
 describe("canJoinNearby", () => {
-  const room = (transports: ("lan" | "bluetooth" | "cloud")[]) => ({ code: "ABCD", transports, lastSeenMs: 0 });
+  const plainLan = { host: "192.168.1.5", port: 8443, tls: false };
+  const room = (transports: ("lan" | "bluetooth" | "cloud")[], lanEp: typeof plainLan | { host: string; port: number; tls: boolean; fingerprint?: string } = plainLan) => ({
+    code: "ABCD",
+    transports,
+    lan: transports.includes("lan") ? lanEp : undefined,
+    lastSeenMs: 0,
+  });
 
   test("picks the best route the app can actually use", () => {
     expect(canJoinNearby(room(["lan", "bluetooth"]), { internet: true, bluetoothLink: false })).toBe("lan");
@@ -60,5 +66,25 @@ describe("canJoinNearby", () => {
 
   test("a Bluetooth room that is also cloud falls back to cloud without the link", () => {
     expect(canJoinNearby(room(["bluetooth", "cloud"]), { internet: true, bluetoothLink: false })).toBe("cloud");
+  });
+
+  // The desktop relay is TLS with a self-signed certificate. An iPhone cannot pin it, and the
+  // desktop does not advertise a fingerprint, so picking LAN for such a room always failed,
+  // even when the same room was right there over Bluetooth.
+  const desktopRelay = { host: "192.168.1.5", port: 60153, tls: true };
+
+  test("a TLS relay without a fingerprint is not joinable over LAN, so Bluetooth wins", () => {
+    expect(canJoinNearby(room(["lan", "bluetooth"], desktopRelay), { internet: false, bluetoothLink: true })).toBe("bluetooth");
+    expect(canJoinNearby(room(["lan"], desktopRelay), { internet: false, bluetoothLink: true, lanPinning: true })).toBeNull();
+  });
+
+  test("a fingerprinted TLS relay needs a build that can pin certificates", () => {
+    const pinned = { ...desktopRelay, fingerprint: "ab".repeat(32) };
+    expect(canJoinNearby(room(["lan", "bluetooth"], pinned), { internet: false, bluetoothLink: true, lanPinning: false })).toBe("bluetooth");
+    expect(canJoinNearby(room(["lan", "bluetooth"], pinned), { internet: false, bluetoothLink: true, lanPinning: true })).toBe("lan");
+  });
+
+  test("a plain (ws://) relay stays joinable over LAN without pinning", () => {
+    expect(canJoinNearby(room(["lan", "bluetooth"]), { internet: false, bluetoothLink: true, lanPinning: false })).toBe("lan");
   });
 });
