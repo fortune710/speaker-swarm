@@ -11,6 +11,19 @@ pub enum AudioClass {
     Other,
 }
 
-pub fn audio_class(_data: &[u8]) -> AudioClass {
-    unimplemented!()
+/// Bit 1 of the flags byte marks the 64 kbps stream (bit 0 is silence).
+pub fn audio_class(data: &[u8]) -> AudioClass {
+    if data.len() < WIRE_HEADER_BYTES || data[0] != 0x53 || data[1] != 0x57 {
+        return AudioClass::Other;
+    }
+    if data[3] & FLAG_LOW_RATE != 0 {
+        AudioClass::LowRate
+    } else {
+        AudioClass::Normal
+    }
 }
+
+// Kept in step with `swarm-capture::streams` (a desktop test asserts they agree);
+// the relay does not depend on the capture crate.
+const WIRE_HEADER_BYTES: usize = 26;
+const FLAG_LOW_RATE: u8 = 2;

@@ -49,8 +49,16 @@ fn the_low_rate_stream_honours_64_kbps_and_is_smaller_than_the_normal_one() {
     assert_eq!((normal.len(), low.len()), (100, 100));
     let avg = |v: &[usize]| v[20..].iter().sum::<usize>() as f32 / (v.len() - 20) as f32;
     // 64 kbps = 160 bytes per 20 ms (±15%), 128 kbps = 320 bytes.
-    assert!((136.0..=184.0).contains(&avg(&low)), "low avg {}", avg(&low));
-    assert!((272.0..=368.0).contains(&avg(&normal)), "normal avg {}", avg(&normal));
+    assert!(
+        (136.0..=184.0).contains(&avg(&low)),
+        "low avg {}",
+        avg(&low)
+    );
+    assert!(
+        (272.0..=368.0).contains(&avg(&normal)),
+        "normal avg {}",
+        avg(&normal)
+    );
     assert!(avg(&low) < avg(&normal) * 0.7);
 }
 
@@ -72,11 +80,17 @@ fn both_streams_keep_the_20_ms_cadence_with_matching_seq_and_time() {
         assert_eq!(n.capture_host_ms, l.capture_host_ms);
         if i > 0 {
             assert_eq!(l.seq, low[i - 1].seq + 1);
-            assert_eq!(l.sample_index - low[i - 1].sample_index, FRAME_SAMPLES as f64);
+            assert_eq!(
+                l.sample_index - low[i - 1].sample_index,
+                FRAME_SAMPLES as f64
+            );
             assert!((l.capture_host_ms - low[i - 1].capture_host_ms - 20.0).abs() < 1e-6);
         }
     }
-    assert!((low[0].capture_host_ms - 1250.0).abs() < 1e-6, "offset applied");
+    assert!(
+        (low[0].capture_host_ms - 1250.0).abs() < 1e-6,
+        "offset applied"
+    );
 }
 
 #[test]

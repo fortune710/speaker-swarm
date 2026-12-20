@@ -1,6 +1,7 @@
 //! Room state for the single room a LAN relay hosts. Pure bookkeeping: no
 //! I/O beyond pushing messages onto per-connection channels.
 
+use crate::audio::{audio_class, AudioClass};
 use crate::link::LinkKind;
 use crate::link::LinkMessage as Message;
 use rand::Rng;
@@ -212,9 +213,19 @@ impl Room {
         }
     }
 
+    /// Audio goes to the links that want that stream: the normal one to
+    /// WebSocket links, the 64 kbps one to Bluetooth links. Other binary frames
+    /// reach everyone.
     pub fn broadcast_binary(&self, data: &[u8], except: Option<&str>) {
+        let class = audio_class(data);
         for c in self.clients.values() {
-            if Some(c.node_id.as_str()) != except {
+            let wanted = match (class, c.kind) {
+                (AudioClass::Other, _) => true,
+                (AudioClass::Normal, LinkKind::WebSocket) => true,
+                (AudioClass::LowRate, LinkKind::Bluetooth) => true,
+                _ => false,
+            };
+            if wanted && Some(c.node_id.as_str()) != except {
                 let _ = c.tx.send(Message::Binary(data.to_vec()));
             }
         }

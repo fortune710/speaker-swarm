@@ -22,12 +22,24 @@ fn wire(flags: u8, seq: u32, payload: &[u8]) -> Vec<u8> {
 #[test]
 fn classifies_wire_packets_by_the_flag_bit() {
     assert_eq!(audio_class(&wire(0, 1, &[1])), AudioClass::Normal);
-    assert_eq!(audio_class(&wire(1, 1, &[])), AudioClass::Normal, "silence, normal");
+    assert_eq!(
+        audio_class(&wire(1, 1, &[])),
+        AudioClass::Normal,
+        "silence, normal"
+    );
     assert_eq!(audio_class(&wire(2, 1, &[1])), AudioClass::LowRate);
-    assert_eq!(audio_class(&wire(3, 1, &[])), AudioClass::LowRate, "silence, low");
+    assert_eq!(
+        audio_class(&wire(3, 1, &[])),
+        AudioClass::LowRate,
+        "silence, low"
+    );
     assert_eq!(audio_class(&[9, 8, 7]), AudioClass::Other);
     assert_eq!(audio_class(&[]), AudioClass::Other);
-    assert_eq!(audio_class(&[0x53, 0x57, 1, 0]), AudioClass::Other, "truncated header");
+    assert_eq!(
+        audio_class(&[0x53, 0x57, 1, 0]),
+        AudioClass::Other,
+        "truncated header"
+    );
 }
 
 #[tokio::test]
