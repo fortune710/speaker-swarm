@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { activeNavName, contentWidth, NAV_ITEMS, roomCardSummary, sidebarWidth, tabBarClearance, usesSidebar } from "./chrome";
+import { activeNavName, contentWidth, NAV_ITEMS, sidebarWidth, tabBarClearance, usesSidebar } from "./chrome";
 
 describe("usesSidebar", () => {
   test("only an iPad swaps the tab bar for the sidebar", () => {
@@ -35,13 +35,6 @@ describe("NAV_ITEMS", () => {
 
   test("each item links to its tab route", () => {
     expect(NAV_ITEMS.map((i) => i.href)).toEqual(["/", "/host", "/room", "/settings"]);
-  });
-});
-
-describe("roomCardSummary", () => {
-  test("pluralises the speaker count", () => {
-    expect(roomCardSummary(1)).toBe("1 speaker · Live");
-    expect(roomCardSummary(3)).toBe("3 speakers · Live");
   });
 });
 

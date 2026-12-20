@@ -10,7 +10,7 @@ import { tabBarClearance } from "@/layout/chrome";
 import { HAS_SIDEBAR } from "@/layout/device";
 import type { SurroundSettings } from "../HostSession";
 import { calibrationPill, speakersPill, syncPill, type TransportSummary } from "../hostSummary";
-import { INITIAL_SURROUND, InvitePanel, SpeakersPanel, SurroundPanel, type SurroundUi } from "./panels";
+import { INITIAL_SURROUND, SpeakersPanel, SurroundPanel, type SurroundUi } from "./panels";
 import { Panel, Pill, StageGradient } from "./parts";
 import { TransportBar } from "./TransportBar";
 
@@ -47,7 +47,7 @@ function hostOf(link: string | null): string {
 
 /**
  * The iPad host workspace: the web layout without its left sidebar. A main stage on the left,
- * the surround / invite / speakers column on the right, and the transport bar along the bottom
+ * the surround / speakers column on the right (the invite card lives in the sidebar on iPad), and the transport bar along the bottom
  * above the floating tab bar (or beside the sidebar on iPad).
  */
 export function TabletHost(p: TabletHostProps) {
@@ -92,7 +92,6 @@ export function TabletHost(p: TabletHostProps) {
         <View style={{ width: inspectorWidth(width), flexShrink: 0 }}>
           <ScrollView contentContainerStyle={{ gap: 8 }}>
             <SurroundPanel value={p.surround} onChange={p.onSurround} />
-            <InvitePanel code={p.code} link={p.inviteLink} count={p.nodes.length} />
             <SpeakersPanel nodes={p.nodes} selfId={p.selfId} />
           </ScrollView>
         </View>

@@ -40,10 +40,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { name: "settings", label: "Settings", href: "/settings", symbol: "gearshape.fill" },
 ];
 
-export function roomCardSummary(speakers: number): string {
-  return `${speakers} speaker${speakers === 1 ? "" : "s"} · Live`;
-}
-
 /** Which nav item is focused, from `useSegments()` (the tab group's bare root is Join). */
 export function activeNavName(segments: readonly string[]): NavItem["name"] {
   const last = segments[segments.length - 1];

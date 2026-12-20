@@ -141,27 +141,29 @@ export default function HostScreen() {
 
   return (
     <Screen title={`Room ${session!.code}`} subtitle={`${nodeCount} ${nodeCount === 1 ? "speaker" : "speakers"} connected.`}>
-      <Card>
-        <CardHeader>
-          <CardTitle>Invite</CardTitle>
-          <CardDescription>Scan to join, or enter the code {session!.code}.</CardDescription>
-        </CardHeader>
-        <CardContent className="items-center gap-4">
-          {inviteLink ? (
-            <View className="rounded-lg bg-white p-3">
-              <QRCode value={inviteLink} size={176} />
-            </View>
-          ) : null}
-          <Button
-            variant="secondary"
-            className="self-stretch"
-            disabled={!inviteLink}
-            onPress={() => inviteLink && void Share.share({ message: `Join my Swarm room ${session!.code}: ${inviteLink}` })}
-          >
-            Share invite
-          </Button>
-        </CardContent>
-      </Card>
+      {HAS_SIDEBAR ? null : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Invite</CardTitle>
+            <CardDescription>Scan to join, or enter the code {session!.code}.</CardDescription>
+          </CardHeader>
+          <CardContent className="items-center gap-4">
+            {inviteLink ? (
+              <View className="rounded-lg bg-white p-3">
+                <QRCode value={inviteLink} size={176} />
+              </View>
+            ) : null}
+            <Button
+              variant="secondary"
+              className="self-stretch"
+              disabled={!inviteLink}
+              onPress={() => inviteLink && void Share.share({ message: `Join my Swarm room ${session!.code}: ${inviteLink}` })}
+            >
+              Share invite
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
