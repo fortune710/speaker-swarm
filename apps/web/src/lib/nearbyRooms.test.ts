@@ -54,3 +54,22 @@ describe("joinPlan", () => {
     expect(joinPlan(room(["bluetooth"]), { internet: true, lanJoin: true, bluetoothJoin: false })).toBeNull();
   });
 });
+
+import { parseNearbyPayload } from "./nearbyRooms";
+
+describe("parseNearbyPayload", () => {
+  test("reads the backend's nearby://changed body", () => {
+    const out = parseNearbyPayload({
+      lan: [{ name: "Kitchen", code: "ABCD", host: "192.168.1.5", port: 4000 }],
+      bluetooth: [{ code: "WXYZ", mode: "bluetooth", rssi: -61 }],
+    });
+    expect(out.lan).toHaveLength(1);
+    expect(out.ble).toEqual([{ code: "WXYZ", mode: "bluetooth", rssi: -61 }]);
+  });
+
+  test("drops malformed entries and tolerates a missing or odd payload", () => {
+    expect(parseNearbyPayload(null)).toEqual({ ble: [], lan: [] });
+    const out = parseNearbyPayload({ lan: [{ code: 5 }, null], bluetooth: [{ code: "ABCD", mode: "weird", rssi: 1 }, { code: "ABCD" }] });
+    expect(out).toEqual({ ble: [], lan: [] });
+  });
+});
