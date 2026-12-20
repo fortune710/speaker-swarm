@@ -1,5 +1,5 @@
 import type { SystemCapture, CaptureState } from "../capture/SystemCapture";
-import type { NowPlayingTracker } from "../nowplaying/NowPlayingTracker";
+import type { NowPlayingControl, NowPlayingTracker } from "../nowplaying/NowPlayingTracker";
 import type { LiveStreamHost } from "./LiveStreamHost";
 
 export interface HostFile {
@@ -134,6 +134,23 @@ export class HostSession {
     if (this.state.playing || !this.assetId || this.state.source !== "file") return;
     this.sendPlay(this.startedPosMs);
     this.set({ playing: true });
+  }
+
+  /** Play the current file again from the start, for every speaker. */
+  restart(): void {
+    if (this.state.source !== "file" || !this.assetId) return;
+    this.sendPlay(0);
+    this.set({ playing: true });
+  }
+
+  /** Where the file is now (ms): ticks with the host clock while playing, holds when paused. */
+  position(): number {
+    return this.state.source === "file" && this.state.playing ? this.positionMs() : this.startedPosMs;
+  }
+
+  /** Play/pause, next or previous on the phone's own player (system audio only). */
+  controlOs(c: NowPlayingControl): Promise<boolean> {
+    return this.o.nowPlaying.control(c);
   }
 
   async stop(): Promise<void> {

@@ -6,6 +6,7 @@ import QRCode from "react-native-qrcode-svg";
 import { Screen } from "@/components/Screen";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Checkbox } from "@/components/ui";
 import { nativeHost } from "../../../modules/swarm-audio";
+import { useHostPosition } from "@/host/useHostPosition";
 import { useHostState } from "@/host/useHostState";
 import { transportSummary } from "@/host/hostSummary";
 import { INITIAL_SURROUND, TabletHost } from "@/host/tablet/TabletHost";
@@ -27,6 +28,7 @@ export default function HostScreen() {
   const { state, host, nowPlaying, inviteLink, startCalibration, calibration, createRoom, leave } = useRoomContext();
   const { width } = useWindowDimensions();
   const hs = useHostState(host);
+  const positionMs = useHostPosition(host, hs.playing);
   const [surround, setSurround] = useState(false);
   const [tabletSurround, setTabletSurround] = useState<SurroundUi>(INITIAL_SURROUND);
   const spotify = useSpotifyConnection();
@@ -115,7 +117,14 @@ export default function HostScreen() {
           host!.setSurround(patch);
         }}
         onCalibrate={startCalibration}
-        onPlayPause={() => (hs.playing ? host!.pause() : host!.resume())}
+        positionMs={positionMs}
+        onPlayPause={() => {
+          if (hs.source === "system-audio") void host!.controlOs("playPause");
+          else if (hs.playing) host!.pause();
+          else host!.resume();
+        }}
+        onPrev={() => (hs.source === "system-audio" ? void host!.controlOs("previous") : host!.restart())}
+        onNext={() => void host!.controlOs("next")}
         onDelay={(d) => host!.setDelay(hs.playoutDelayMs + d)}
         onLeave={leave}
         sources={<View className="gap-2">{sourceControls}</View>}

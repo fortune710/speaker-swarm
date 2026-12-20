@@ -27,7 +27,11 @@ export interface TabletHostProps {
   surround: SurroundUi;
   onSurround: (patch: SurroundSettings) => void;
   onCalibrate: () => void;
+  /** Playing file position in ms (0 for live audio). */
+  positionMs: number;
   onPlayPause: () => void;
+  onPrev: () => void;
+  onNext: () => void;
   onDelay: (deltaMs: number) => void;
   onLeave: () => void;
   /** The source buttons and their status lines (shared with the phone layout). */
@@ -99,7 +103,17 @@ export function TabletHost(p: TabletHostProps) {
 
       {/* In flow, so the columns end above it; the floating tab bar sits in the space below. */}
       <View className={`pt-2 ${HAS_SIDEBAR ? "pr-2" : "px-2"}`} style={{ marginBottom: bottom - 8 }}>
-        <TransportBar summary={p.summary} live={p.live} delayMs={p.delayMs} onPlayPause={p.onPlayPause} onDelay={p.onDelay} />
+        <TransportBar
+          summary={p.summary}
+          live={p.live}
+          delayMs={p.delayMs}
+          skewMs={p.skewMs}
+          positionMs={p.positionMs}
+          onPlayPause={p.onPlayPause}
+          onPrev={p.onPrev}
+          onNext={p.onNext}
+          onDelay={p.onDelay}
+        />
       </View>
     </View>
   );
