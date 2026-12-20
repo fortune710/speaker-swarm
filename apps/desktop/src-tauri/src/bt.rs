@@ -230,6 +230,18 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn a_working_backend_is_reported_as_supported() {
+        let st = BtState::new(Arc::new(MockBtLinkApi::new()));
+        assert!(st.backend_supported());
+    }
+
+    #[test]
+    fn the_unsupported_backend_is_reported_as_not_supported() {
+        let st = BtState::new(swarm_btlink::default_api());
+        assert!(!st.backend_supported());
+    }
+
     #[tokio::test]
     async fn start_link_advertises_the_bluetooth_uuid_and_enables_the_low_rate_stream() {
         let api = MockBtLinkApi::new();
