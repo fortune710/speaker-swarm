@@ -6,9 +6,28 @@ calibrates by sound and appears on the map. Only the transport changes.
 
 **Status: the link's host side is built against an in-memory mock; the spike itself has not been
 run and nothing below has been measured.** The protocol is in `docs/adr/0005-ble-data-link.md`. The
-per-OS Bluetooth backends (CoreBluetooth, BlueZ, Windows GATT) are *not* implemented: they return
-`Unsupported`, because advertising a GATT peripheral and serving L2CAP cannot be written or checked
-without a radio and a second device. The spike below is what decides whether they get built.
+macOS backend (`swarm-btlink/src/macos.rs`) is a GATT-only CoreBluetooth peripheral: it compiles and
+its radio-independent core is unit-tested, but it has **not been run against a phone**. It does not
+publish L2CAP (the PSM characteristic reads 0) and does not scan. The Linux (BlueZ) and Windows
+backends are *not* implemented and return `Unsupported`. The spike below is what decides whether
+they, and macOS L2CAP, get built.
+
+## Running the host side on a Mac
+
+From a normal Terminal (not from inside another app: macOS aborts a process whose responsible app has
+no Bluetooth usage description, and allows it for Terminal after you accept the prompt):
+
+```
+cd apps/desktop/src-tauri
+cargo run -p swarm-btlink --example spike_host -- SPIK
+```
+
+It advertises room `SPIK`, waits for a central, then sends numbered frames: 10 s at 16 KB/s, 10 s at
+8 KB/s, 20 s flat out. Connect from a phone with any BLE tool (nRF Connect, LightBlue): find the
+device advertising `5357524d-5350-4b52-8000-0001...`, connect, subscribe to
+`5357524d-5350-4b52-8000-0000fff2`. The host prints the rate the OS accepted and the number of stalls.
+That is *accepted*, not *delivered*: loss and one-way latency still need a receiver that counts the
+sequence numbers (first 4 bytes after the 5-byte frame header) and compares the timestamp (next 8).
 
 ## Why the app has to be installed
 

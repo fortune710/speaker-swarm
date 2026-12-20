@@ -7,8 +7,11 @@
 
 pub mod api;
 pub mod frame;
+pub mod gatt;
 pub mod host;
 pub mod ids;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod platform;
 pub mod scan;
 

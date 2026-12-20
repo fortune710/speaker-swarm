@@ -248,6 +248,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn the_unsupported_backend_is_reported_as_not_supported() {
         let st = BtState::new(swarm_btlink::platform::default_api());
         assert!(!st.backend_supported());

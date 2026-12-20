@@ -85,6 +85,9 @@ refused: the host closes the link at once. Rooms still enforce their own capacit
 - macOS, Linux, iOS and Android can do L2CAP channels; the host publishes a PSM on those.
 - **Windows has no L2CAP server API**, so a Windows host publishes PSM `0` and uses GATT only, which
   is slower and may not carry the audio rate.
-- Backends for macOS (CoreBluetooth), Linux (BlueZ) and Windows (GATT) are thin and not hardware
-  verified; where native code cannot be written without a device they return `Unsupported`.
+- macOS has a GATT-only CoreBluetooth backend (PSM `0`, no L2CAP, no scanning), not hardware
+  verified. Linux (BlueZ) and Windows return `Unsupported`. A peripheral cannot hang up on a central
+  on CoreBluetooth, so closing a link ends the host's side and the phone notices by timeout.
+- A macOS app needs `NSBluetoothAlwaysUsageDescription` (`apps/desktop/src-tauri/Info.plist`) or the
+  OS aborts it when Bluetooth is first used.
 - No throughput, latency or loss number exists yet.

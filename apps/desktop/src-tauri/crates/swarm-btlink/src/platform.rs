@@ -1,6 +1,9 @@
 //! Per-OS backends.
 //!
-//! None of them is implemented. Advertising a GATT peripheral with an L2CAP
+//! macOS has a GATT-only CoreBluetooth backend (`macos.rs`, not hardware verified);
+//! Linux and Windows are not implemented.
+//!
+//! For the OSes without one: Advertising a GATT peripheral with an L2CAP
 //! channel (CoreBluetooth `CBPeripheralManager`, BlueZ `LEAdvertisingManager1` +
 //! `GattManager1` + an `AF_BLUETOOTH` L2CAP listener, Windows
 //! `GattServiceProvider`) is native code that cannot be written or checked
@@ -15,7 +18,7 @@ use futures_util::FutureExt;
 use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
-const BACKEND: &str = "macOS CoreBluetooth backend not implemented (needs CBPeripheralManager + L2CAP publish, unverified on hardware)";
+const BACKEND: &str = "macOS backend is GATT-only; this stub is unused there";
 #[cfg(target_os = "linux")]
 const BACKEND: &str = "Linux BlueZ backend not implemented (needs BlueZ D-Bus GATT/advertising + L2CAP listener, unverified on hardware)";
 #[cfg(windows)]
@@ -24,6 +27,7 @@ const BACKEND: &str = "Windows GATT backend not implemented (GattServiceProvider
 const BACKEND: &str = "Bluetooth link is not available on this OS";
 
 /// The OS backend; every call reports `Unsupported` until a real one exists.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub struct UnsupportedApi;
 
 impl BtLinkApi for UnsupportedApi {
@@ -46,6 +50,12 @@ impl BtLinkApi for UnsupportedApi {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn default_api() -> Arc<dyn BtLinkApi> {
+    Arc::new(crate::macos::MacosApi::new())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn default_api() -> Arc<dyn BtLinkApi> {
     Arc::new(UnsupportedApi)
 }
