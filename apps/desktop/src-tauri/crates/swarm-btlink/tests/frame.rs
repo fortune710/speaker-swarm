@@ -19,7 +19,10 @@ fn encodes_type_big_endian_length_and_payload() {
         encode(&text("hello")).unwrap(),
         vec![0, 0, 0, 0, 5, b'h', b'e', b'l', b'l', b'o']
     );
-    assert_eq!(encode(&bin(&[1, 2, 3])).unwrap(), vec![1, 0, 0, 0, 3, 1, 2, 3]);
+    assert_eq!(
+        encode(&bin(&[1, 2, 3])).unwrap(),
+        vec![1, 0, 0, 0, 3, 1, 2, 3]
+    );
     let big = encode(&bin(&vec![7; 258])).unwrap();
     assert_eq!(&big[..5], &[1, 0, 0, 1, 2], "258 = 0x0102 big-endian");
 }

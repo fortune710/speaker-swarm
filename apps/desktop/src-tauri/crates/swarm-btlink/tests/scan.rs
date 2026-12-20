@@ -34,8 +34,16 @@ async fn resolves_sightings_to_code_mode_and_rssi() {
     assert_eq!(
         s.rooms(),
         vec![
-            NearbyRoom { code: "K7P2".into(), mode: AdvertMode::Bluetooth, rssi: -42 },
-            NearbyRoom { code: "ABCD".into(), mode: AdvertMode::Cloud, rssi: -60 },
+            NearbyRoom {
+                code: "K7P2".into(),
+                mode: AdvertMode::Bluetooth,
+                rssi: -42
+            },
+            NearbyRoom {
+                code: "ABCD".into(),
+                mode: AdvertMode::Cloud,
+                rssi: -60
+            },
         ],
         "strongest first"
     );

@@ -18,10 +18,7 @@ fn cfg(max_links: usize) -> BtHostConfig {
 
 type Collected = Arc<Mutex<Vec<Box<dyn Link>>>>;
 
-fn start_collecting(
-    api: &MockBtLinkApi,
-    max: usize,
-) -> (BtHost, Collected, oneshot::Sender<()>) {
+fn start_collecting(api: &MockBtLinkApi, max: usize) -> (BtHost, Collected, oneshot::Sender<()>) {
     let got: Collected = Arc::default();
     let g = got.clone();
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
@@ -83,7 +80,11 @@ async fn a_failing_backend_surfaces_its_error_and_leaves_nothing_advertised() {
 
 #[tokio::test]
 async fn adapts_a_fragmented_central_to_a_relay_link_and_back() {
-    for (transport, mtu) in [(LinkTransport::L2cap, 512), (LinkTransport::Gatt, 20), (LinkTransport::Gatt, 3)] {
+    for (transport, mtu) in [
+        (LinkTransport::L2cap, 512),
+        (LinkTransport::Gatt, 20),
+        (LinkTransport::Gatt, 3),
+    ] {
         let api = MockBtLinkApi::new();
         let (_host, got, _tx) = start_collecting(&api, 5);
         let mut central = api.connect(transport, mtu);
@@ -99,14 +100,19 @@ async fn adapts_a_fragmented_central_to_a_relay_link_and_back() {
         );
         assert_eq!(stream.recv().await, Some(LinkMessage::Binary(vec![5; 700])));
         // Host to central: larger than the MTU, split by the host.
-        sink.send(LinkMessage::Text("x".repeat(1000))).await.unwrap();
+        sink.send(LinkMessage::Text("x".repeat(1000)))
+            .await
+            .unwrap();
         sink.send(LinkMessage::Binary(vec![1, 2, 3])).await.unwrap();
         let f1 = central.recv_frame().await.unwrap();
         assert_eq!(f1.payload, "x".repeat(1000).into_bytes());
         assert_eq!(central.recv_frame().await.unwrap().payload, vec![1, 2, 3]);
         sink.close().await;
         drop(sink);
-        assert!(central.recv_frame().await.is_none(), "closed link ends the central");
+        assert!(
+            central.recv_frame().await.is_none(),
+            "closed link ends the central"
+        );
     }
 }
 
@@ -137,7 +143,11 @@ async fn enforces_the_max_link_count_and_frees_slots() {
             .is_none(),
         "third link is refused (closed)"
     );
-    assert_eq!(got.lock().unwrap().len(), 2, "the refused link never reaches the relay");
+    assert_eq!(
+        got.lock().unwrap().len(),
+        2,
+        "the refused link never reaches the relay"
+    );
     // First central hangs up and the relay drops its link: a slot frees.
     c1.disconnect();
     let first = got.lock().unwrap().remove(0);
@@ -192,9 +202,20 @@ async fn serves_the_real_relay_protocol_end_to_end_over_bluetooth() {
             break;
         }
     }
-    // The advert ends with the relay.
+    // Stopping the relay closes the link and ends the advert.
     relay.stop().await;
-    assert!(node.recv_frame().await.is_none() || true);
+    let drained = tokio::time::timeout(Duration::from_secs(2), async {
+        while node.recv_frame().await.is_some() {}
+    })
+    .await;
+    assert!(drained.is_ok(), "the node's link is closed");
+    for _ in 0..200 {
+        if api.advertising().is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(api.advertising(), None);
 }
 
 #[test]

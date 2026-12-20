@@ -12,7 +12,9 @@ pub mod ids;
 pub mod platform;
 pub mod scan;
 
-pub use api::{BtError, BtLinkApi, BtLinkConn, LinkTransport, MockBtLinkApi, MockCentral, Sighting};
+pub use api::{
+    BtError, BtLinkApi, BtLinkConn, LinkTransport, MockBtLinkApi, MockCentral, Sighting,
+};
 pub use frame::{encode, Frame, FrameDecoder, FrameError, FrameKind, MAX_PAYLOAD};
 pub use host::{BtHost, BtHostConfig};
 pub use ids::{advert_uuid, hash_room_code, parse_advert_uuid, resolve_code_from_hash, AdvertMode};

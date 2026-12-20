@@ -1,5 +1,7 @@
 use swarm_btlink::ids::{GATT_SERVICE_UUID, PSM_CHARACTERISTIC_UUID};
-use swarm_btlink::{advert_uuid, hash_room_code, parse_advert_uuid, resolve_code_from_hash, AdvertMode};
+use swarm_btlink::{
+    advert_uuid, hash_room_code, parse_advert_uuid, resolve_code_from_hash, AdvertMode,
+};
 
 // Vectors computed with `hashRoomCode` / `advertUuid` in apps/mobile/src/discovery/ble.ts.
 const VECTORS: [(&str, u32, &str); 4] = [
@@ -40,10 +42,22 @@ fn parse_reads_hash_and_mode_and_rejects_foreign_uuids() {
         parse_advert_uuid("5357524D-5350-4B52-8000-000159C5D927"),
         Some((1506138407, AdvertMode::Bluetooth))
     );
-    assert_eq!(parse_advert_uuid("5357524d-5350-4b52-8000-000259c5d927"), None);
-    assert_eq!(parse_advert_uuid("0000180f-0000-1000-8000-00805f9b34fb"), None);
-    assert_eq!(parse_advert_uuid("5357524d-5350-4b52-8000-000059c5d92"), None);
-    assert_eq!(parse_advert_uuid("5357524d-5350-4b52-8000-000059c5d92z"), None);
+    assert_eq!(
+        parse_advert_uuid("5357524d-5350-4b52-8000-000259c5d927"),
+        None
+    );
+    assert_eq!(
+        parse_advert_uuid("0000180f-0000-1000-8000-00805f9b34fb"),
+        None
+    );
+    assert_eq!(
+        parse_advert_uuid("5357524d-5350-4b52-8000-000059c5d92"),
+        None
+    );
+    assert_eq!(
+        parse_advert_uuid("5357524d-5350-4b52-8000-000059c5d92z"),
+        None
+    );
 }
 
 #[test]
@@ -51,7 +65,11 @@ fn resolves_a_hash_back_to_its_code() {
     for (code, hash, _) in VECTORS {
         assert_eq!(resolve_code_from_hash(hash).as_deref(), Some(code));
     }
-    assert_eq!(resolve_code_from_hash(7), None, "no valid code has this hash");
+    assert_eq!(
+        resolve_code_from_hash(7),
+        None,
+        "no valid code has this hash"
+    );
 }
 
 #[test]
