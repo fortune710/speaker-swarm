@@ -5,18 +5,16 @@
 //! Level/state/permission-prompt updates are events.
 
 use serde_json::json;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use swarm_capture::device_watch::WatchConfig;
 use swarm_capture::driver::CaptureDriver;
 use swarm_capture::exclusion::ExclusionPolicy;
-use swarm_capture::opus::OpusFrameEncoder;
-use swarm_capture::packetizer::{encode_wire, WirePacket};
 use swarm_capture::platform::{permission_settings, platform_backend};
 use swarm_capture::session::{Output, SessionConfig, SessionState};
+use swarm_capture::streams::DualEncoder;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
-
-const OPUS_BITRATE: i32 = 128_000;
 
 #[derive(Default)]
 pub struct CaptureState(Mutex<Option<CaptureDriver>>);
@@ -75,7 +73,7 @@ pub fn capture_list_sources(
 ) -> Vec<serde_json::Value> {
     // Listing needs a backend; spin one up idle (it opens no device until `start`).
     let mut guard = state.0.lock().unwrap();
-    let driver = guard.get_or_insert_with(|| spawn_driver(app, None, 0.0, None));
+    let driver = guard.get_or_insert_with(|| spawn_driver(app, None, 0.0, None, Arc::default()));
     driver
         .sources()
         .into_iter()
@@ -88,10 +86,11 @@ fn spawn_driver(
     device: Option<String>,
     offset_ms: f64,
     frames: Option<Channel<InvokeResponseBody>>,
+    low_rate: Arc<AtomicBool>,
 ) -> CaptureDriver {
     let cfg = session_config(device);
     let policy = cfg.exclusion.clone();
-    let mut encoder = OpusFrameEncoder::new(OPUS_BITRATE).ok();
+    let mut encoder = DualEncoder::new(false).ok();
     CaptureDriver::spawn(
         move || platform_backend(&policy).expect("a capture backend exists for this OS"),
         cfg,
@@ -100,22 +99,16 @@ fn spawn_driver(
                 // Same frames also drive the native Bluetooth outputs, in-process.
                 crate::output::tap(&app, &f, offset_ms);
                 let Some(ch) = &frames else { return };
-                let payload = if f.silence {
-                    Vec::new()
-                } else {
-                    match encoder.as_mut().map(|e| e.encode(&f.samples)) {
-                        Some(Ok(p)) => p,
-                        _ => return, // encode failure: drop the frame, the node conceals it
-                    }
-                };
-                let pkt = WirePacket {
-                    seq: f.seq,
-                    capture_host_ms: f.capture_host_ms + offset_ms,
-                    sample_index: f.sample_index as f64,
-                    silence: f.silence,
-                    payload,
-                };
-                if let Ok(bytes) = encode_wire(&pkt) {
+                let Some(enc) = encoder.as_mut() else { return };
+                // The 64 kbps stream exists only while a Bluetooth link is hosted.
+                if enc.low_rate_enabled() != low_rate.load(Ordering::SeqCst)
+                    && enc.set_low_rate(low_rate.load(Ordering::SeqCst)).is_err()
+                {
+                    return;
+                }
+                // Normal packet first, then the low-rate one; the web client forwards
+                // both as opaque binary frames and the relay routes them per link kind.
+                for (_, bytes) in enc.wire_packets(&f, offset_ms) {
                     let _ = ch.send(InvokeResponseBody::Raw(bytes));
                 }
             }
@@ -152,6 +145,7 @@ pub fn capture_start(
     offset_ms: f64,
     device: Option<String>,
     on_frame: Channel<InvokeResponseBody>,
+    bt: State<'_, crate::bt::BtState>,
 ) -> Result<(), String> {
     if !offset_ms.is_finite() {
         return Err("offset_ms must be a finite number".into());
@@ -160,7 +154,7 @@ pub fn capture_start(
     let mut guard = state.0.lock().unwrap();
     // Replace any previous driver (its Drop joins the capture thread and stops the device).
     *guard = None;
-    let driver = spawn_driver(app, device, offset_ms, Some(on_frame));
+    let driver = spawn_driver(app, device, offset_ms, Some(on_frame), bt.low_rate_flag());
     driver.start();
     *guard = Some(driver);
     Ok(())
@@ -186,15 +180,6 @@ pub fn capture_retry(state: State<'_, CaptureState>) {
 pub fn capture_stop(state: State<'_, CaptureState>) {
     // Dropping the driver stops capture and joins its thread.
     *state.0.lock().unwrap() = None;
-}
-
-/// Whether the 64 kbps Bluetooth stream is produced (a Bluetooth link is hosted).
-pub fn set_bluetooth_stream(_on: bool) {
-    unimplemented!()
-}
-
-pub fn bluetooth_stream_enabled() -> bool {
-    unimplemented!()
 }
 
 #[cfg(test)]

@@ -37,9 +37,9 @@ impl<R: tauri::Runtime> AssetProvider for TauriAssets<R> {
     }
 }
 
-struct Lan {
-    relay: Mutex<Option<RelayHandle>>,
-    discovery: Arc<dyn Discovery>,
+pub(crate) struct Lan {
+    pub(crate) relay: Mutex<Option<RelayHandle>>,
+    pub(crate) discovery: Arc<dyn Discovery>,
 }
 
 #[derive(Serialize)]
@@ -52,7 +52,7 @@ struct RelayInfo {
 }
 
 #[derive(Serialize, PartialEq, Clone)]
-struct LanRoomDto {
+pub(crate) struct LanRoomDto {
     name: String,
     code: String,
     host: String,
@@ -116,7 +116,7 @@ fn lan_rooms(lan: State<'_, Lan>) -> Vec<LanRoomDto> {
     rooms_dto(&*lan.discovery)
 }
 
-fn rooms_dto(d: &dyn Discovery) -> Vec<LanRoomDto> {
+pub(crate) fn rooms_dto(d: &dyn Discovery) -> Vec<LanRoomDto> {
     d.rooms()
         .into_iter()
         .map(
@@ -150,6 +150,7 @@ pub fn run() {
         .manage(capture::CaptureState::default())
         .manage(nowplaying::NowPlayingState::new())
         .manage(output::OutputState::default())
+        .manage(bt::BtState::new(swarm_btlink::platform::default_api()))
         .manage(Lan {
             relay: Mutex::new(None),
             discovery: discovery.clone(),
@@ -166,6 +167,7 @@ pub fn run() {
                     let now = rooms_dto(&*discovery);
                     if now != last {
                         let _ = handle.emit("lan-rooms-changed", &now);
+                        bt::emit_nearby(&handle, &*discovery);
                         last = now;
                     }
                 }
@@ -193,7 +195,12 @@ pub fn run() {
             lan_relay_start,
             lan_relay_stop,
             lan_relay_status,
-            lan_rooms
+            lan_rooms,
+            bt::bt_link_start,
+            bt::bt_link_stop,
+            bt::nearby_scan_start,
+            bt::nearby_scan_stop,
+            bt::nearby_lan_rooms
         ])
         .build(tauri::generate_context!())
         .expect("error while building Swarm desktop")

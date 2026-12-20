@@ -4,10 +4,15 @@
 
 use crate::LanRoomDto;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use swarm_btlink::{BtHost, BtLinkApi, NearbyRoom, NearbyScanner};
-use swarm_relay::RelayHandle;
+use std::time::Duration;
+use swarm_btlink::{
+    advert_uuid, AdvertMode, BtHost, BtHostConfig, BtLinkApi, NearbyRoom, NearbyScanner,
+};
+use swarm_relay::{Discovery, RelayHandle};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +28,12 @@ pub struct BtState {
     api: Arc<dyn BtLinkApi>,
     host: Mutex<Option<BtHost>>,
     scanner: Mutex<Option<NearbyScanner>>,
+    /// Read by capture each frame: produce the 64 kbps stream while a link is hosted.
+    low_rate: Arc<AtomicBool>,
 }
+
+/// How long a Bluetooth sighting stays listed after the last advertisement.
+const SIGHTING_TTL: Duration = Duration::from_secs(10);
 
 impl BtState {
     pub fn new(api: Arc<dyn BtLinkApi>) -> Self {
@@ -31,45 +41,175 @@ impl BtState {
             api,
             host: Mutex::new(None),
             scanner: Mutex::new(None),
+            low_rate: Arc::default(),
         }
+    }
+
+    /// The flag capture polls to decide whether to encode the Bluetooth stream.
+    pub fn low_rate_flag(&self) -> Arc<AtomicBool> {
+        self.low_rate.clone()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // read by tests; capture polls the flag itself
+    pub fn low_rate_enabled(&self) -> bool {
+        self.low_rate.load(Ordering::SeqCst)
     }
 
     /// Advertise the room over Bluetooth and serve links into the relay. Also turns
     /// the 64 kbps Opus stream on. Must run inside a tokio runtime.
     pub fn start_link(
         &self,
-        _relay: &RelayHandle,
-        _code: &str,
-        _max_links: Option<usize>,
+        relay: &RelayHandle,
+        code: &str,
+        max_links: Option<usize>,
     ) -> Result<BtLinkInfo, String> {
-        unimplemented!()
+        self.stop_link();
+        let cfg = BtHostConfig {
+            code: code.to_uppercase(),
+            mode: AdvertMode::Bluetooth,
+            // No L2CAP server backend exists yet: centrals use the GATT fallback.
+            psm: 0,
+            max_links: max_links.unwrap_or(BtHostConfig::DEFAULT_MAX_LINKS).max(1),
+        };
+        let info = BtLinkInfo {
+            service_uuid: advert_uuid(&cfg.code, cfg.mode),
+            psm: cfg.psm,
+            max_links: cfg.max_links,
+        };
+        let (attach_to, stopped) = (relay.clone(), relay.clone());
+        let flag = self.low_rate.clone();
+        let host = BtHost::start(
+            self.api.clone(),
+            cfg,
+            move |l| attach_to.attach_link(l),
+            async move {
+                // The advert and the extra stream end with the room.
+                stopped.stopped().await;
+                flag.store(false, Ordering::SeqCst);
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        *self.host.lock().unwrap() = Some(host);
+        self.low_rate.store(true, Ordering::SeqCst);
+        Ok(info)
     }
 
     /// Idempotent. Stops advertising and the low-rate stream.
     pub fn stop_link(&self) {
-        unimplemented!()
+        if let Some(h) = self.host.lock().unwrap().take() {
+            h.stop();
+        }
+        self.low_rate.store(false, Ordering::SeqCst);
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn link_running(&self) -> bool {
-        unimplemented!()
+        self.host
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|h| h.is_running())
     }
 
-    pub fn scan_start(&self, _on_change: impl Fn() + Send + Sync + 'static) -> Result<(), String> {
-        unimplemented!()
+    pub fn scan_start(&self, on_change: impl Fn() + Send + Sync + 'static) -> Result<(), String> {
+        self.scan_stop();
+        let s = NearbyScanner::start(self.api.clone(), SIGHTING_TTL, on_change)
+            .map_err(|e| e.to_string())?;
+        *self.scanner.lock().unwrap() = Some(s);
+        Ok(())
     }
 
     pub fn scan_stop(&self) {
-        unimplemented!()
+        if let Some(s) = self.scanner.lock().unwrap().take() {
+            s.stop();
+        }
     }
 
     pub fn nearby_rooms(&self) -> Vec<NearbyRoom> {
-        unimplemented!()
+        self.scanner
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.rooms())
+            .unwrap_or_default()
     }
 }
 
 /// The `nearby://changed` event body: LAN rooms (mDNS) and Bluetooth sightings.
-pub fn nearby_payload(_lan: &[LanRoomDto], _bt: &[NearbyRoom]) -> Value {
-    unimplemented!()
+pub fn nearby_payload(lan: &[LanRoomDto], bt: &[NearbyRoom]) -> Value {
+    json!({
+        "lan": lan,
+        "bluetooth": bt.iter().map(|r| json!({
+            "code": r.code,
+            "mode": match r.mode {
+                AdvertMode::Cloud => "cloud",
+                AdvertMode::Bluetooth => "bluetooth",
+            },
+            "rssi": r.rssi,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+// ───────────────────────── commands ─────────────────────────
+
+/// Host the current LAN room over Bluetooth too. `code` is the room's code.
+#[tauri::command]
+pub async fn bt_link_start(
+    bt: State<'_, BtState>,
+    lan: State<'_, crate::Lan>,
+    code: String,
+    max_links: Option<usize>,
+) -> Result<BtLinkInfo, String> {
+    let relay = lan
+        .relay
+        .lock()
+        .await
+        .as_ref()
+        .filter(|h| h.is_running())
+        .cloned()
+        .ok_or("Start the room first: the Bluetooth link serves the running relay.")?;
+    bt.start_link(&relay, &code, max_links)
+}
+
+#[tauri::command]
+pub fn bt_link_stop(bt: State<'_, BtState>) {
+    bt.stop_link();
+}
+
+/// Scan for nearby rooms; results arrive as `nearby://changed` events.
+#[tauri::command]
+pub fn nearby_scan_start(
+    app: AppHandle,
+    bt: State<'_, BtState>,
+    lan: State<'_, crate::Lan>,
+) -> Result<(), String> {
+    let discovery = lan.discovery.clone();
+    let handle = app.clone();
+    bt.scan_start(move || emit_nearby(&handle, &*discovery))
+}
+
+#[tauri::command]
+pub fn nearby_scan_stop(app: AppHandle, bt: State<'_, BtState>, lan: State<'_, crate::Lan>) {
+    bt.scan_stop();
+    emit_nearby(&app, &*lan.discovery);
+}
+
+/// Desktops announcing a room on this network (mDNS), as `lan_rooms` returns.
+#[tauri::command]
+pub fn nearby_lan_rooms(lan: State<'_, crate::Lan>) -> Vec<LanRoomDto> {
+    crate::rooms_dto(&*lan.discovery)
+}
+
+/// Push the combined nearby list to the UI.
+pub fn emit_nearby(app: &AppHandle, discovery: &dyn Discovery) {
+    let bt = app
+        .try_state::<BtState>()
+        .map(|s| s.nearby_rooms())
+        .unwrap_or_default();
+    let _ = app.emit(
+        "nearby://changed",
+        nearby_payload(&crate::rooms_dto(discovery), &bt),
+    );
 }
 
 #[cfg(test)]
@@ -96,16 +236,22 @@ mod tests {
         let st = BtState::new(Arc::new(api.clone()));
         let r = relay().await;
         let info = st.start_link(&r, "ABCD", Some(3)).unwrap();
-        assert_eq!(info.service_uuid, advert_uuid("ABCD", AdvertMode::Bluetooth));
+        assert_eq!(
+            info.service_uuid,
+            advert_uuid("ABCD", AdvertMode::Bluetooth)
+        );
         assert_eq!(info.max_links, 3);
-        assert_eq!(api.advertising(), Some((info.service_uuid.clone(), info.psm)));
+        assert_eq!(
+            api.advertising(),
+            Some((info.service_uuid.clone(), info.psm))
+        );
         assert!(st.link_running());
-        assert!(crate::capture::bluetooth_stream_enabled());
+        assert!(st.low_rate_enabled());
         st.stop_link();
         st.stop_link();
         assert_eq!(api.advertising(), None);
         assert!(!st.link_running());
-        assert!(!crate::capture::bluetooth_stream_enabled());
+        assert!(!st.low_rate_enabled());
         r.stop().await;
     }
 
@@ -120,7 +266,7 @@ mod tests {
         let e = st.start_link(&r, "ABCD", None).unwrap_err();
         assert!(e.contains("no radio"), "{e}");
         assert!(!st.link_running());
-        assert!(!crate::capture::bluetooth_stream_enabled(), "failed start leaves the stream off");
+        assert!(!st.low_rate_enabled(), "failed start leaves the stream off");
         r.stop().await;
     }
 
@@ -169,7 +315,11 @@ mod tests {
         assert_eq!(v["bluetooth"][0]["rssi"], -50);
         let cloud = nearby_payload(
             &[],
-            &[NearbyRoom { code: "ABCD".into(), mode: AdvertMode::Cloud, rssi: -70 }],
+            &[NearbyRoom {
+                code: "ABCD".into(),
+                mode: AdvertMode::Cloud,
+                rssi: -70,
+            }],
         );
         assert_eq!(cloud["bluetooth"][0]["mode"], "cloud");
         assert_eq!(cloud["lan"].as_array().unwrap().len(), 0);

@@ -64,7 +64,7 @@ impl NearbyScanner {
                         let changed = {
                             let mut m = task_seen.lock().unwrap();
                             let prev = m.insert(code, (room, Instant::now()));
-                            prev.map_or(true, |(p, _)| p.mode != mode)
+                            prev.is_none_or(|(p, _)| p.mode != mode)
                         };
                         if changed {
                             on_change();

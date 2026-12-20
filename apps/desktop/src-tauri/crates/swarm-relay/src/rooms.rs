@@ -219,12 +219,12 @@ impl Room {
     pub fn broadcast_binary(&self, data: &[u8], except: Option<&str>) {
         let class = audio_class(data);
         for c in self.clients.values() {
-            let wanted = match (class, c.kind) {
-                (AudioClass::Other, _) => true,
-                (AudioClass::Normal, LinkKind::WebSocket) => true,
-                (AudioClass::LowRate, LinkKind::Bluetooth) => true,
-                _ => false,
-            };
+            let wanted = matches!(
+                (class, c.kind),
+                (AudioClass::Other, _)
+                    | (AudioClass::Normal, LinkKind::WebSocket)
+                    | (AudioClass::LowRate, LinkKind::Bluetooth)
+            );
             if wanted && Some(c.node_id.as_str()) != except {
                 let _ = c.tx.send(Message::Binary(data.to_vec()));
             }
