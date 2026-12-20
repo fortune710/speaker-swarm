@@ -1,14 +1,14 @@
 use crate::discovery::{Discovery, LanRoom};
+use crate::link::{Link, LinkKind, LinkMessage as Message, WsLink};
 use crate::local_only::is_private_addr;
 use crate::rooms::{rand_hex, text, text_raw, Client, Room, StreamMeta, Tx};
 use crate::tls::generate_cert;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::State;
 use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use futures_util::{SinkExt, StreamExt};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
@@ -124,6 +124,17 @@ pub struct RelayHandle {
 impl RelayHandle {
     pub fn addr(&self) -> SocketAddr {
         self.shared.addr
+    }
+
+    /// Serve a non-WebSocket connection (a Bluetooth link) with the same
+    /// protocol. The link counts as an open connection until it ends.
+    pub fn attach_link(&self, link: Box<dyn Link>) {
+        let sh = self.shared.clone();
+        let guard = ConnGuard::new(&sh);
+        tokio::spawn(async move {
+            let _guard = guard;
+            handle_socket(sh, link).await;
+        });
     }
 
     pub fn is_running(&self) -> bool {
@@ -449,7 +460,7 @@ fn close_room(sh: &Arc<Shared>, reason: &str) {
     );
     for c in room.clients.values() {
         let _ = c.tx.send(msg.clone());
-        let _ = c.tx.send(Message::Close(None));
+        let _ = c.tx.send(Message::Close);
     }
     sh.discovery.withdraw(&room.code);
 }
@@ -509,7 +520,7 @@ async fn ws_handler(ws: WebSocketUpgrade, State(sh): State<Arc<Shared>>) -> Resp
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |sock| async move {
             let _guard = guard;
-            handle_socket(sh, sock).await;
+            handle_socket(sh, Box::new(WsLink(sock))).await;
         })
 }
 
@@ -521,9 +532,11 @@ fn err(code: &str, message: &str, id: Option<&Value>) -> Message {
     )
 }
 
-async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
+/// Runs the protocol for one connection until it ends. Transport-agnostic.
+async fn handle_socket(sh: Arc<Shared>, link: Box<dyn Link>) {
     let conn_id = sh.next_conn.fetch_add(1, Ordering::SeqCst);
-    let (mut sink, mut stream) = sock.split();
+    let link_kind = link.kind();
+    let (mut sink, mut stream) = link.split();
     let (tx, mut rx) = Tx::channel();
     // Writer outlives this function so queued `room.closed` + Close still flush.
     // A peer that stops reading is cut off after `WRITE_TIMEOUT`, and the hard
@@ -531,7 +544,7 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
     let writer_guard = ConnGuard::new(&sh);
     let mut kill = sh.kill.subscribe();
     let write_timeout = sh.cfg.write_timeout;
-    // The reader must not outlive a writer that gave up: the socket would
+    // The reader must not outlive a writer that gave up: the link would
     // stay open and the node would keep its slot with nothing able to send.
     let writer_done = Arc::new(Notify::new());
     let signal_done = writer_done.clone();
@@ -539,7 +552,7 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
         let _guard = writer_guard;
         let flush = async {
             while let Some(m) = rx.recv().await {
-                let close = matches!(m, Message::Close(_));
+                let close = matches!(m, Message::Close);
                 match tokio::time::timeout(write_timeout, sink.send(m)).await {
                     Ok(Ok(())) if !close => {}
                     _ => break,
@@ -561,10 +574,9 @@ async fn handle_socket(sh: Arc<Shared>, sock: WebSocket) {
             _ = wait_stop(&mut shutdown) => break,
             _ = tx.overflowed() => break, // receiver too slow: cut it loose
             _ = writer_done.notified() => break, // writer gave up: nothing can reach this peer
-            msg = stream.next() => match msg {
-                Some(Ok(Message::Text(t))) => on_text(&sh, conn_id, &tx, &mut me, &t),
-                Some(Ok(Message::Binary(b))) => on_binary(&sh, conn_id, me.as_deref(), &b),
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            msg = stream.recv() => match msg {
+                Some(Message::Text(t)) => on_text(&sh, conn_id, link_kind, &tx, &mut me, &t),
+                Some(Message::Binary(b)) => on_binary(&sh, conn_id, me.as_deref(), &b),
                 _ => break,
             }
         }
@@ -583,7 +595,14 @@ fn on_binary(sh: &Shared, conn_id: u64, me: Option<&str>, data: &[u8]) {
     }
 }
 
-fn on_text(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, raw: &str) {
+fn on_text(
+    sh: &Arc<Shared>,
+    conn_id: u64,
+    link_kind: LinkKind,
+    tx: &Tx,
+    me: &mut Option<String>,
+    raw: &str,
+) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         let _ = tx.send(err("BAD_MESSAGE", "Invalid JSON", None));
         return;
@@ -608,14 +627,21 @@ fn on_text(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, raw
                 "v": PROTOCOL_VERSION, "type": "clock.pong", "t0": v["t0"], "t1": now, "t2": now
             })));
         }
-        "room.create" => on_create(sh, conn_id, tx, me, &v),
-        "room.join" => on_join(sh, conn_id, tx, me, &v),
+        "room.create" => on_create(sh, conn_id, link_kind, tx, me, &v),
+        "room.join" => on_join(sh, conn_id, link_kind, tx, me, &v),
         "room.leave" => on_leave(sh, conn_id, tx, me),
         _ => on_in_room(sh, conn_id, tx, me.as_deref(), kind, &v),
     }
 }
 
-fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: &Value) {
+fn on_create(
+    sh: &Arc<Shared>,
+    conn_id: u64,
+    link_kind: LinkKind,
+    tx: &Tx,
+    me: &mut Option<String>,
+    v: &Value,
+) {
     let id = v.get("id");
     if me.is_some() {
         let _ = tx.send(err("FORBIDDEN", "Already in a room", id));
@@ -642,6 +668,7 @@ fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v
         resume_token: rand_hex(12),
         conn_id,
         tx: tx.clone(),
+        kind: link_kind,
     };
     room.host_id = host.node_id.clone();
     let _ = tx.send(text(&json!({
@@ -658,7 +685,14 @@ fn on_create(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v
     *guard = Some(room);
 }
 
-fn on_join(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: &Value) {
+fn on_join(
+    sh: &Arc<Shared>,
+    conn_id: u64,
+    link_kind: LinkKind,
+    tx: &Tx,
+    me: &mut Option<String>,
+    v: &Value,
+) {
     let id = v.get("id");
     if me.is_some() {
         let _ = tx.send(err("FORBIDDEN", "Already in a room", id));
@@ -712,6 +746,7 @@ fn on_join(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>, v: 
         resume_token: rand_hex(12),
         conn_id,
         tx: tx.clone(),
+        kind: link_kind,
     };
     let presence = Room::presence_of(&client);
     let resume_token = client.resume_token.clone();
@@ -761,7 +796,7 @@ fn on_leave(sh: &Arc<Shared>, conn_id: u64, tx: &Tx, me: &mut Option<String>) {
         close_room(sh, "host_left");
         sh.shutdown.send_replace(true);
     } else {
-        let _ = tx.send(Message::Close(None));
+        let _ = tx.send(Message::Close);
     }
 }
 

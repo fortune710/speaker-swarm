@@ -54,7 +54,9 @@ async fn join_over_a_link_gets_room_joined() {
     let (h, _d) = start_relay(fast_cfg()).await;
     let host = create_room(&h).await;
     let mut p = attach(&h);
-    p.send(msg(json!({"type": "room.join", "code": host.code, "displayName": "bt"})));
+    p.send(msg(
+        json!({"type": "room.join", "code": host.code, "displayName": "bt"}),
+    ));
     let joined = recv_json(&mut p, |v| v["type"] == "room.joined").await;
     assert_eq!(joined["role"], "node");
     assert!(joined["nodeId"].is_string());
@@ -94,7 +96,10 @@ async fn room_close_disconnects_links() {
     send(&mut host.ws, json!({"type": "room.leave"})).await;
     let closed = recv_json(&mut p, |v| v["type"] == "room.closed").await;
     assert_eq!(closed["reason"], "host_left");
-    assert!(peer_closed(&mut p).await, "link is closed after room.closed");
+    assert!(
+        peer_closed(&mut p).await,
+        "link is closed after room.closed"
+    );
 }
 
 #[tokio::test]
