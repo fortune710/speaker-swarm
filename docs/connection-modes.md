@@ -16,3 +16,12 @@ A host chooses how its room is reached: **Cloud**, **Local network** (LAN) or **
 - **Not yet:** the Bluetooth card stays disabled and Bluetooth-only rooms are listed but not joinable
   until the Bluetooth link ships (see ADR 0005). Nothing about Bluetooth rooms has been measured on
   hardware.
+
+## Phone side of the Bluetooth link (PR C)
+The phone joins a Bluetooth-mode room with `joinBluetooth(code)`: `BleSocket` (a WebSocket-shaped socket)
+runs the ADR 0005 frame stream over the native `NativeBleLink` (Swift/Kotlin), and `SignalingClient` is
+unchanged apart from a socket factory. The network guard allows `ble://` URLs because no internet is used.
+
+**Verification status:** the TypeScript is unit-tested with fakes. `NativeBleLink.swift` passes
+`swiftc -typecheck` for iOS only. `NativeBleLink.kt` was not compiled. Neither has run on a device, and
+no throughput, latency or loss number exists: the spike in `docs/bluetooth-link-spike.md` has not been run.

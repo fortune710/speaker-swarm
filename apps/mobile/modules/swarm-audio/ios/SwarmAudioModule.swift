@@ -24,6 +24,13 @@ public class SwarmAudioModule: Module {
     b.onSighting = { [weak self] s in self?.sendEvent("bleSighting", s) }
     return b
   }()
+  private lazy var bleLink: NativeBleLink = {
+    let l = NativeBleLink()
+    l.onOpen = { [weak self] in self?.sendEvent("bleLinkOpen", [:]) }
+    l.onData = { [weak self] d in self?.sendEvent("bleLinkData", ["data": d.base64EncodedString()]) }
+    l.onClose = { [weak self] r in self?.sendEvent("bleLinkClose", r.map { ["reason": $0] } ?? [:]) }
+    return l
+  }()
   private var routeObserver: NSObjectProtocol?
 
   private func routeDict() -> [String: Any] {
@@ -44,7 +51,7 @@ public class SwarmAudioModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SwarmAudio")
 
-    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "lanFound", "lanLost", "captureData", "captureState", "captureWarning", "captureError")
+    Events("routeChanged", "micChunk", "captureFrame", "nowPlayingChanged", "engineError", "playerStatus", "bleSighting", "bleLinkOpen", "bleLinkData", "bleLinkClose", "lanFound", "lanLost", "captureData", "captureState", "captureWarning", "captureError")
 
     OnDestroy {
       self.player?.dispose()
@@ -98,6 +105,11 @@ public class SwarmAudioModule: Module {
     Function("bleScanStop") { self.ble.scanStop() }
     Function("bleAdvertiseStart") { (uuid: String) in self.ble.advertiseStart(uuid) }
     Function("bleAdvertiseStop") { self.ble.advertiseStop() }
+    Function("bleLinkOpen") { (code: String) in self.bleLink.open(code: code) }
+    Function("bleLinkWrite") { (b64: String) in
+      if let d = Data(base64Encoded: b64) { self.bleLink.write(d) }
+    }
+    Function("bleLinkClose") { self.bleLink.close() }
 
     // Raw mic for calibration (P3-06). Permission is requested from JS before this is called.
     AsyncFunction("micStart") { () -> [String: Any] in
