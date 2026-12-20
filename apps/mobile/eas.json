@@ -7,6 +7,9 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_SWARM_SERVER_URL": "https://swarm.fortunealebiosu.dev"
+      },
       "ios": {
         "simulator": true
       },
@@ -20,7 +23,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_SWARM_SERVER_URL": "https://staging.example.com"
+        "EXPO_PUBLIC_SWARM_SERVER_URL": "https://swarm.fortunealebiosu.dev"
       },
       "ios": {
         "image": "macos-tahoe-26.6-xcode-27.1"
@@ -32,7 +35,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_SWARM_SERVER_URL": "https://swarm.example.com"
+        "EXPO_PUBLIC_SWARM_SERVER_URL": "https://swarm.fortunealebiosu.dev"
       },
       "ios": {
         "image": "macos-tahoe-26.6-xcode-27.1"

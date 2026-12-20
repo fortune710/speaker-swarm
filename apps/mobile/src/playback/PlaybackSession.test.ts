@@ -40,7 +40,7 @@ function setup(opts: { failLoad?: boolean; confident?: () => boolean } = {}) {
     send: (m) => sent.push(m as Record<string, unknown>),
     isClockConfident: opts.confident ?? (() => true),
     onChange: (s) => states.push(s),
-    lockScreen: { title: "Swarm Speaker", artist: "Room ABCD" },
+    lockScreen: { title: "Swarm", artist: "Room ABCD" },
     onAudioReset: () => audioResets++,
   });
   const load = async (id = "a1") => {
@@ -414,7 +414,7 @@ describe("PlaybackSession: lock screen", () => {
     expect(t.backends[0]!.lockScreen).toBeNull();
     await t.play(0, 0);
     expect(t.backends[0]!.lockScreen).toEqual({
-      title: "Swarm Speaker",
+      title: "Swarm",
       artist: "Room ABCD",
       isLiveStream: true,
     });

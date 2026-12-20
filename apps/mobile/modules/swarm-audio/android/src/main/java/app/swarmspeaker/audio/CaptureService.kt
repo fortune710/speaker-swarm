@@ -137,7 +137,7 @@ class CaptureService : Service() {
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sharing phone audio", NotificationManager.IMPORTANCE_LOW))
     return Notification.Builder(this, CHANNEL)
-      .setContentTitle("Swarm Speaker is sharing this phone's audio")
+      .setContentTitle("Swarm is sharing this phone's audio")
       .setSmallIcon(android.R.drawable.ic_media_play)
       .setOngoing(true)
       .build()

@@ -40,7 +40,7 @@ export default function ScanScreen() {
       setHint(null);
       void join(target);
     } else if (gate.rejected(data)) {
-      setHint("That QR code isn't a Swarm Speaker room.");
+      setHint("That QR code isn't a Swarm room.");
     }
   };
 

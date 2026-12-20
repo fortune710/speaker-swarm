@@ -31,7 +31,7 @@ export interface BatteryPrompt {
 }
 
 /**
- * The one-time nudge to exempt Swarm Speaker from battery optimization so
+ * The one-time nudge to exempt Swarm from battery optimization so
  * playback survives long screen-off sessions. It deep-links to settings (the
  * user makes the change); it never uses the REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
  * permission, which Play restricts.

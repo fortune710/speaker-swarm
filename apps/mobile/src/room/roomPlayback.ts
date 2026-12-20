@@ -61,7 +61,7 @@ export function createRoomPlayback(opts: RoomPlaybackOptions): RoomPlayback {
       opts.locks?.update(state.status);
       opts.onChange(state);
     },
-    lockScreen: { title: "Swarm Speaker", artist: `Room ${opts.roomCode}` },
+    lockScreen: { title: "Swarm", artist: `Room ${opts.roomCode}` },
     onAudioReset: opts.onAudioReset,
   });
 

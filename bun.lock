@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "speaker-swarm",
+      "name": "swarm",
       "devDependencies": {
         "@eslint/js": "^9.17.0",
         "@types/bun": "^1.1.14",

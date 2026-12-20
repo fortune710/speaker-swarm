@@ -27,7 +27,7 @@ export function useTestTone() {
       const finished = player.duration > 0 && player.currentTime >= player.duration - 0.05;
       if (finished) void player.seekTo(0);
       player.play();
-      player.setActiveForLockScreen(true, { title: "Swarm Speaker test tone", artist: "440 Hz" });
+      player.setActiveForLockScreen(true, { title: "Swarm test tone", artist: "440 Hz" });
     }
   }, [player]);
 

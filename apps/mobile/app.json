@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Swarm Speaker",
+    "name": "Swarm",
     "slug": "swarm-speaker",
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "swarmspeaker",
     "userInterfaceStyle": "dark",
@@ -11,15 +11,25 @@
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "app.speaker.swarm",
-      "supportsTablet": false,
+      "supportsTablet": true,
       "icon": "./assets/expo.icon",
       "infoPlist": {
-        "NSBluetoothAlwaysUsageDescription": "Swarm Speaker uses Bluetooth only to find rooms hosted nearby. It never reads your devices or shares your name.",
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "NSBluetoothAlwaysUsageDescription": "Swarm uses Bluetooth only to find rooms hosted nearby. It never reads your devices or shares your name.",
         "NSBonjourServices": [
           "_swarmspeaker._tcp"
         ],
-        "NSLocalNetworkUsageDescription": "Swarm Speaker uses your local network to find and join rooms hosted on the same Wi-Fi, even with no internet.",
-        "NSAppleMusicUsageDescription": "Swarm Speaker reads which Apple Music track is playing so it can show it on the host screen. It stays on your phone and is never sent to the room."
+        "NSLocalNetworkUsageDescription": "Swarm uses your local network to find and join rooms hosted on the same Wi-Fi, even with no internet.",
+        "NSAppleMusicUsageDescription": "Swarm reads which Apple Music track is playing so it can show it on the host screen. It stays on your phone and is never sent to the room.",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "entitlements": {
         "com.apple.security.application-groups": [
@@ -70,13 +80,13 @@
         {
           "backgroundColor": "#121212",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 150
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Swarm Speaker listens through the microphone only during room calibration, to locate nearby speakers. Audio never leaves your device.",
+          "microphonePermission": "Swarm listens through the microphone only during room calibration, to locate nearby speakers. Audio never leaves your device.",
           "enableBackgroundPlayback": true,
           "enableBackgroundRecording": false
         }
@@ -84,7 +94,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Swarm Speaker uses the camera only to scan a host's QR code so you can join their room.",
+          "cameraPermission": "Swarm uses the camera only to scan a host's QR code so you can join their room.",
           "recordAudioAndroid": false
         }
       ],
@@ -119,6 +129,12 @@
               ]
             }
           }
+        },
+        "projectId": "aeb1f764-6290-4a68-b98c-cb75155fb80a"
+      },
+      "router": {
+        "asyncRoutes": {
+          "web": true
         }
       }
     }

@@ -144,12 +144,12 @@ impl<A: WinApi> CaptureBackend for WinBackend<A> {
             .then_some(p.own_pid);
         self.warning = (p.exclude_own && exclude.is_none()).then(|| {
             if self.exclusion_supported() {
-                "Swarm Speaker's own audio can't be excluded while a specific output device is selected; \
+                "Swarm's own audio can't be excluded while a specific output device is selected; \
                  use headphones or a separate output device to avoid a feedback loop, or follow the default output."
                     .to_string()
             } else {
                 format!(
-                    "This version of Windows (build {}) can't exclude Swarm Speaker's own audio from capture; \
+                    "This version of Windows (build {}) can't exclude Swarm's own audio from capture; \
                      use headphones or a separate output device to avoid a feedback loop. \
                      Windows 10 build {PROCESS_LOOPBACK_MIN_BUILD} or later supports exclusion.",
                     self.api.build_number()

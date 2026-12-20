@@ -24,14 +24,14 @@ export function detectTabCaptureSupport(env: CaptureEnv): TabCaptureSupport {
     message,
   });
   if (!env.isSecureContext) {
-    return fail("insecure-context", "Tab audio capture needs a secure (https) connection. Open Swarm Speaker over https and try again.");
+    return fail("insecure-context", "Tab audio capture needs a secure (https) connection. Open Swarm over https and try again.");
   }
   if (/Firefox\//.test(ua)) {
-    return fail("firefox", "Firefox can't share a tab's audio. To stream tab audio, host from Chrome or Edge on a computer, or use the Swarm Speaker desktop app.");
+    return fail("firefox", "Firefox can't share a tab's audio. To stream tab audio, host from Chrome or Edge on a computer, or use the Swarm desktop app.");
   }
   const chromium = /Chrome\/|Chromium\/|CriOS\//.test(ua);
   if (/Safari\//.test(ua) && !chromium) {
-    return fail("safari", "Safari can't share a tab's audio. To stream tab audio, host from Chrome or Edge on a computer, or use the Swarm Speaker desktop app.");
+    return fail("safari", "Safari can't share a tab's audio. To stream tab audio, host from Chrome or Edge on a computer, or use the Swarm desktop app.");
   }
   if (!env.hasGetDisplayMedia) {
     return fail("no-getdisplaymedia", "This browser can't capture tab audio (it has no screen-sharing support). Use Chrome or Edge on a computer.");
@@ -152,7 +152,7 @@ export class TabAudioCapture {
       surface,
       feedbackRisk,
       warning: feedbackRisk
-        ? "You shared a whole window or screen, which can include Swarm Speaker's own playback and cause feedback. Share a single Chrome tab instead."
+        ? "You shared a whole window or screen, which can include Swarm's own playback and cause feedback. Share a single Chrome tab instead."
         : undefined,
     };
   }

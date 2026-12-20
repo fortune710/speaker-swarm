@@ -1,9 +1,9 @@
 Pod::Spec.new do |s|
   s.name           = 'SwarmAudio'
   s.version        = '1.0.0'
-  s.summary        = 'Native audio bridge for Swarm Speaker'
-  s.description    = 'Audio route, latency and (later) low-latency playback for Swarm Speaker.'
-  s.author         = 'Swarm Speaker'
+  s.summary        = 'Native audio bridge for Swarm'
+  s.description    = 'Audio route, latency and (later) low-latency playback for Swarm.'
+  s.author         = 'Swarm'
   s.homepage       = 'https://github.com/fortune710/speaker-swarm'
   s.platforms      = {
     :ios => '16.4'

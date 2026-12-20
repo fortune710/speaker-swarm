@@ -151,7 +151,7 @@ impl<A: MacApi> CaptureBackend for MacBackend<A> {
         ) else {
             return Err(CaptureError::Unsupported(if v.major < 13 {
                 format!(
-                    "macOS {}.{} is not supported; Swarm Speaker needs macOS 13 or later",
+                    "macOS {}.{} is not supported; Swarm needs macOS 13 or later",
                     v.major, v.minor
                 )
             } else {

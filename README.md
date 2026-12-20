@@ -1,4 +1,4 @@
-# Swarm Speaker
+# Swarm
 
 Multi-device synchronized speaker swarm — Phase 1 web MVP.
 
