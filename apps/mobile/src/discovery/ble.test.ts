@@ -1,7 +1,15 @@
 /// <reference types="bun" />
 import { describe, expect, test } from "bun:test";
 
-import { advertUuid, BLE_UUID_PREFIX, hashRoomCode, parseAdvertUuid, resolveCodeFromHash } from "./ble";
+import {
+  advertUuid,
+  BLE_UUID_PREFIX,
+  BLE_UUID_PREFIX_BT,
+  hashRoomCode,
+  parseAdvert,
+  parseAdvertUuid,
+  resolveCodeFromHash,
+} from "./ble";
 
 describe("BLE advert payload", () => {
   test("is one service UUID: a fixed Swarm prefix plus a 32-bit hash of the room code", () => {
@@ -39,5 +47,29 @@ describe("BLE advert payload", () => {
     // A hash no valid code produces: 4-char codes cover ~0.9M of 4.3B values.
     const none = [0, 1, 2, 3].map((n) => resolveCodeFromHash(0xffff_ff00 + n)).filter(Boolean);
     expect(none.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("BLE advert mode", () => {
+  test("a Bluetooth-link room advertises on its own prefix, a cloud room on the original one", () => {
+    const cloud = advertUuid("AB2C");
+    const bt = advertUuid("AB2C", "bluetooth");
+    expect(cloud.startsWith(BLE_UUID_PREFIX)).toBe(true);
+    expect(bt.startsWith(BLE_UUID_PREFIX_BT)).toBe(true);
+    expect(bt).not.toBe(cloud);
+    expect(bt.length).toBe(36);
+  });
+
+  test("both prefixes parse to the same hash and report their mode", () => {
+    expect(parseAdvert(advertUuid("AB2C"))).toEqual({ hash: hashRoomCode("AB2C"), mode: "cloud" });
+    expect(parseAdvert(advertUuid("AB2C", "bluetooth").toUpperCase())).toEqual({
+      hash: hashRoomCode("AB2C"),
+      mode: "bluetooth",
+    });
+    expect(parseAdvert("0000180f-0000-1000-8000-00805f9b34fb")).toBeNull();
+  });
+
+  test("parseAdvertUuid still returns just the hash for either mode", () => {
+    expect(parseAdvertUuid(advertUuid("AB2C", "bluetooth"))).toBe(hashRoomCode("AB2C"));
   });
 });

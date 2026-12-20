@@ -23,7 +23,13 @@ describe("NearbyRooms", () => {
     expect(rooms.getSnapshot().status).toBe("scanning");
     radio.sight(advertUuid("AB2C"), -60);
     timers.advance(1000);
-    expect(rooms.getSnapshot().rooms).toEqual([{ code: "AB2C", rssi: -60, lastSeenMs: 100_000 }]);
+    expect(rooms.getSnapshot().rooms).toEqual([{ code: "AB2C", rssi: -60, lastSeenMs: 100_000, mode: "cloud" }]);
+  });
+
+  test("a Bluetooth-link room is listed with the bluetooth mode", async () => {
+    await rooms.start();
+    radio.sight(advertUuid("AB2C", "bluetooth"), -60);
+    expect(rooms.getSnapshot().rooms[0]).toMatchObject({ code: "AB2C", mode: "bluetooth" });
   });
 
   test("the same room heard repeatedly is one entry, with the latest RSSI", async () => {
