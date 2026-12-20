@@ -34,9 +34,10 @@ function setup(opts: { supported?: boolean } = {}) {
     onWarning: () => () => {},
     onError: (l) => ((onError = l), () => void (onError = null)),
   };
+  const controls: string[] = [];
   const now: NowPlaying = { title: "T", artist: "A", album: "", artwork: null, playing: true, sourceApp: "Spotify" };
   const tracker = new NowPlayingTracker({
-    api: { current: async () => now, control: async () => true },
+    api: { current: async () => now, control: async (c) => (controls.push(c), true) },
     timers,
     onChange: () => {},
   });
@@ -66,6 +67,7 @@ function setup(opts: { supported?: boolean } = {}) {
     uploads,
     states,
     tracker,
+    controls,
     frame: (n = 3840) => onFrame?.(new Uint8Array(n), 0),
     capState: (s: CaptureState) => onState?.(s),
     captureError: (m: string) => onError?.(m),
@@ -209,5 +211,40 @@ describe("HostSession: surround and dispose", () => {
     expect(t.json.at(-1)).toMatchObject({ type: "stream.stop", reason: "host-stopped" });
     expect(() => t.session.dispose()).not.toThrow();
     expect(t.timers.pendingCount()).toBe(0);
+  });
+});
+
+describe("transport controls", () => {
+  test("restart replays the file from the start for everyone", async () => {
+    await t.session.playFile({ uri: "file:///a.mp3", name: "a.mp3", mime: "audio/mpeg" });
+    t.session.pause();
+    t.json.length = 0;
+    t.session.restart();
+    expect(t.json).toEqual([expect.objectContaining({ type: "transport.play", assetId: "as1", positionMs: 0 })]);
+    expect(t.session.getState().playing).toBe(true);
+  });
+
+  test("restart does nothing without a file", () => {
+    t.session.restart();
+    expect(t.json).toEqual([]);
+  });
+
+  test("position follows the host clock while a file plays and freezes when paused", async () => {
+    await t.session.playFile({ uri: "file:///a.mp3", name: "a.mp3", mime: "audio/mpeg" });
+    expect(t.session.position()).toBe(0); // the start is scheduled 2 s ahead
+    t.timers.now += 5000;
+    expect(t.session.position()).toBe(3000);
+    t.session.pause();
+    const frozen = t.session.position();
+    t.timers.now += 4000;
+    expect(t.session.position()).toBe(frozen);
+  });
+
+  test("controlOs passes play/pause, next and previous to the phone's player", async () => {
+    await t.session.startSystemAudio();
+    await t.session.controlOs("playPause");
+    await t.session.controlOs("next");
+    await t.session.controlOs("previous");
+    expect(t.controls).toEqual(["playPause", "next", "previous"]);
   });
 });

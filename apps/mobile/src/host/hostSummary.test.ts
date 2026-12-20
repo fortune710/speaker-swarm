@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { HostState } from "./HostSession";
-import { calibrationPill, speakersPill, syncPill, transportSummary } from "./hostSummary";
+import { calibrationPill, formatClock, speakersPill, syncPill, transportSummary } from "./hostSummary";
 
 const idle: HostState = { source: null, live: false, playing: false, playoutDelayMs: 250, level: 0 };
 
@@ -33,7 +33,7 @@ describe("calibrationPill", () => {
 
 describe("transportSummary", () => {
   test("says nothing is playing when there is no source", () => {
-    expect(transportSummary(idle, null)).toEqual({ title: "Nothing playing", subtitle: "Pick a source", playing: false, canPlayPause: false });
+    expect(transportSummary(idle, null)).toEqual({ title: "Nothing playing", subtitle: "Pick a source", playing: false, canPlayPause: false, canPrev: false, canNext: false });
   });
 
   test("shows a file by name and lets the host pause it", () => {
@@ -42,6 +42,8 @@ describe("transportSummary", () => {
       subtitle: "Local file",
       playing: true,
       canPlayPause: true,
+      canPrev: true,
+      canNext: false,
     });
   });
 
@@ -51,7 +53,31 @@ describe("transportSummary", () => {
       title: "Song",
       subtitle: "Band · Music",
       playing: true,
+      canPlayPause: true,
+      canPrev: true,
+      canNext: true,
     });
-    expect(transportSummary(live, null)).toMatchObject({ title: "Phone audio", subtitle: "Sharing this device's audio", playing: true, canPlayPause: false });
+    expect(transportSummary(live, null)).toMatchObject({
+      title: "Phone audio",
+      subtitle: "Sharing this device's audio",
+      playing: true,
+      canPlayPause: false,
+      canPrev: false,
+      canNext: false,
+    });
+  });
+});
+
+describe("formatClock", () => {
+  test("m:ss, like the web progress bar", () => {
+    expect(formatClock(0)).toBe("0:00");
+    expect(formatClock(5_400)).toBe("0:05");
+    expect(formatClock(65_000)).toBe("1:05");
+    expect(formatClock(3_725_000)).toBe("62:05");
+  });
+
+  test("never negative or NaN", () => {
+    expect(formatClock(-10)).toBe("0:00");
+    expect(formatClock(Number.NaN)).toBe("0:00");
   });
 });
