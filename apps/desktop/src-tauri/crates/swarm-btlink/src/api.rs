@@ -60,6 +60,10 @@ pub trait BtLinkApi: Send + Sync + 'static {
     fn stop_scan(&self);
     /// The next advertisement heard while scanning.
     fn next_sighting(&self) -> BoxFuture<'_, Option<Sighting>>;
+    /// False for a backend that cannot work (so the UI can disable Bluetooth rooms).
+    fn supported(&self) -> bool {
+        true
+    }
 }
 
 // ───────────────────────── mock ─────────────────────────

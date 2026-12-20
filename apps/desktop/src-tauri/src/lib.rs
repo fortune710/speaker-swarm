@@ -197,6 +197,7 @@ pub fn run() {
             lan_relay_status,
             lan_rooms,
             bt::bt_link_start,
+            bt::bt_backend_supported,
             bt::bt_link_stop,
             bt::nearby_scan_start,
             bt::nearby_scan_stop,

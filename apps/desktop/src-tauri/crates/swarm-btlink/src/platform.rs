@@ -38,6 +38,9 @@ impl BtLinkApi for UnsupportedApi {
         Err(BtError::Unsupported(BACKEND.into()))
     }
     fn stop_scan(&self) {}
+    fn supported(&self) -> bool {
+        false
+    }
     fn next_sighting(&self) -> BoxFuture<'_, Option<Sighting>> {
         async { None }.boxed()
     }

@@ -45,6 +45,11 @@ impl BtState {
         }
     }
 
+    /// Whether this OS has a real Bluetooth backend; false until one is written.
+    pub fn backend_supported(&self) -> bool {
+        self.api.supported()
+    }
+
     /// The flag capture polls to decide whether to encode the Bluetooth stream.
     pub fn low_rate_flag(&self) -> Arc<AtomicBool> {
         self.low_rate.clone()
@@ -171,6 +176,12 @@ pub async fn bt_link_start(
     bt.start_link(&relay, &code, max_links)
 }
 
+/// True when this build can host and scan over Bluetooth; the UI keeps the Bluetooth mode off otherwise.
+#[tauri::command]
+pub fn bt_backend_supported(bt: State<'_, BtState>) -> bool {
+    bt.backend_supported()
+}
+
 #[tauri::command]
 pub fn bt_link_stop(bt: State<'_, BtState>) {
     bt.stop_link();
@@ -238,7 +249,7 @@ mod tests {
 
     #[test]
     fn the_unsupported_backend_is_reported_as_not_supported() {
-        let st = BtState::new(swarm_btlink::default_api());
+        let st = BtState::new(swarm_btlink::platform::default_api());
         assert!(!st.backend_supported());
     }
 
