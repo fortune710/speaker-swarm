@@ -12,7 +12,7 @@
 //! This measures the host side only: bytes the OS accepted and how often it
 //! pushed back. "Accepted" is not "delivered": loss and one-way latency need the
 //! receiving end to count sequence numbers (see the doc). Any BLE tool that can
-//! subscribe to `5357524d-5350-4b52-8000-0000fff2` is enough to connect.
+//! subscribe to `5357524d-5350-4b52-8000-00000000fff2` is enough to connect.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use swarm_btlink::platform::default_api;

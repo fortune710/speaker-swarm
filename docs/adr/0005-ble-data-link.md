@@ -52,13 +52,13 @@ the code space.
 
 ## Connection
 
-The host exposes one GATT service, UUID `5357524d-5350-4b52-8000-0000ffff`, with:
+The host exposes one GATT service, UUID `5357524d-5350-4b52-8000-00000000ffff`, with:
 
 | characteristic | UUID | properties | value |
 |---|---|---|---|
-| PSM | `5357524d-5350-4b52-8000-0000fff0` | read | L2CAP PSM as u16 big-endian. `0` means "no L2CAP, use GATT" |
-| GATT rx | `5357524d-5350-4b52-8000-0000fff1` | write without response | central writes frames to the host |
-| GATT tx | `5357524d-5350-4b52-8000-0000fff2` | notify | host notifies frames to the central |
+| PSM | `5357524d-5350-4b52-8000-00000000fff0` | read | L2CAP PSM as u16 big-endian. `0` means "no L2CAP, use GATT" |
+| GATT rx | `5357524d-5350-4b52-8000-00000000fff1` | write without response | central writes frames to the host |
+| GATT tx | `5357524d-5350-4b52-8000-00000000fff2` | notify | host notifies frames to the central |
 
 The central reads `fff0`. If the PSM is non-zero (and the central supports L2CAP CoC) it opens an
 L2CAP channel to that PSM and runs the frame stream over it. Otherwise it subscribes to `fff2` and

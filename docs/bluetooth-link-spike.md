@@ -25,7 +25,7 @@ cargo run -p swarm-btlink --example spike_host -- SPIK
 It advertises room `SPIK`, waits for a central, then sends numbered frames: 10 s at 16 KB/s, 10 s at
 8 KB/s, 20 s flat out. Connect from a phone with any BLE tool (nRF Connect, LightBlue): find the
 device advertising `5357524d-5350-4b52-8000-0001...`, connect, subscribe to
-`5357524d-5350-4b52-8000-0000fff2`. The host prints the rate the OS accepted and the number of stalls.
+`5357524d-5350-4b52-8000-00000000fff2`. The host prints the rate the OS accepted and the number of stalls.
 That is *accepted*, not *delivered*: loss and one-way latency still need a receiver that counts the
 sequence numbers (first 4 bytes after the 5-byte frame header) and compares the timestamp (next 8).
 
