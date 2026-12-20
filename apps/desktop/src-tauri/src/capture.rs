@@ -188,10 +188,36 @@ pub fn capture_stop(state: State<'_, CaptureState>) {
     *state.0.lock().unwrap() = None;
 }
 
+/// Whether the 64 kbps Bluetooth stream is produced (a Bluetooth link is hosted).
+pub fn set_bluetooth_stream(_on: bool) {
+    unimplemented!()
+}
+
+pub fn bluetooth_stream_enabled() -> bool {
+    unimplemented!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use swarm_capture::level::Level;
+
+    #[test]
+    fn the_relay_and_capture_agree_on_which_packet_is_which_stream() {
+        use swarm_capture::packetizer::Packetizer;
+        use swarm_capture::streams::{DualEncoder, StreamKind};
+        use swarm_relay::{audio_class, AudioClass};
+        let mut p = Packetizer::new();
+        let frame = p.push(&vec![0.1f32; 960 * 2 * 3], 0.0).remove(0);
+        let mut enc = DualEncoder::new(true).unwrap();
+        for (k, bytes) in enc.wire_packets(&frame, 0.0) {
+            let want = match k {
+                StreamKind::Normal => AudioClass::Normal,
+                StreamKind::LowRate => AudioClass::LowRate,
+            };
+            assert_eq!(audio_class(&bytes), want);
+        }
+    }
 
     #[test]
     fn silent_levels_serialise_as_finite_numbers_the_ui_accepts() {

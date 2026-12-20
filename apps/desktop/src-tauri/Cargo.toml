@@ -22,6 +22,10 @@ swarm-core = { path = "crates/swarm-core" }
 swarm-capture = { path = "crates/swarm-capture" }
 serde_json = "1"
 swarm-relay = { path = "crates/swarm-relay" }
+swarm-btlink = { path = "crates/swarm-btlink" }
 swarm-nowplaying = { path = "crates/swarm-nowplaying" }
 swarm-output = { path = "crates/swarm-output", features = ["cpal-backend"] }
 serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time", "test-util"] }

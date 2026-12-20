@@ -1,3 +1,4 @@
+mod bt;
 mod capture;
 mod nowplaying;
 mod output;

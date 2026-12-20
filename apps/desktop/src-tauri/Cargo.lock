@@ -3511,6 +3511,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "swarm-btlink",
  "swarm-capture",
  "swarm-core",
  "swarm-nowplaying",
@@ -3518,6 +3519,7 @@ dependencies = [
  "swarm-relay",
  "tauri",
  "tauri-build",
+ "tokio",
 ]
 
 [[package]]
