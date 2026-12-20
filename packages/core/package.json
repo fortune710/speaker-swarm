@@ -56,6 +56,10 @@
     "./stream": {
       "types": "./src/stream/index.ts",
       "import": "./src/stream/index.ts"
+    },
+    "./connection": {
+      "types": "./src/connection/index.ts",
+      "import": "./src/connection/index.ts"
     }
   },
   "scripts": {
